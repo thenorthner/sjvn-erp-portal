@@ -1,0 +1,255 @@
+/* DMS theme: the shared look of the three document screens (dms.php, dms_admin.php, dms_audit.php).
+   Loaded after the portal styles and scoped to body.dms-ui, so the rest of the portal is untouched.
+
+   Direction: a project record room. Exact, steady, archival.
+   - Neutrals: one warm-grey ramp (paper and graphite). Surfaces stay neutral; content carries the colour.
+   - Accent: SJVN navy, used for the primary action, the selection and the one figure that matters.
+   - Type: Instrument Serif for page and section titles and key figures (display only, weight 400);
+     Inter for the interface; IBM Plex Mono for register references (document numbers, versions, sizes, times).
+   - Signature: register references set in mono, like entries in a drawing register.
+   Accessibility (GIGW / WCAG 2.1 AA): text roles reach 4.5:1 on white, every state has text as well as colour,
+   focus rings stay visible, and motion is off under prefers-reduced-motion. */
+
+.dms-ui {
+  --d-bg: #f5f4f1;
+  --d-side: #fbfaf8;
+  --d-panel: #ffffff;
+  --d-sunk: #f7f6f3;
+  --d-ink: #18191c;
+  --d-ink-2: #4a4c53;
+  --d-ink-3: #686b73;
+  --d-line: rgb(24 25 28 / .08);
+  --d-line-2: rgb(24 25 28 / .14);
+  --d-line-3: rgb(24 25 28 / .24);
+  --d-hover: rgb(24 25 28 / .035);
+  --d-press: rgb(24 25 28 / .065);
+  --d-accent: #1d3a7c;
+  --d-accent-hover: #172f66;
+  --d-accent-soft: #eef1f7;
+  --d-accent-ink: #ffffff;
+  --d-ok: #2c6a4c;
+  --d-ok-soft: #edf5f0;
+  --d-warn: #8f5c10;
+  --d-warn-soft: #fbf3e4;
+  --d-err: #a3302b;
+  --d-err-soft: #fbeeed;
+  --d-serif: "Instrument Serif", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --d-sans: "Inter", "Noto Sans", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --d-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --d-r-ctl: 8px;
+  --d-r-card: 12px;
+  --d-r-panel: 16px;
+  --d-shadow: 0 1px 2px rgb(24 25 28 / .04), 0 1px 1px rgb(24 25 28 / .02);
+  --d-shadow-pop: 0 12px 32px -12px rgb(24 25 28 / .22), 0 2px 6px rgb(24 25 28 / .06);
+  --d-ease: cubic-bezier(.2, .7, .2, 1);
+  --d-fast: 140ms;
+  --d-med: 220ms;
+}
+
+/* remap the portal tokens inside the DMS shell and its dialogs, so every inherited component follows the ramp */
+.dms-ui :is(.app, dialog) {
+  --brand-v1: var(--d-accent);
+  --brand-v5: var(--d-accent-soft);
+  --link: var(--d-accent);
+  --link-hover: var(--d-accent-hover);
+  --action: var(--d-accent);
+  --action-hover: var(--d-accent-hover);
+  --action-ink: var(--d-accent-ink);
+  --secondary-hover: var(--d-hover);
+  --ink: var(--d-ink);
+  --earth: var(--d-ink);
+  --heading: var(--d-ink);
+  --muted: var(--d-ink-3);
+  --grey-1: var(--d-line);
+  --grey-2: var(--d-line-2);
+  --grey-3: var(--d-ink-3);
+  --linen: var(--d-sunk);
+  --surface: var(--d-bg);
+  --bg: var(--d-panel);
+  --white: var(--d-panel);
+  --ok: var(--d-ok);
+  --warn: var(--d-warn);
+  --err: var(--d-err);
+  --info: var(--d-accent);
+  --accent: var(--d-warn);
+  --focus: var(--d-accent);
+  --r-sm: var(--d-r-ctl);
+  --r-md: var(--d-r-card);
+  --r-lg: var(--d-r-panel);
+  --font-text: var(--d-sans);
+  --font-display: var(--d-sans);
+  font-family: var(--d-sans);
+  color: var(--d-ink);
+  font-feature-settings: "cv11", "ss03";
+  -webkit-font-smoothing: antialiased;
+}
+.dms-ui .mono, .dms-ui .d-mono { font-family: var(--d-mono); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+
+/* ── shell ───────────────────────────────────────────────────────── */
+.dms-ui .app { grid-template-columns: 264px minmax(0, 1fr); background: var(--d-bg); }
+.dms-ui .app-side {
+  gap: 2px; padding: 20px 12px 16px; background: var(--d-side); border-right: 1px solid var(--d-line);
+}
+.dms-ui .app-side__who { gap: 2px; padding: 4px 12px 16px; margin-bottom: 12px; border-bottom: 1px solid var(--d-line); }
+.dms-ui .app-side__who b { font: 500 14px/20px var(--d-sans); color: var(--d-ink); }
+.dms-ui .app-side__who span { font: 400 13px/18px var(--d-sans); color: var(--d-ink-3); }
+.dms-ui .app-side__who span:last-child:not(:only-of-type) { margin-top: 8px; font: 400 12px/16px var(--d-mono); color: var(--d-ink-2); }
+
+.dms-ui .app-nav {
+  gap: 10px; min-height: 36px; padding: 0 12px; border-radius: var(--d-r-ctl);
+  font: 500 14px/20px var(--d-sans); color: var(--d-ink-2); text-decoration: none;
+  transition: background-color var(--d-fast) var(--d-ease), color var(--d-fast) var(--d-ease);
+}
+.dms-ui .app-nav svg { width: 18px; height: 18px; color: var(--d-ink-3); stroke-width: 1.5; transition: color var(--d-fast) var(--d-ease); }
+.dms-ui .app-nav:hover { background: var(--d-hover); color: var(--d-ink); }
+.dms-ui .app-nav:hover svg { color: var(--d-ink-2); }
+.dms-ui .app-nav[aria-current="page"] {
+  background: var(--d-panel); color: var(--d-ink); box-shadow: inset 0 0 0 1px var(--d-line), var(--d-shadow);
+}
+.dms-ui .app-nav[aria-current="page"] svg { color: var(--d-accent); }
+.dms-ui .app-nav:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 1px; }
+.dms-ui .app-nav--end { margin-top: auto; }
+
+.dms-ui .app-main { padding: 28px 40px 56px; gap: 24px; max-width: 1480px; width: 100%; }
+.dms-ui .app-main > .crumbs { margin-bottom: -8px; }
+.dms-ui .crumbs { font: 400 13px/20px var(--d-sans); }
+.dms-ui .crumbs__item { color: var(--d-ink-3); }
+.dms-ui .crumbs__item + .crumbs__item::before { content: "/"; margin: 0 8px; color: var(--d-line-3); font-weight: 400; }
+.dms-ui .crumbs__link { color: var(--d-ink-2); font-weight: 400; text-decoration: none; min-height: 20px; }
+.dms-ui .crumbs__link:hover { color: var(--d-ink); text-decoration: underline; text-underline-offset: 3px; }
+.dms-ui .crumbs [aria-current="page"] { color: var(--d-ink); font-weight: 500; }
+
+/* page title: the display face */
+.dms-ui .app-head { align-items: end; gap: 16px 24px; }
+.dms-ui .app-head h1 {
+  font: 400 44px/1.04 var(--d-serif); letter-spacing: -0.012em; color: var(--d-ink); margin: 0;
+}
+.dms-ui .app-head p { margin: 8px 0 0; font: 400 15px/22px var(--d-sans); color: var(--d-ink-2); max-width: 64ch; }
+
+/* ── panels ──────────────────────────────────────────────────────── */
+.dms-ui .panel-box {
+  background: var(--d-panel); border: 1px solid var(--d-line); border-radius: var(--d-r-panel);
+  padding: 24px; gap: 20px; box-shadow: var(--d-shadow);
+}
+.dms-ui .panel-box > h2,
+.dms-ui .panel-box > .panel-head > h2,
+.dms-ui .panel-box > .dms-row-between > h2,
+.dms-ui .panel-box > form > h2 {
+  font: 400 28px/1.15 var(--d-serif); letter-spacing: -0.005em; color: var(--d-ink); margin: 0;
+}
+.dms-ui .panel-box h3 { font: 600 15px/22px var(--d-sans); color: var(--d-ink); margin: 0; }
+.dms-ui .form__note, .dms-ui .dms-hint { font: 400 13px/20px var(--d-sans); color: var(--d-ink-3); }
+
+/* ── buttons ─────────────────────────────────────────────────────── */
+.dms-ui :is(.app, dialog) .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; min-height: 36px; padding: 0 14px; border-radius: var(--d-r-ctl); border: 1px solid transparent;
+  font: 500 14px/20px var(--d-sans); letter-spacing: 0; text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--d-fast) var(--d-ease), border-color var(--d-fast) var(--d-ease), color var(--d-fast) var(--d-ease), transform var(--d-fast) var(--d-ease);
+}
+.dms-ui :is(.app, dialog) .btn svg { width: 16px; height: 16px; flex: none; stroke-width: 1.75; }
+.dms-ui :is(.app, dialog) .btn:active:not(:disabled) { transform: scale(.98); }
+.dms-ui :is(.app, dialog) .btn--primary { background: var(--d-accent); border-color: var(--d-accent); color: var(--d-accent-ink); box-shadow: 0 1px 0 rgb(255 255 255 / .12) inset, 0 1px 2px rgb(24 25 28 / .12); }
+.dms-ui :is(.app, dialog) .btn--primary:hover { background: var(--d-accent-hover); border-color: var(--d-accent-hover); color: var(--d-accent-ink); }
+.dms-ui :is(.app, dialog) .btn--secondary { background: var(--d-panel); border-color: var(--d-line-2); color: var(--d-ink); box-shadow: 0 1px 1px rgb(24 25 28 / .04); }
+.dms-ui :is(.app, dialog) .btn--secondary:hover { background: var(--d-sunk); border-color: var(--d-line-3); color: var(--d-ink); }
+.dms-ui :is(.app, dialog) .btn--danger { color: var(--d-err); }
+.dms-ui :is(.app, dialog) .btn--danger:hover { background: var(--d-err-soft); color: var(--d-err); border-color: rgb(163 48 43 / .35); }
+.dms-ui :is(.app, dialog) .btn--sm { height: 32px; min-height: 32px; padding: 0 10px; font-size: 13px; }
+.dms-ui :is(.app, dialog) .btn:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
+.dms-ui :is(.app, dialog) .btn:disabled, .dms-ui :is(.app, dialog) .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.dms-ui :is(.app, dialog) .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.dms-ui :is(.app, dialog) .btn-row > .btn--secondary { border-color: var(--d-line-2); color: var(--d-ink); }
+
+/* ── fields ──────────────────────────────────────────────────────── */
+.dms-ui :is(.app, dialog) .field { display: grid; gap: 6px; font: 500 13px/18px var(--d-sans); color: var(--d-ink-2); }
+.dms-ui :is(.app, dialog) .field :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
+  min-height: 40px; height: auto; padding: 8px 12px; border: 1px solid var(--d-line-2); border-radius: var(--d-r-ctl);
+  background: var(--d-panel); color: var(--d-ink); font: 400 14px/22px var(--d-sans); box-shadow: 0 1px 1px rgb(24 25 28 / .03);
+  transition: border-color var(--d-fast) var(--d-ease), box-shadow var(--d-fast) var(--d-ease);
+}
+.dms-ui :is(.app, dialog) .field select {
+  appearance: none; -webkit-appearance: none; padding-right: 36px; cursor: pointer;
+  background: var(--d-panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23686b73' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;
+}
+.dms-ui :is(.app, dialog) .field :is(input, select, textarea):hover { border-color: var(--d-line-3); }
+.dms-ui :is(.app, dialog) .field :is(input, select, textarea):focus-visible,
+.dms-ui :is(.app, dialog) .field :is(input, select, textarea):focus {
+  outline: none; border-color: var(--d-accent); box-shadow: 0 0 0 3px rgb(29 58 124 / .16);
+}
+.dms-ui :is(.app, dialog) .field :is(input, select, textarea)[aria-invalid="true"] { border: 1px solid var(--d-err); box-shadow: 0 0 0 3px rgb(163 48 43 / .12); }
+.dms-ui :is(.app, dialog) .field input[type="file"] { font: 400 13px/20px var(--d-sans); color: var(--d-ink-2); }
+.dms-ui :is(.app, dialog) .field input[type="file"]::file-selector-button {
+  height: 32px; margin-right: 12px; padding: 0 12px; border: 1px solid var(--d-line-2); border-radius: var(--d-r-ctl);
+  background: var(--d-panel); color: var(--d-ink); font: 500 13px/1 var(--d-sans); cursor: pointer;
+}
+.dms-ui :is(.app, dialog) .field__error { font: 500 13px/18px var(--d-sans); color: var(--d-err); }
+.dms-ui :is(.app, dialog) .req { color: var(--d-err); text-decoration: none; }
+.dms-ui :is(.app, dialog) input[type="checkbox"], .dms-ui :is(.app, dialog) input[type="radio"] { accent-color: var(--d-accent); }
+
+/* ── tables ──────────────────────────────────────────────────────── */
+.dms-ui .tbl-wrap { border: 1px solid var(--d-line); border-radius: var(--d-r-card); background: var(--d-panel); }
+.dms-ui .tbl { font: 400 14px/20px var(--d-sans); color: var(--d-ink); }
+.dms-ui .tbl th {
+  height: 40px; padding: 0 16px; text-align: left; background: var(--d-sunk); border-bottom: 1px solid var(--d-line);
+  font: 500 12px/16px var(--d-sans); color: var(--d-ink-3); letter-spacing: 0;
+}
+.dms-ui .tbl td { height: 56px; padding: 8px 16px; border-bottom: 1px solid var(--d-line); }
+.dms-ui .tbl td.num { font-family: var(--d-mono); font-size: 13px; color: var(--d-ink-2); text-align: right; }
+.dms-ui .tbl th:has(+ th), .dms-ui .tbl th { white-space: nowrap; }
+.dms-ui .tbl tbody tr { transition: background-color var(--d-fast) var(--d-ease); }
+.dms-ui .tbl tbody tr:hover td { background: rgb(24 25 28 / .022); }
+.dms-ui .tbl tr:last-child td { border-bottom: 0; }
+.dms-ui .tbl .who b { font-weight: 500; }
+.dms-ui .tbl .who small { color: var(--d-ink-3); font-size: 12px; }
+.dms-ui .avatar { width: 32px; height: 32px; background: var(--d-sunk); color: var(--d-ink-2); box-shadow: inset 0 0 0 1px var(--d-line); font: 500 12px/1 var(--d-sans); }
+.dms-ui .role { min-height: 22px; padding: 0 8px; border-radius: 6px; font: 500 12px/1 var(--d-sans); background: var(--d-sunk); color: var(--d-ink-2); box-shadow: inset 0 0 0 1px var(--d-line); }
+.dms-ui .role--admin { background: var(--d-accent-soft); color: var(--d-accent); box-shadow: inset 0 0 0 1px rgb(29 58 124 / .14); }
+
+/* ── KPIs (admin): label, a figure in the display face, a note ──── */
+.dms-ui .kpis { gap: 16px; }
+.dms-ui .kpi { padding: 20px; gap: 4px; border: 1px solid var(--d-line); border-radius: var(--d-r-panel); background: var(--d-panel); box-shadow: var(--d-shadow); }
+.dms-ui .kpi dt { font: 500 13px/18px var(--d-sans); color: var(--d-ink-3); }
+.dms-ui .kpi dd { font: 400 40px/1.1 var(--d-serif); letter-spacing: -0.01em; color: var(--d-ink); font-variant-numeric: tabular-nums lining-nums; }
+.dms-ui .kpi dd small, .dms-ui .kpi__note { font: 400 13px/18px var(--d-sans); color: var(--d-ink-3); letter-spacing: 0; }
+
+/* ── messages ────────────────────────────────────────────────────── */
+.dms-ui .flash {
+  margin: 0; padding: 12px 16px 12px 40px; position: relative; border: 1px solid rgb(44 106 76 / .22); border-radius: var(--d-r-card);
+  background: var(--d-ok-soft); color: var(--d-ink); font: 500 14px/20px var(--d-sans);
+}
+.dms-ui .flash::before { content: ""; position: absolute; left: 18px; top: 19px; width: 8px; height: 8px; border-radius: 50%; background: var(--d-ok); }
+.dms-ui .flash--err { border-color: rgb(163 48 43 / .24); background: var(--d-err-soft); }
+.dms-ui .flash--err::before { background: var(--d-err); }
+.dms-ui .flash:empty { display: none; }
+
+/* ── one entrance: the main column fades up once ─────────────────── */
+@keyframes dms-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.dms-ui .app-main > * { animation: dms-rise var(--d-med) var(--d-ease) both; }
+.dms-ui .app-main > :nth-child(2) { animation-delay: 30ms; }
+.dms-ui .app-main > :nth-child(n+3) { animation-delay: 60ms; }
+
+/* ── narrow screens ──────────────────────────────────────────────── */
+@media (max-width: 1023px) {
+  .dms-ui .app { grid-template-columns: 1fr; }
+  .dms-ui .app-side { padding: 12px 16px; gap: 4px; border-right: 0; border-bottom: 1px solid var(--d-line); }
+  .dms-ui .app-nav { min-height: 36px; }
+  .dms-ui .app-nav[aria-current="page"] { box-shadow: inset 0 0 0 1px var(--d-line-2); }
+  .dms-ui .app-main { padding: 20px 20px 40px; }
+  .dms-ui .app-head h1 { font-size: 36px; }
+}
+@media (max-width: 599px) {
+  .dms-ui .app-head h1 { font-size: 32px; }
+  .dms-ui .panel-box { padding: 16px; border-radius: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dms-ui .app-main > * { animation: none; }
+  .dms-ui * { transition-duration: 0ms !important; }
+}
+@media print {
+  .dms-ui .panel-box, .dms-ui .kpi { box-shadow: none; }
+  .dms-ui .app-main > * { animation: none; }
+}
+
+/* icons: one set (Lucide), one stroke; the files carry stroke-width 2 on each shape, so set it on the shapes */
+.dms-ui :is(.app, dialog) svg.ic :is(path, circle, rect, line, polyline, polygon, ellipse) { stroke-width: 1.6; }

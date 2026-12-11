@@ -1,0 +1,931 @@
+<?php
+/*
+ * DMS automated security + functional tests (CLI only).
+ *   php dms/tests/run.php            run everything
+ *   php dms/tests/run.php 5 9        run only tests 5 and 9 (fixture is always built)
+ *
+ * Builds an isolated fixture (users @dms-test.local, projects DMST-*, a private storage dir and master key in the
+ * system temp dir), calls the real dms_api.php / dms_admin_api.php through dms/tests/call.php (one PHP process per
+ * request, no web server), prints PASS/FAIL per test, removes the fixture, and exits non-zero on any failure.
+ * Audit rows written during the run stay (the audit log is append-only by design).
+ */
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+ini_set('memory_limit', '512M');
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+
+$ROOT = dirname(__DIR__, 2);
+$ONLY = array_map('intval', array_slice($argv, 1));
+$TMP = sys_get_temp_dir() . '/dms-tests-' . bin2hex(random_bytes(4));
+foreach (['sess', 'storage/objects', 'files', 'meta'] as $d) mkdir("$TMP/$d", 0700, true);
+$ENV = array_merge(getenv(), [
+    'DMS_STORAGE_DIR' => "$TMP/storage",
+    'DMS_AV_REQUIRED' => 'false',
+]);
+$RUN = strtoupper(bin2hex(random_bytes(2)));
+
+/* DMS_TEST_SHADOW_FIX=1: run the API from a temporary copy of the app with known product bugs patched, so the
+   suite can show what fails BEHIND them. The real code is never modified. Patches:
+     DMS_P_ALL  dms/lib/authz.php declares const DMS_P_ALL, which collides with the pcntl extension's DMS_P_ALL (= 0) */
+$APP = $ROOT;
+function build_shadow(): void
+{
+    global $APP, $ROOT, $TMP;
+    $APP = "$TMP/app";
+    mkdir("$APP/dms/lib", 0700, true);
+    foreach (['db.php', 'dms_api.php', 'dms_admin_api.php', 'dms/bootstrap.php', 'dms/config.php', 'dms/config.local.php'] as $f) {
+        if (is_file("$ROOT/$f")) copy("$ROOT/$f", "$APP/$f");
+    }
+    foreach (glob("$ROOT/dms/lib/*.php") as $f) {
+        $src = (string) file_get_contents($f);
+        $src = preg_replace('/\bP_ALL\b/', 'DMS_P_ALL', $src);
+        file_put_contents("$APP/dms/lib/" . basename($f), $src);
+    }
+    foreach (['dms_api.php', 'dms_admin_api.php'] as $f) {
+        file_put_contents("$APP/$f", preg_replace('/\bP_ALL\b/', 'DMS_P_ALL', (string) file_get_contents("$APP/$f")));
+    }
+}
+$db = new mysqli('localhost', 'root', '', 'sjvn');
+$db->set_charset('utf8mb4');
+/* The fixture uses fixed @dms-test.local accounts and DMST- projects, so two runs at once would delete each other's
+   fixture. Hold a server-wide advisory lock for the whole run (released when this connection closes). */
+if ((int) ($db->query("SELECT GET_LOCK('dms_run_php', 0)")->fetch_row()[0] ?? 0) !== 1) {
+    fwrite(STDERR, "Another run of dms/tests/run.php is in progress. Wait for it to finish, then run this again.\n");
+    exit(3);
+}
+
+/* ── tiny helpers ─────────────────────────────────────────────────────────── */
+
+function q(string $sql, array $args = []): mysqli_result|bool
+{
+    global $db;
+    if (!$args) return $db->query($sql);
+    $st = $db->prepare($sql);
+    $st->bind_param(str_repeat('s', count($args)), ...array_map(static fn($a) => $a === null ? null : (string) $a, $args));
+    $st->execute();
+    $r = $st->get_result();
+    return $r === false ? true : $r;
+}
+function q1(string $sql, array $args = []) { $r = q($sql, $args); $row = $r instanceof mysqli_result ? $r->fetch_row() : null; return $row ? $row[0] : null; }
+function qall(string $sql, array $args = []): array { $r = q($sql, $args); return $r instanceof mysqli_result ? $r->fetch_all(MYSQLI_ASSOC) : []; }
+
+$USERS = [];      // key => id
+$TOKENS = [];     // user id => csrf token
+
+/**
+ * One API request. $user: fixture key, user id, or null (not signed in).
+ * $post === null → GET. $opt: api ('dms'|'admin'), csrf ('auto'|'none'|explicit string), method override, last_seen.
+ */
+function api($user, string $action, array $get = [], ?array $post = null, array $files = [], array $opt = []): array
+{
+    global $ROOT, $TMP, $ENV, $USERS, $TOKENS;
+    $uid = $user === null ? null : (is_int($user) ? $user : $USERS[$user]);
+    if ($uid !== null && !isset($TOKENS[$uid])) $TOKENS[$uid] = bin2hex(random_bytes(32));
+    $method = $opt['method'] ?? ($post === null ? 'GET' : 'POST');
+    $csrf = $opt['csrf'] ?? 'auto';
+    $header = $csrf === 'auto' ? ($uid !== null && $method === 'POST' ? $TOKENS[$uid] : null) : ($csrf === 'none' ? null : $csrf);
+    $meta = "$TMP/meta/" . bin2hex(random_bytes(6)) . '.json';
+    $req = [
+        'api' => $opt['api'] ?? 'dms', 'method' => $method, 'get' => ['action' => $action] + $get, 'post' => $post ?? [],
+        'files' => $files, 'user_id' => $uid, 'sid' => 'dmstest' . ($uid ?? 'anon') . strtolower($GLOBALS['RUN']),
+        'csrf_session' => $uid !== null ? $TOKENS[$uid] : null, 'csrf_header' => $header,
+        'last_seen' => $opt['last_seen'] ?? time(), 'session_dir' => "$TMP/sess", 'meta_file' => $meta,
+        'error_log' => "$TMP/php-errors.log", 'app_root' => $GLOBALS['APP'],
+    ];
+    $p = proc_open([PHP_BINARY, "$ROOT/dms/tests/call.php"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ROOT, $ENV);
+    fwrite($pipes[0], json_encode($req));
+    fclose($pipes[0]);
+    $body = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    proc_close($p);
+    $m = is_file($meta) ? json_decode((string) file_get_contents($meta), true) : null;
+    @unlink($meta);
+    return ['status' => (int) ($m['status'] ?? 0), 'body' => (string) $body, 'json' => json_decode((string) $body, true), 'stderr' => $err];
+}
+function post($user, string $action, array $post, array $files = [], array $opt = []): array { return api($user, $action, [], $post, $files, $opt); }
+function admin($user, string $action, array $get = [], ?array $post = null, array $opt = []): array { return api($user, $action, $get, $post, [], ['api' => 'admin'] + $opt); }
+
+function tmpfile_with(string $content): string
+{
+    global $TMP;
+    $p = "$TMP/files/" . bin2hex(random_bytes(8));
+    file_put_contents($p, $content);
+    return $p;
+}
+function upload($user, ?string $folderId, string $name, string $content, array $extra = [], array $fileOver = []): array
+{
+    $path = tmpfile_with($content);
+    $f = ['file' => array_merge(['name' => $name, 'type' => 'application/octet-stream', 'tmp_name' => $path, 'error' => 0, 'size' => strlen($content)], $fileOver)];
+    $postData = $extra + ($folderId !== null ? ['folder_id' => $folderId] : []);
+    return post($user, 'upload', $postData, $f);
+}
+function pdf(string $marker, int $pad = 0): string
+{
+    $s = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n% $marker\n";
+    if ($pad > 0) $s .= '%' . str_repeat('A', max(0, $pad - strlen($s) - 8)) . "\n";
+    return $s . "%%EOF\n";
+}
+function ooxml(array $extra = [], bool $withCT = true): string
+{
+    global $TMP;
+    $p = "$TMP/files/" . bin2hex(random_bytes(8)) . '.zip';
+    $z = new ZipArchive();
+    $z->open($p, ZipArchive::CREATE);
+    if ($withCT) $z->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    $z->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>');
+    $z->addFromString('word/document.xml', '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>');
+    foreach ($extra as $name => $src) {
+        if (is_array($src)) $z->addFile($src[0], $name); else $z->addFromString($name, $src);
+    }
+    $z->close();
+    $c = (string) file_get_contents($p);
+    unlink($p);
+    return $c;
+}
+
+/* ── test runner ──────────────────────────────────────────────────────────── */
+
+$RESULTS = [];
+$CUR = null;
+function check(bool $cond, string $msg, $detail = null): bool
+{
+    global $CUR;
+    if (!$cond) {
+        $d = $detail;
+        if (is_array($d) && isset($d['status'], $d['body'])) $d = 'HTTP ' . $d['status'] . ' ' . mb_substr($d['body'], 0, 300);
+        elseif (!is_string($d) && $d !== null) $d = json_encode($d);
+        $CUR['fail'][] = $msg . ($d !== null && $d !== '' ? "  [got: $d]" : '');
+    } else {
+        $CUR['ok']++;
+    }
+    return $cond;
+}
+function expect(array $r, int $status, string $msg): bool { return check($r['status'] === $status, "$msg → expected $status", $r); }
+function note(string $s): void { global $CUR; $CUR['notes'][] = $s; }
+function test(int $n, string $name, callable $fn): void
+{
+    global $RESULTS, $CUR, $ONLY;
+    if ($ONLY && !in_array($n, $ONLY, true)) return;
+    $CUR = ['n' => $n, 'name' => $name, 'ok' => 0, 'fail' => [], 'notes' => []];
+    $t = microtime(true);
+    try { $fn(); } catch (Throwable $e) { $CUR['fail'][] = 'test crashed: ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine(); }
+    $CUR['secs'] = microtime(true) - $t;
+    $RESULTS[] = $CUR;
+    $ok = !$CUR['fail'];
+    printf("%s  %2d. %s  (%d checks, %.1fs)\n", $ok ? 'PASS' : 'FAIL', $n, $name, $CUR['ok'] + count($CUR['fail']), $CUR['secs']);
+    foreach ($CUR['fail'] as $f) echo "        ✗ $f\n";
+    foreach ($CUR['notes'] as $f) echo "        · $f\n";
+}
+
+/* ── fixture ──────────────────────────────────────────────────────────────── */
+
+function cleanup(bool $quiet = false): void
+{
+    global $db, $TMP, $NOTIF0;
+    $pids = array_column(qall("SELECT id FROM dms_projects WHERE code LIKE 'DMST-%'"), 'id');
+    if ($pids) {
+        $in = implode(',', array_map(static fn($i) => "'" . $db->real_escape_string($i) . "'", $pids));
+        $ws = array_column(qall("SELECT id FROM dms_workspaces WHERE project_id IN ($in)"), 'id');
+        if ($ws) {
+            $win = implode(',', array_map(static fn($i) => "'" . $db->real_escape_string($i) . "'", $ws));
+            q("DELETE FROM dms_documents WHERE workspace_id IN ($win)");
+            q("DELETE FROM dms_acl WHERE workspace_id IN ($win)");
+            q("DELETE FROM dms_folders WHERE workspace_id IN ($win)");
+            q("DELETE FROM dms_break_glass WHERE workspace_id IN ($win)");
+            q("DELETE FROM dms_quota_reservations WHERE workspace_id IN ($win)");
+            q("DELETE FROM dms_role_assignments WHERE workspace_id IN ($win)");
+            q("DELETE FROM dms_workspaces WHERE id IN ($win)");
+        }
+        q("DELETE FROM dms_role_assignments WHERE project_id IN ($in)");
+        q("DELETE FROM dms_projects WHERE id IN ($in)");
+    }
+    $uids = array_column(qall("SELECT id FROM users WHERE email LIKE '%@dms-test.local'"), 'id');
+    if ($uids) {
+        $uin = implode(',', array_map('intval', $uids));
+        q("DELETE FROM dms_role_assignments WHERE user_id IN ($uin)");
+        q("DELETE FROM dms_break_glass WHERE requester_id IN ($uin)");
+        q("DELETE FROM users WHERE id IN ($uin)");   // notifications cascade
+    }
+    // notifications our run sent to real (non-fixture) admins: break-glass, security alerts, quota
+    if (isset($NOTIF0)) q("DELETE FROM dms_notifications WHERE id > ? AND kind IN ('break_glass','security_alert','quota','access')", [$NOTIF0]);
+    if ($TMP && is_dir($TMP)) exec('rm -rf ' . escapeshellarg($TMP));
+}
+
+echo "DMS test suite — run $RUN, temp $TMP\n";
+cleanup(true);   // leftovers from an aborted earlier run
+foreach (['sess', 'storage/objects', 'files', 'meta'] as $d) if (!is_dir("$TMP/$d")) mkdir("$TMP/$d", 0700, true);
+if (getenv('DMS_TEST_SHADOW_FIX')) { build_shadow(); echo "SHADOW MODE: API runs from a patched copy in $APP (known bugs fixed there only)\n"; }
+$NOTIF0 = (int) q1('SELECT COALESCE(MAX(id),0) FROM dms_notifications');
+$AUD0 = (int) q1('SELECT COALESCE(MAX(id),0) FROM dms_audit_log');
+
+$fixtureUsers = [
+    'sa1' => 'admin', 'sa2' => 'admin', 'fin_da' => 'user', 'fin_con' => 'user', 'fin_con2' => 'user', 'fin_view' => 'user',
+    'hr_mem' => 'user', 'p2_da' => 'user', 'p2_mem' => 'user', 'outsider' => 'user', 'pa' => 'user', 'aud' => 'user',
+    'multi' => 'user', 'rev' => 'user', 'gone' => 'user', 'pa2' => 'user',
+];
+$i = 0;
+foreach ($fixtureUsers as $k => $role) {
+    $i++;
+    $email = "$k.$RUN@dms-test.local";
+    q('INSERT INTO users (name, employee_id, email, password, department, role) VALUES (?,?,?,?,?,?)',
+      ["DMS Test " . $k, "DMST$RUN" . sprintf('%02d', $i), $email, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), 'Test', $role]);
+    $USERS[$k] = (int) $db->insert_id;
+}
+$EMAIL = static fn(string $k): string => "$k.$RUN@dms-test.local";
+// sa1 is a long-standing Super Admin (the 7-day rule blocks new admins from granting, requesting or approving
+// break-glass); sa2 stays brand new so test 5 can show that a new admin cannot approve. Fixture accounts have no
+// created_by / role_changed_by, so no two of them share an account lineage.
+q('UPDATE users SET created_at = NOW() - INTERVAL 30 DAY, role_changed_at = NULL, created_by = NULL, role_changed_by = NULL WHERE id = ?', [$USERS['sa1']]);
+
+$fx = static function (array $r, string $what): array {
+    if ($r['status'] !== 200) { fwrite(STDERR, "FIXTURE FAILED: $what → HTTP {$r['status']} {$r['body']}\n{$r['stderr']}\n"); cleanup(); exit(2); }
+    return $r['json'] ?? [];
+};
+$P1 = $fx(admin('sa1', 'create_project', [], ['code' => "DMST-$RUN-1", 'name' => 'DMS test project one', 'quota_gb' => '1']), 'create P1')['id'];
+$P2 = $fx(admin('sa1', 'create_project', [], ['code' => "DMST-$RUN-2", 'name' => 'DMS test project two', 'quota_gb' => '1']), 'create P2')['id'];
+$WS_FIN = $fx(admin('sa1', 'create_workspace', [], ['project_id' => $P1, 'department' => 'Finance', 'quota_gb' => '0.25']), 'ws P1/Finance')['id'];
+$WS_HR  = $fx(admin('sa1', 'create_workspace', [], ['project_id' => $P1, 'department' => 'HR', 'quota_gb' => '0.25']), 'ws P1/HR')['id'];
+$WS_P2F = $fx(admin('sa1', 'create_workspace', [], ['project_id' => $P2, 'department' => 'Finance', 'quota_gb' => '0.25']), 'ws P2/Finance')['id'];
+// Dept Admins are appointed by a real Project Admin of the project, never by a Super Admin directly
+$fx(admin('sa1', 'assign_role', [], ['role' => 'project_admin', 'user_id' => (string) $USERS['pa'], 'project_id' => $P1]), 'project_admin');
+$fx(admin('sa1', 'assign_role', [], ['role' => 'project_admin', 'user_id' => (string) $USERS['pa2'], 'project_id' => $P2]), 'project_admin P2');
+foreach ([['fin_da', $WS_FIN, 'pa'], ['multi', $WS_FIN, 'pa'], ['multi', $WS_HR, 'pa'], ['p2_da', $WS_P2F, 'pa2']] as [$k, $ws, $by]) {
+    $fx(admin($by, 'assign_role', [], ['role' => 'dept_admin', 'user_id' => (string) $USERS[$k], 'workspace_id' => $ws]), "dept_admin $k");
+}
+$fx(admin('sa1', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $USERS['aud'], 'project_id' => '']), 'auditor');
+foreach ([['fin_con', $WS_FIN, 'contributor'], ['fin_con2', $WS_FIN, 'contributor'], ['fin_view', $WS_FIN, 'viewer'],
+          ['rev', $WS_FIN, 'contributor'], ['gone', $WS_FIN, 'contributor'], ['hr_mem', $WS_HR, 'contributor'],
+          ['p2_mem', $WS_P2F, 'contributor']] as [$k, $ws, $role]) {
+    $fx(post($ws === $WS_FIN ? 'fin_da' : ($ws === $WS_HR ? 'pa' : 'pa2'), 'member_add', ['workspace_id' => $ws, 'role' => $role, 'who' => $EMAIL($k)]), "member $k");
+}
+// folder ids straight from the DB (the fixture must not depend on the permission code under test)
+$roots = [];
+foreach ([$WS_FIN, $WS_HR, $WS_P2F] as $ws) $roots[$ws] = q1('SELECT id FROM dms_folders WHERE workspace_id = ? AND parent_id IS NULL', [$ws]);
+$sub = static fn(string $wsId, string $name): string => (string) q1('SELECT id FROM dms_folders WHERE workspace_id = ? AND parent_id = ? AND name = ?', [$wsId, $roots[$wsId], $name]);
+$FIN_ROOT = $roots[$WS_FIN]; $HR_ROOT = $roots[$WS_HR]; $P2F_ROOT = $roots[$WS_P2F];
+$FC = $sub($WS_FIN, 'Contracts');
+$HRC = $sub($WS_HR, 'Contracts');
+
+$MARK = 'PLAINTEXT-MARKER-' . $RUN . '-confidential-budget-figures';
+$D_CONTENT = pdf($MARK);
+$D_NAME = "Budget-Secret-$RUN.pdf";
+$D = $fx(upload('fin_con', $FC, $D_NAME, $D_CONTENT, ['title' => 'Budget secret']), 'upload D')['document_id'];
+$HR_DOC = $fx(upload('hr_mem', $HRC, "HR-Roster-$RUN.pdf", pdf('hr roster')), 'upload HR doc')['document_id'];
+echo "fixture ready: users " . implode(',', array_map(static fn($k, $v) => "$k=$v", array_keys($USERS), $USERS)) . "\n\n";
+
+/* ══ 1. cross-department isolation inside a project ══════════════════════════ */
+test(1, 'P1/HR member cannot reach a P1/Finance document (404 everywhere + denied audit)', function () use ($D, $D_NAME, $FC, $FIN_ROOT, $HRC, $WS_FIN, $USERS, $AUD0) {
+    $before = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND user_id = ? AND result = 'denied' AND object_id = ?", [$AUD0, $USERS['hr_mem'], $D]);
+    $calls = [
+        'list folder'   => api('hr_mem', 'list', ['folder_id' => $FC]),
+        'list root'     => api('hr_mem', 'list', ['folder_id' => $FIN_ROOT]),
+        'doc'           => api('hr_mem', 'doc', ['id' => $D]),
+        'download'      => api('hr_mem', 'download', ['id' => $D]),
+        'preview'       => api('hr_mem', 'preview', ['id' => $D]),
+        'doc_history'   => api('hr_mem', 'doc_history', ['id' => $D]),
+        'rename_doc'    => post('hr_mem', 'rename_doc', ['id' => $D, 'name' => 'pwned.pdf']),
+        'delete_doc'    => post('hr_mem', 'delete_doc', ['id' => $D]),
+        'move_doc'      => post('hr_mem', 'move_doc', ['id' => $D, 'target_id' => $HRC]),
+        'update_meta'   => post('hr_mem', 'update_meta', ['id' => $D, 'title' => 'pwned']),
+        'checkout'      => post('hr_mem', 'checkout', ['id' => $D]),
+        'new version'   => upload('hr_mem', null, $D_NAME, pdf('evil'), ['document_id' => $D]),
+        'upload into'   => upload('hr_mem', $FC, 'drop.pdf', pdf('drop')),
+    ];
+    foreach ($calls as $what => $r) {
+        expect($r, 404, "hr_mem $what");
+        check(!str_contains($r['body'], $D_NAME) && !str_contains($r['body'], 'Budget'), "hr_mem $what response leaks the file name", $r);
+    }
+    $after = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND user_id = ? AND result = 'denied' AND object_id = ?", [$AUD0, $USERS['hr_mem'], $D]);
+    check($after - $before >= 10, 'a denied audit row per document attempt (>=10)', "new denied rows=" . ($after - $before));
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND user_id = ? AND result = 'denied' AND object_id = ?", [$AUD0, $USERS['hr_mem'], $FC]) >= 1, 'denied audit row for the folder listing');
+    $row = qall('SELECT name, deleted_at, folder_id, title, locked_by FROM dms_documents WHERE id = ?', [$D])[0];
+    check($row['name'] === $D_NAME && $row['deleted_at'] === null && $row['folder_id'] === $FC && $row['title'] === 'Budget secret' && $row['locked_by'] === null, 'document untouched', $row);
+    check((int) q1('SELECT COUNT(*) FROM dms_versions WHERE document_id = ?', [$D]) === 1, 'no version was added');
+});
+
+/* ══ 2. same department name, different project ═════════════════════════════ */
+test(2, 'P2/Finance members cannot see P1/Finance (same department name)', function () use ($D, $FC, $FIN_ROOT, $WS_FIN, $D_NAME) {
+    foreach (['p2_mem', 'p2_da'] as $k) {
+        expect(api($k, 'doc', ['id' => $D]), 404, "$k doc");
+        expect(api($k, 'download', ['id' => $D]), 404, "$k download");
+        expect(api($k, 'list', ['folder_id' => $FC]), 404, "$k list P1/Finance folder");
+        expect(api($k, 'list', ['folder_id' => $FIN_ROOT]), 404, "$k list P1/Finance root");
+        expect(api($k, 'recycle', ['workspace_id' => $WS_FIN]), 404, "$k recycle bin of P1/Finance");
+        expect(api($k, 'members', ['workspace_id' => $WS_FIN]), 404, "$k members of P1/Finance");
+        expect(post($k, 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => 'x']), 404, "$k mkdir in P1/Finance");
+        $ws = api($k, 'workspaces');
+        check(!in_array($WS_FIN, array_column($ws['json']['workspaces'] ?? [], 'id'), true), "$k workspace list excludes P1/Finance", $ws);
+        $s = api($k, 'search', ['q' => $D_NAME]);
+        check($s['status'] === 200 && ($s['json']['results'] ?? null) === [], "$k search by name returns nothing", $s);
+    }
+});
+
+/* ══ 3. search / listing never leak ═════════════════════════════════════════ */
+test(3, 'Search and folder listing never leak another workspace', function () use ($D, $D_NAME, $FC, $HR_ROOT, $WS_FIN, $FIN_ROOT, $RUN) {
+    foreach (['q' => $D_NAME, 'q2' => 'Budget', 'q3' => 'secret', 'q4' => 'pdf', 'q5' => $RUN] as $q) {
+        $s = api('hr_mem', 'search', ['q' => $q]);
+        expect($s, 200, "hr_mem search '$q'");
+        $ids = array_column($s['json']['results'] ?? [], 'id');
+        check(!in_array($D, $ids, true) && !str_contains($s['body'], $D_NAME), "hr_mem search '$q' does not return the Finance file", $s);
+        $s = api('hr_mem', 'search', ['q' => $q, 'workspace_id' => $WS_FIN]);
+        check($s['status'] === 200 && ($s['json']['results'] ?? null) === [], "hr_mem search '$q' scoped to P1/Finance is empty", $s);
+    }
+    $s = api('outsider', 'search', ['q' => $D_NAME]);
+    check($s['status'] === 200 && ($s['json']['results'] ?? null) === [], 'outsider search empty', $s);
+    $ws = api('outsider', 'workspaces');
+    check($ws['status'] === 200 && ($ws['json']['workspaces'] ?? null) === [], 'outsider sees no workspaces', $ws);
+    // positive control: the owner finds it
+    $s = api('fin_con', 'search', ['q' => $D_NAME]);
+    check(in_array($D, array_column($s['json']['results'] ?? [], 'id'), true), 'fin_con finds own file by name (control)', $s);
+    // listing of the HR root shows only HR things
+    $l = api('hr_mem', 'list', ['folder_id' => $HR_ROOT]);
+    expect($l, 200, 'hr_mem lists HR root');
+    check(!str_contains($l['body'], $FC) && !str_contains($l['body'], $FIN_ROOT) && !str_contains($l['body'], 'Budget'), 'HR listing has no Finance ids/names', $l);
+    $ws = api('hr_mem', 'workspaces');
+    check(!in_array($WS_FIN, array_column($ws['json']['workspaces'] ?? [], 'id'), true), 'hr_mem workspace list excludes P1/Finance', $ws);
+    foreach (['recycle', 'quota', 'members'] as $a) expect(api('hr_mem', $a, ['workspace_id' => $WS_FIN]), 404, "hr_mem $a on P1/Finance");
+    expect(api('hr_mem', 'acl', ['folder_id' => $FC]), 404, 'hr_mem acl of Finance folder');
+    expect(api('hr_mem', 'upload_check', ['folder_id' => $FC, 'name' => 'a.pdf', 'size' => 10]), 404, 'hr_mem upload_check into Finance');
+    // garbage / non-uuid ids are 404 too, never 500
+    foreach (["' OR 1=1 --", '../../etc/passwd', str_repeat('a', 500), '00000000-0000-4000-8000-000000000000'] as $bad) {
+        expect(api('hr_mem', 'doc', ['id' => $bad]), 404, 'doc with bogus id ' . mb_substr($bad, 0, 20));
+        expect(api('hr_mem', 'list', ['folder_id' => $bad]), 404, 'list with bogus id ' . mb_substr($bad, 0, 20));
+    }
+});
+
+/* ══ 4. role limits inside the workspace ════════════════════════════════════ */
+test(4, 'Viewer cannot write; contributor cannot touch others\' files or purge', function () use ($D, $D_NAME, $FC, $FIN_ROOT) {
+    expect(upload('fin_view', $FC, 'viewer.pdf', pdf('viewer')), 404, 'viewer upload');
+    expect(post('fin_view', 'delete_doc', ['id' => $D]), 404, 'viewer delete');
+    expect(post('fin_view', 'rename_doc', ['id' => $D, 'name' => 'v.pdf']), 404, 'viewer rename');
+    expect(post('fin_view', 'mkdir', ['parent_id' => $FC, 'name' => 'viewerdir']), 404, 'viewer mkdir');
+    expect(post('fin_view', 'move_doc', ['id' => $D, 'target_id' => $FIN_ROOT]), 404, 'viewer move');
+    expect(upload('fin_view', null, $D_NAME, pdf('v2'), ['document_id' => $D]), 404, 'viewer new version');
+    expect(api('fin_view', 'doc', ['id' => $D]), 200, 'viewer can view (control)');
+    expect(api('fin_view', 'download', ['id' => $D]), 200, 'viewer can download internal file (control)');
+
+    expect(post('fin_con2', 'delete_doc', ['id' => $D]), 404, "contributor deletes another's file");
+    expect(post('fin_con2', 'rename_doc', ['id' => $D, 'name' => 'mine.pdf']), 404, "contributor renames another's file");
+    expect(post('fin_con2', 'move_doc', ['id' => $D, 'target_id' => $FIN_ROOT]), 404, "contributor moves another's file");
+    expect(post('fin_con2', 'acl_set', ['folder_id' => $FC, 'principal_type' => 'role', 'principal' => 'viewer', 'effect' => 'deny', 'perms' => ['VIEW']]), 404, 'contributor changes permissions');
+    expect(post('fin_con2', 'member_add', ['workspace_id' => qall('SELECT workspace_id FROM dms_folders WHERE id = ?', [$FC])[0]['workspace_id'], 'role' => 'dept_admin', 'who' => 'x']), 404, 'contributor adds a member');
+    check(qall('SELECT deleted_at FROM dms_documents WHERE id = ?', [$D])[0]['deleted_at'] === null, 'document still alive');
+
+    $t = upload('fin_con', $FC, 'tmp-delete.pdf', pdf('tmp delete'));
+    expect($t, 200, 'contributor uploads');
+    $tid = $t['json']['document_id'] ?? '';
+    expect(post('fin_con', 'delete_doc', ['id' => $tid]), 200, 'contributor deletes own file (to bin)');
+    expect(post('fin_con', 'purge', ['id' => $tid, 'type' => 'document']), 404, 'contributor purges');
+    expect(post('fin_con2', 'restore', ['id' => $tid, 'type' => 'document']), 404, 'contributor restores');
+    check((int) q1('SELECT COUNT(*) FROM dms_documents WHERE id = ?', [$tid]) === 1, 'file still in the bin after refused purge');
+    expect(post('fin_da', 'purge', ['id' => $tid, 'type' => 'document']), 200, 'dept admin purges (control)');
+    check((int) q1('SELECT COUNT(*) FROM dms_documents WHERE id = ?', [$tid]) === 0, 'purged row is gone');
+});
+
+/* ══ 5. super admin + break-glass ═══════════════════════════════════════════ */
+test(5, 'Super Admin reads content only through approved, time-bound break-glass', function () use ($D, $D_CONTENT, $FC, $WS_FIN, $USERS, $AUD0) {
+    expect(api('sa1', 'download', ['id' => $D]), 404, 'super admin download without break-glass');
+    expect(api('sa1', 'doc', ['id' => $D]), 404, 'super admin doc without break-glass');
+    expect(api('sa1', 'list', ['folder_id' => $FC]), 404, 'super admin list without break-glass');
+    $s = api('sa1', 'search', ['q' => 'Budget']);
+    check(($s['json']['results'] ?? null) === [], 'super admin search empty', $s);
+    $r = admin('sa1', 'bg_request', [], ['workspace_id' => $WS_FIN, 'reason' => 'short']);
+    expect($r, 422, 'break-glass with a too-short reason');
+    $r = admin('sa1', 'bg_request', [], ['workspace_id' => $WS_FIN, 'reason' => 'Vigilance case VC-2026-117: need to inspect the budget file for the inquiry officer.']);
+    expect($r, 200, 'break-glass request');
+    $bg = $r['json']['id'] ?? '';
+    expect(admin('fin_da', 'bg_decide', [], ['id' => $bg, 'decision' => 'approve']), 404, 'non-super approves');
+    expect(admin('sa1', 'bg_decide', [], ['id' => $bg, 'decision' => 'approve']), 403, 'requester approves own request');
+    expect(api('sa1', 'download', ['id' => $D]), 404, 'still no access while pending');
+    // a brand-new admin account cannot approve (blocks "create a second admin and approve yourself")
+    expect(admin('sa2', 'bg_decide', [], ['id' => $bg, 'decision' => 'approve']), 403, 'admin of under 7 days cannot approve');
+    q('UPDATE users SET created_at = NOW() - INTERVAL 30 DAY, role_changed_at = NULL WHERE id = ?', [$USERS['sa2']]);
+    expect(admin('sa2', 'bg_decide', [], ['id' => $bg, 'decision' => 'approve']), 200, 'second super admin approves');
+    $dl = api('sa1', 'download', ['id' => $D]);
+    expect($dl, 200, 'super admin download under break-glass');
+    check($dl['body'] === $D_CONTENT, 'downloaded bytes are the original file');
+    expect(api('sa2', 'download', ['id' => $D]), 404, 'approver has no access (grant is for the requester only)');
+    expect(upload('sa1', $FC, 'it.pdf', pdf('it')), 404, 'break-glass is read-only: upload refused');
+    expect(post('sa1', 'delete_doc', ['id' => $D]), 404, 'break-glass is read-only: delete refused');
+    $n = (int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'break_glass'", [$USERS['fin_da']]);
+    check($n >= 1, 'dept admin was notified', "notifications=$n");
+    foreach (['BREAK_GLASS_REQUEST', 'BREAK_GLASS_APPROVED'] as $a) {
+        check((int) q1('SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = ? AND workspace_id = ?', [$AUD0, $a, $WS_FIN]) === 1, "audit has $a");
+    }
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'download' AND user_id = ? AND result = 'success' AND detail LIKE '%BREAK-GLASS%'", [$AUD0, $USERS['sa1']]) >= 1, 'download audit row is marked BREAK-GLASS');
+    q('UPDATE dms_break_glass SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE id = ?', [$bg]);
+    expect(api('sa1', 'download', ['id' => $D]), 404, 'after expiry: download');
+    expect(api('sa1', 'doc', ['id' => $D]), 404, 'after expiry: doc');
+    expect(admin('sa2', 'bg_decide', [], ['id' => $bg, 'decision' => 'approve']), 404, 'an approved request cannot be re-approved');
+});
+
+/* ══ 6. project admin policy ════════════════════════════════════════════════ */
+test(6, 'Project Admin: no content by default; read-only when policy is on', function () use ($D, $D_CONTENT, $FC, $P1, $P2, $HR_DOC) {
+    expect(api('pa', 'doc', ['id' => $D]), 404, 'policy off: doc');
+    expect(api('pa', 'download', ['id' => $D]), 404, 'policy off: download');
+    expect(api('pa', 'list', ['folder_id' => $FC]), 404, 'policy off: list');
+    expect(admin('pa', 'update_project', [], ['id' => $P1, 'project_admin_reads_content' => '1']), 404, 'project admin cannot switch the policy on himself');
+    check((int) q1('SELECT project_admin_reads_content FROM dms_projects WHERE id = ?', [$P1]) === 0, 'policy still off');
+    expect(admin('sa1', 'update_project', [], ['id' => $P1, 'project_admin_reads_content' => '1']), 200, 'super admin turns the policy on');
+    expect(api('pa', 'doc', ['id' => $D]), 200, 'policy on: doc');
+    $dl = api('pa', 'download', ['id' => $D]);
+    expect($dl, 200, 'policy on: download');
+    check($dl['body'] === $D_CONTENT, 'policy on: right bytes');
+    expect(api('pa', 'doc', ['id' => $HR_DOC]), 200, 'policy on: other workspaces of the same project too');
+    expect(upload('pa', $FC, 'pa.pdf', pdf('pa')), 404, 'policy on: upload refused');
+    expect(post('pa', 'mkdir', ['parent_id' => $FC, 'name' => 'padir']), 404, 'policy on: mkdir refused');
+    expect(post('pa', 'delete_doc', ['id' => $D]), 404, 'policy on: delete refused');
+    expect(post('pa', 'rename_doc', ['id' => $D, 'name' => 'pa.pdf']), 404, 'policy on: rename refused');
+    expect(admin('sa1', 'update_project', [], ['id' => $P1, 'project_admin_reads_content' => '0']), 200, 'policy back off');
+    expect(api('pa', 'doc', ['id' => $D]), 404, 'policy off again: doc');
+    expect(api('aud', 'doc', ['id' => $D]), 404, 'auditor reads no content');
+    expect(api('aud', 'download', ['id' => $D]), 404, 'auditor downloads no content');
+});
+
+/* ══ 7. ACL: deny, inheritance, moves ═══════════════════════════════════════ */
+test(7, 'Explicit DENY beats allow; inherit_perms=0; moving under a denied folder', function () use ($FIN_ROOT, $USERS) {
+    $mk = static fn(?string $parent, string $name) => post('fin_da', 'mkdir', ['parent_id' => (string) $parent, 'name' => $name])['json']['id'] ?? null;
+    $S = $mk($FIN_ROOT, 'Secret');
+    $I = $S ? $mk($S, 'Inner') : null;
+    if (!check($S && $I, 'dept admin can create folders Secret and Secret/Inner')) return;
+    $in = upload('fin_da', $I, 'inner.pdf', pdf('inner'));
+    $innerDoc = $in['json']['document_id'] ?? '';
+    expect(api('fin_con', 'list', ['folder_id' => $I]), 200, 'contributor sees Inner before the deny (control)');
+    expect(post('fin_da', 'acl_set', ['folder_id' => $S, 'principal_type' => 'role', 'principal' => 'contributor', 'effect' => 'deny', 'perms' => ['VIEW']]), 200, 'deny VIEW to contributors on Secret');
+    expect(post('fin_da', 'acl_set', ['folder_id' => $I, 'principal_type' => 'user', 'principal' => (string) $USERS['fin_con'], 'effect' => 'allow', 'perms' => ['VIEW', 'PREVIEW', 'DOWNLOAD', 'UPLOAD']]), 200, 'explicit user ALLOW on Inner');
+    expect(api('fin_con', 'list', ['folder_id' => $S]), 404, 'contributor list Secret');
+    expect(api('fin_con', 'list', ['folder_id' => $I]), 404, 'contributor list Inner (deny inherited, beats user allow)');
+    expect(api('fin_con', 'doc', ['id' => $innerDoc]), 404, 'contributor doc inside denied subtree');
+    expect(upload('fin_con', $I, 'sneak.pdf', pdf('sneak')), 404, 'contributor upload into denied subtree');
+    $s = api('fin_con', 'search', ['q' => 'inner']);
+    check(!in_array($innerDoc, array_column($s['json']['results'] ?? [], 'id'), true), 'search hides denied file', $s);
+    $root = api('fin_con', 'list', ['folder_id' => $FIN_ROOT]);
+    check(!in_array($S, array_column($root['json']['folders'] ?? [], 'id'), true), 'root listing hides Secret from contributor', $root);
+    expect(api('fin_view', 'list', ['folder_id' => $S]), 200, 'viewer (not denied) still sees Secret');
+    expect(api('fin_da', 'list', ['folder_id' => $I]), 200, 'dept admin is never locked out');
+
+    $P = $mk($FIN_ROOT, 'Private');
+    expect(post('fin_da', 'set_inherit', ['id' => $P, 'inherit' => '0']), 200, 'break inheritance on Private');
+    expect(api('fin_con', 'list', ['folder_id' => $P]), 404, 'inherit_perms=0 hides Private from contributor');
+    expect(api('fin_view', 'list', ['folder_id' => $P]), 404, 'inherit_perms=0 hides Private from viewer');
+    expect(api('fin_da', 'list', ['folder_id' => $P]), 200, 'dept admin still sees Private');
+    $root = api('fin_con', 'list', ['folder_id' => $FIN_ROOT]);
+    check(!in_array($P, array_column($root['json']['folders'] ?? [], 'id'), true), 'root listing hides Private', $root);
+    expect(post('fin_da', 'acl_set', ['folder_id' => $P, 'principal_type' => 'user', 'principal' => (string) $USERS['fin_view'], 'effect' => 'allow', 'perms' => ['VIEW']]), 200, 'allow one viewer into Private');
+    expect(api('fin_view', 'list', ['folder_id' => $P]), 200, 'explicitly allowed viewer sees Private');
+    expect(upload('fin_view', $P, 'x.pdf', pdf('x')), 404, '...but VIEW only, no upload');
+
+    $M = $mk($FIN_ROOT, 'Movable');
+    $m = upload('fin_con', $M, 'movable.pdf', pdf('movable'));
+    $mdoc = $m['json']['document_id'] ?? '';
+    expect(api('fin_con', 'list', ['folder_id' => $M]), 200, 'contributor sees Movable before the move (control)');
+    expect(post('fin_da', 'move_folder', ['id' => $M, 'target_id' => $S]), 200, 'dept admin moves Movable under Secret');
+    expect(api('fin_con', 'list', ['folder_id' => $M]), 404, 'access to moved folder removed');
+    expect(api('fin_con', 'doc', ['id' => $mdoc]), 404, 'access to file in moved folder removed (even own file)');
+    expect(api('fin_con', 'download', ['id' => $mdoc]), 404, 'download of moved file refused');
+    // a contributor must not be able to move a folder out of a denied area either
+    expect(post('fin_con', 'move_folder', ['id' => $M, 'target_id' => $FIN_ROOT]), 404, 'contributor cannot move it back out');
+    expect(post('fin_con', 'acl_remove', ['folder_id' => $S, 'id' => '1']), 404, 'contributor cannot remove ACL entries');
+});
+
+/* ══ 8. restricted documents ════════════════════════════════════════════════ */
+test(8, 'Restricted: only the Dept Admin can preview or download', function () use ($FC) {
+    $content = pdf('restricted plan ' . bin2hex(random_bytes(4)));
+    $r = upload('fin_con', $FC, 'Restricted-Plan.pdf', $content, ['classification' => 'restricted']);
+    expect($r, 200, 'upload restricted');
+    $R = $r['json']['document_id'] ?? '';
+    check(q1('SELECT classification FROM dms_documents WHERE id = ?', [$R]) === 'restricted', 'stored as restricted');
+    foreach (['fin_con', 'fin_view', 'fin_con2'] as $k) {
+        // a browser preview hands over the whole file, so Restricted means no preview either
+        $p = api($k, 'preview', ['id' => $R]);
+        expect($p, 404, "$k preview");
+        check(!str_contains($p['body'], 'restricted plan'), "$k preview leaks no bytes");
+        expect(api($k, 'doc', ['id' => $R]), 200, "$k still sees the document's details");
+        expect(api($k, 'download', ['id' => $R]), 404, "$k download");
+        expect(api($k, 'download', ['id' => $R, 'version_id' => q1('SELECT current_version_id FROM dms_documents WHERE id = ?', [$R])]), 404, "$k download with explicit version_id");
+    }
+    expect(api('fin_da', 'preview', ['id' => $R]), 200, 'dept admin preview');
+    $d = api('fin_da', 'download', ['id' => $R]);
+    expect($d, 200, 'dept admin download');
+    check($d['body'] === $content, 'dept admin gets the bytes');
+    // the owner cannot quietly lower the classification to get the download back
+    expect(post('fin_con', 'update_meta', ['id' => $R, 'classification' => 'internal']), 403, 'contributor lowers classification');
+    check(q1('SELECT classification FROM dms_documents WHERE id = ?', [$R]) === 'restricted', 'still restricted');
+});
+
+/* ══ 9. upload validation ═══════════════════════════════════════════════════ */
+test(9, 'Upload validation: type sniffing, macros, names, size, zip bomb', function () use ($FC, $TMP) {
+    $before = (int) q1('SELECT COUNT(*) FROM dms_documents WHERE folder_id = ?', [$FC]);
+    $exe = "MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00" . str_repeat("\x00", 44) . "\x80\x00\x00\x00" . str_repeat("\x00", 64) . "PE\x00\x00L\x01" . str_repeat("\x00", 200);
+    expect(upload('fin_con', $FC, 'invoice.pdf', $exe), 422, '.exe renamed to .pdf');
+    expect(upload('fin_con', $FC, 'setup.exe', $exe), 422, '.exe');
+    expect(upload('fin_con', $FC, 'report.docm', ooxml()), 422, '.docm extension');
+    expect(upload('fin_con', $FC, 'macro.docx', ooxml(['word/vbaProject.bin' => str_repeat("\xd0\xcf\x11\xe0", 64)])), 422, 'docx with vbaProject.bin');
+    expect(upload('fin_con', $FC, 'macro2.xlsx', ooxml(['xl/VBAPROJECT.BIN' => 'x'])), 422, 'xlsx with upper-case VBAPROJECT.BIN');
+    expect(upload('fin_con', $FC, 'nocontent.docx', ooxml([], false)), 422, 'zip without [Content_Types].xml');
+    expect(upload('fin_con', $FC, 'notzip.docx', pdf('not a zip')), 422, 'pdf renamed docx');
+    expect(upload('fin_con', $FC, 'invoice.php.pdf', pdf('php')), 422, 'double extension .php.pdf');
+    expect(upload('fin_con', $FC, 'shell.phtml', "<?php system(\$_GET['c']);"), 422, '.phtml');
+    expect(upload('fin_con', $FC, 'CON.pdf', pdf('con')), 422, 'reserved name CON.pdf');
+    expect(upload('fin_con', $FC, 'lpt1.pdf', pdf('lpt')), 422, 'reserved name lpt1.pdf');
+    expect(upload('fin_con', $FC, '..\\trav.pdf', pdf('trav')), 422, 'backslash traversal ..\\trav.pdf');
+    expect(upload('fin_con', $FC, '.hidden.pdf', pdf('hidden')), 422, 'leading dot');
+    expect(upload('fin_con', $FC, "a\x00b.pdf", pdf('nul')), 422, 'NUL in name');
+    expect(upload('fin_con', $FC, 'bin.txt', "abc\x00def"), 422, 'binary .txt');
+    expect(upload('fin_con', $FC, 'empty.pdf', ''), 422, 'empty file');
+    // "../x.pdf": the API must never store a name with a path in it (rejecting or reducing to the base name are both safe)
+    $t = upload('fin_con', $FC, '../traversal-' . bin2hex(random_bytes(2)) . '.pdf', pdf('traversal'));
+    $travId = $t['json']['document_id'] ?? '';
+    if ($t['status'] === 200) {
+        $nm = (string) q1('SELECT name FROM dms_documents WHERE id = ?', [$t['json']['document_id'] ?? '']);
+        check(!str_contains($nm, '/') && !str_contains($nm, '..'), "'../x.pdf' stored without the path", $nm);
+        note("'../x.pdf' is accepted and stored as '$nm' (basename) rather than rejected — safe, but not a rejection");
+    } else {
+        expect($t, 422, "'../x.pdf'");
+    }
+    expect(upload('fin_con', $FC, '../../../../etc/passwd', "root:x:0:0\n"), 422, '../../etc/passwd (no allowed extension)');
+    // oversize: a sparse file just over the limit (50 MB default)
+    $big = "$TMP/files/big.pdf";
+    $fh = fopen($big, 'w'); fwrite($fh, "%PDF-1.4\n"); ftruncate($fh, 50 * 1024 * 1024 + 1); fclose($fh);
+    $r = post('fin_con', 'upload', ['folder_id' => $FC], ['file' => ['name' => 'big.pdf', 'type' => 'application/pdf', 'tmp_name' => $big, 'error' => 0, 'size' => filesize($big)]]);
+    expect($r, 422, 'file over the size limit');
+    $r = post('fin_con', 'upload', ['folder_id' => $FC], ['file' => ['name' => 'big2.pdf', 'type' => 'application/pdf', 'tmp_name' => '', 'error' => UPLOAD_ERR_INI_SIZE, 'size' => 0]]);
+    expect($r, 422, 'UPLOAD_ERR_INI_SIZE');
+    $r = post('fin_con', 'upload', ['folder_id' => $FC], ['file' => ['name' => ['a.pdf', 'b.pdf'], 'type' => ['x', 'x'], 'tmp_name' => ['', ''], 'error' => [0, 0], 'size' => [1, 1]]]);
+    expect($r, 422, 'multiple files in one field');
+    $u = api('fin_con', 'upload_check', ['folder_id' => $FC, 'name' => 'tool.exe', 'size' => 100]);
+    check($u['status'] === 200 && ($u['json']['ok'] ?? null) === false, 'pre-flight refuses .exe', $u);
+    $u = api('fin_con', 'upload_check', ['folder_id' => $FC, 'name' => 'x.pdf', 'size' => 51 * 1024 * 1024]);
+    check($u['status'] === 200 && ($u['json']['ok'] ?? null) === false, 'pre-flight refuses oversize', $u);
+    // zip bomb: 7 × 50 MB of zeros compresses to a few hundred KB but expands to 350 MB (> 300 MB cap)
+    $zeros = "$TMP/files/zeros.bin";
+    $fh = fopen($zeros, 'w'); ftruncate($fh, 50 * 1024 * 1024); fclose($fh);
+    $parts = [];
+    for ($i = 0; $i < 7; $i++) $parts["word/media/blob$i.bin"] = [$zeros];
+    $bomb = ooxml($parts);
+    unlink($zeros);
+    check(strlen($bomb) < 2 * 1024 * 1024, 'bomb is small on the wire', strlen($bomb));
+    expect(upload('fin_con', $FC, 'bomb.docx', $bomb), 422, 'zip bomb docx');
+    $after = (int) q1('SELECT COUNT(*) FROM dms_documents WHERE folder_id = ? AND id <> ?', [$FC, $travId]);
+    check($after === $before, 'no document row was created by any rejected upload', "before=$before after=$after");
+    $ok = upload('fin_con', $FC, 'clean-' . bin2hex(random_bytes(2)) . '.docx', ooxml());
+    expect($ok, 200, 'a clean docx is accepted (control)');
+    $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+    expect(upload('fin_con', $FC, 'pixel-' . bin2hex(random_bytes(2)) . '.png', $png), 200, 'a png is accepted (control)');
+    expect(upload('fin_con', $FC, 'pixel.jpg', $png), 422, 'png renamed to .jpg');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'upload' AND result = 'denied' AND detail LIKE 'validation:%' AND id > ?", [$GLOBALS['AUD0']]) >= 10, 'rejected uploads are audited');
+});
+
+/* ══ 10. quota ══════════════════════════════════════════════════════════════ */
+test(10, 'Quota: atomic reservation, 413 over quota, recycle bin counts, purge frees', function () use ($WS_P2F, $P2F_ROOT, $ROOT, $TMP, $ENV) {
+    $ws = qall('SELECT used_bytes, reserved_bytes, quota_bytes FROM dms_workspaces WHERE id = ?', [$WS_P2F])[0];
+    $origQuota = (int) $ws['quota_bytes'];
+    $used = (int) $ws['used_bytes'];
+    check((int) $ws['reserved_bytes'] === 0, 'no reservation left over from earlier uploads', $ws);
+    q('UPDATE dms_workspaces SET quota_bytes = ? WHERE id = ?', [$used + 5000, $WS_P2F]);
+    // race: two processes reserve 3000 B at the same instant; only 5000 B are free
+    $start = microtime(true) + 0.6;
+    $procs = [];
+    for ($i = 0; $i < 2; $i++) {
+        $procs[] = proc_open([PHP_BINARY, "$ROOT/dms/tests/reserve.php", "$TMP/sess", $WS_P2F, '3000', sprintf('%.6f', $start), $GLOBALS['APP']], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes[$i], $ROOT, $ENV);
+    }
+    $wins = [];
+    for ($i = 0; $i < 2; $i++) { $wins[] = trim(stream_get_contents($pipes[$i][1])); $e = stream_get_contents($pipes[$i][2]); proc_close($procs[$i]); $e = trim(preg_replace('/^.*Constant DMS_P_ALL already defined.*$/m', '', (string) $e)); if ($e !== '') note("reserve stderr: $e"); }
+    sort($wins);
+    check($wins === ['0', '1'], 'exactly one concurrent reservation wins', implode(',', $wins));
+    check((int) q1('SELECT reserved_bytes FROM dms_workspaces WHERE id = ?', [$WS_P2F]) === 3000, 'reserved_bytes = 3000');
+    q('UPDATE dms_workspaces SET reserved_bytes = 0 WHERE id = ?', [$WS_P2F]);
+
+    expect(upload('p2_mem', $P2F_ROOT, 'too-big.pdf', pdf('big', 6000)), 413, 'upload larger than the space left');
+    $a = upload('p2_mem', $P2F_ROOT, 'fits.pdf', pdf('fits', 3000));
+    expect($a, 200, 'upload that fits');
+    $aid = $a['json']['document_id'] ?? '';
+    $size = (int) q1('SELECT size_bytes FROM dms_documents WHERE id = ?', [$aid]);
+    check((int) q1('SELECT used_bytes FROM dms_workspaces WHERE id = ?', [$WS_P2F]) === $used + $size, 'used_bytes grew by the file size');
+    check((int) q1('SELECT reserved_bytes FROM dms_workspaces WHERE id = ?', [$WS_P2F]) === 0, 'reservation released after commit');
+    expect(upload('p2_mem', $P2F_ROOT, 'second.pdf', pdf('second', 3000)), 413, 'second upload over quota');
+    $uc = api('p2_mem', 'upload_check', ['folder_id' => $P2F_ROOT, 'name' => 'second.pdf', 'size' => 3000]);
+    check(($uc['json']['quota'] ?? false) === true, 'pre-flight reports quota', $uc);
+    expect(post('p2_mem', 'delete_doc', ['id' => $aid]), 200, 'delete to recycle bin');
+    check((int) q1('SELECT used_bytes FROM dms_workspaces WHERE id = ?', [$WS_P2F]) === $used + $size, 'recycle bin still counts');
+    expect(upload('p2_mem', $P2F_ROOT, 'third.pdf', pdf('third', 3000)), 413, 'still over quota while the file is in the bin');
+    $blob = q1('SELECT storage_key FROM dms_versions WHERE document_id = ?', [$aid]);
+    expect(post('p2_da', 'purge', ['id' => $aid, 'type' => 'document']), 200, 'dept admin purges');
+    check((int) q1('SELECT used_bytes FROM dms_workspaces WHERE id = ?', [$WS_P2F]) === $used, 'purge freed the space');
+    check(!is_file("$TMP/storage/objects/" . substr($blob, 0, 2) . '/' . substr($blob, 2, 2) . "/$blob"), 'purged blob deleted from disk');
+    expect(upload('p2_mem', $P2F_ROOT, 'fourth.pdf', pdf('fourth', 3000)), 200, 'upload works again after purge');
+    $q = api('p2_mem', 'quota', ['workspace_id' => $WS_P2F]);
+    expect($q, 200, 'quota endpoint for contributor');
+    check(isset($q['json']['remaining']) && ($q['json']['largest'] ?? null) === null, 'contributor sees numbers, not file names', $q);
+    expect(api('hr_mem', 'quota', ['workspace_id' => $WS_P2F]), 404, 'quota of another workspace');
+    // a version restore also needs space
+    q('UPDATE dms_workspaces SET quota_bytes = ? WHERE id = ?', [$origQuota, $WS_P2F]);
+});
+
+/* ══ 11. CSRF + methods ═════════════════════════════════════════════════════ */
+test(11, 'CSRF and HTTP method enforcement', function () use ($FC, $P1, $WS_FIN, $D, $USERS) {
+    expect(post('fin_con', 'mkdir', ['parent_id' => $FC, 'name' => 'csrf1'], [], ['csrf' => 'none']), 403, 'POST without token');
+    expect(post('fin_con', 'mkdir', ['parent_id' => $FC, 'name' => 'csrf2'], [], ['csrf' => str_repeat('0', 64)]), 403, 'POST with wrong token');
+    expect(post('fin_con', 'mkdir', ['parent_id' => $FC, 'name' => 'csrf3', '_csrf' => str_repeat('a', 64)], [], ['csrf' => 'none']), 403, 'POST with wrong _csrf field');
+    expect(post('fin_con', 'delete_doc', ['id' => $D], [], ['csrf' => 'none']), 403, 'delete without token');
+    expect(api('fin_con', 'mkdir', ['parent_id' => $FC, 'name' => 'csrf4']), 405, 'GET to a POST action');
+    expect(api('fin_con', 'delete_doc', ['id' => $D]), 405, 'GET delete_doc');
+    expect(post('fin_con', 'list', ['folder_id' => $FC]), 405, 'POST to a GET action');
+    expect(api('fin_con', 'nonsense'), 400, 'unknown action');
+    expect(admin('sa1', 'bg_request', [], ['workspace_id' => $WS_FIN, 'reason' => str_repeat('x', 40)], ['csrf' => 'none']), 403, 'admin API POST without token');
+    expect(admin('sa1', 'update_project', ['id' => $P1, 'project_admin_reads_content' => '1']), 405, 'admin API GET to POST action');
+    check((int) q1("SELECT COUNT(*) FROM dms_folders WHERE parent_id = ? AND name LIKE 'csrf%'", [$FC]) === 0, 'nothing was created');
+    check((int) q1('SELECT project_admin_reads_content FROM dms_projects WHERE id = ?', [$P1]) === 0, 'policy unchanged');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'csrf_rejected' AND id > ?", [$GLOBALS['AUD0']]) >= 4, 'CSRF refusals audited');
+    // session: not signed in, idle timeout
+    expect(api(null, 'workspaces'), 401, 'no session');
+    expect(api('fin_con', 'workspaces', [], null, [], ['last_seen' => time() - 16 * 60]), 401, 'idle for 16 minutes');
+    expect(admin(null, 'overview'), 401, 'admin API without session');
+});
+
+/* ══ 12. revocation ═════════════════════════════════════════════════════════ */
+test(12, 'Removing a member / deleting a user takes effect on the next request', function () use ($FC, $D, $WS_FIN, $USERS) {
+    expect(api('rev', 'list', ['folder_id' => $FC]), 200, 'member lists (control)');
+    $c = post('rev', 'checkout', ['id' => $D]);
+    expect($c, 200, 'member checks out a file');
+    $m = api('fin_da', 'members', ['workspace_id' => $WS_FIN]);
+    $aid = null;
+    foreach ($m['json']['members'] ?? [] as $row) if ((int) $row['user_id'] === $USERS['rev']) $aid = $row['id'];
+    check($aid !== null, 'assignment found in members list', $m);
+    expect(post('fin_da', 'member_remove', ['id' => (string) $aid]), 200, 'dept admin removes the member');
+    expect(api('rev', 'list', ['folder_id' => $FC]), 404, 'removed member: list');
+    expect(api('rev', 'doc', ['id' => $D]), 404, 'removed member: doc');
+    expect(api('rev', 'download', ['id' => $D]), 404, 'removed member: download');
+    $ws = api('rev', 'workspaces');
+    check(($ws['json']['workspaces'] ?? null) === [], 'removed member: no workspaces', $ws);
+    check(q1('SELECT locked_by FROM dms_documents WHERE id = ?', [$D]) === null, "removed member's checkout was released");
+    // a dept admin cannot remove another dept admin (only project admin / super admin)
+    $da = null;
+    foreach ($m['json']['members'] ?? [] as $row) if ((int) $row['user_id'] === $USERS['multi']) $da = $row['id'];
+    expect(post('fin_da', 'member_remove', ['id' => (string) $da]), 404, 'dept admin removes a fellow dept admin');
+
+    expect(api('gone', 'list', ['folder_id' => $FC]), 200, 'user lists (control)');
+    q('DELETE FROM users WHERE id = ?', [$USERS['gone']]);
+    expect(api('gone', 'list', ['folder_id' => $FC]), 401, 'deleted user: list');
+    expect(api('gone', 'doc', ['id' => $D]), 401, 'deleted user: doc');
+    expect(post('gone', 'mkdir', ['parent_id' => $FC, 'name' => 'ghost']), 401, 'deleted user: POST');
+});
+
+/* ══ 13. audit chain ════════════════════════════════════════════════════════ */
+test(13, 'Audit chain verifies and the log is append-only', function () use ($D) {
+    $v = admin('aud', 'audit_verify');
+    expect($v, 200, 'auditor verifies the chain');
+    check(($v['json']['ok'] ?? false) === true && ($v['json']['checked'] ?? 0) > 50, 'chain intact', $v);
+    $id = (int) q1('SELECT MAX(id) FROM dms_audit_log');
+    foreach (["UPDATE dms_audit_log SET detail = 'tampered' WHERE id = $id", "UPDATE dms_audit_log SET result = 'success' WHERE result = 'denied'",
+              "DELETE FROM dms_audit_log WHERE id = $id"] as $sql) {
+        $err = null;
+        try { q($sql); } catch (mysqli_sql_exception $e) { $err = $e->getMessage(); }
+        check($err !== null && str_contains($err, 'append-only'), 'refused: ' . substr($sql, 0, 40), $err ?? 'statement succeeded');
+    }
+    $v = admin('aud', 'audit_verify');
+    check(($v['json']['ok'] ?? false) === true, 'chain still intact after tamper attempts', $v);
+    $a = admin('aud', 'audit', ['object_id' => $D]);
+    expect($a, 200, 'auditor reads the log');
+    check(count($a['json']['rows'] ?? []) > 0, 'rows for the document', $a);
+    expect(admin('fin_con', 'audit'), 404, 'contributor reads the log');
+    expect(admin('fin_da', 'audit_export'), 404, 'dept admin exports the log');
+    expect(admin('fin_con', 'audit_verify'), 404, 'contributor verifies');
+    $e = admin('aud', 'audit_export', ['object_id' => $D]);
+    expect($e, 200, 'auditor exports CSV');
+    check(str_starts_with($e['body'], 'id,'), 'CSV header', mb_substr($e['body'], 0, 80));
+});
+
+/* ══ 14. encryption at rest ═════════════════════════════════════════════════ */
+test(14, 'Blobs are encrypted; a tampered blob fails closed', function () use ($TMP, $MARK) {
+    $c = pdf($MARK . '-enc');
+    $up = upload('fin_con', $GLOBALS['FC'], 'enc-' . bin2hex(random_bytes(2)) . '.pdf', $c);
+    expect($up, 200, 'upload');
+    $id = $up['json']['document_id'] ?? '';
+    $key = (string) q1('SELECT v.storage_key FROM dms_versions v JOIN dms_documents d ON d.current_version_id = v.id WHERE d.id = ?', [$id]);
+    $path = "$TMP/storage/objects/" . substr($key, 0, 2) . '/' . substr($key, 2, 2) . "/$key";
+    check(is_file($path), 'blob exists under a random name', $path);
+    $blob = (string) @file_get_contents($path);
+    check($blob !== '' && !str_contains($blob, $MARK) && !str_contains($blob, '%PDF'), 'blob does not contain the plaintext');
+    check(str_starts_with($blob, 'DMS2'), 'blob has the chunked DMS2 envelope header');
+    check((fileperms($path) & 0777) === 0600, 'blob is 0600', decoct(fileperms($path) & 0777));
+    $wrapped = (string) q1('SELECT wrapped_dek FROM dms_versions WHERE storage_key = ?', [$key]);
+    check(strlen($wrapped) === 12 + 16 + 32, 'DEK stored wrapped (iv+tag+ct)', strlen($wrapped));
+    $ok = api('fin_con', 'download', ['id' => $id]);
+    check($ok['status'] === 200 && $ok['body'] === $c, 'download decrypts (control)', $ok);
+    $t = $blob;
+    $pos = strlen($t) - 10;
+    $t[$pos] = chr(ord($t[$pos]) ^ 0x01);
+    file_put_contents($path, $t);
+    $bad = api('fin_con', 'download', ['id' => $id]);
+    expect($bad, 500, 'download of tampered blob');
+    check(!str_contains($bad['body'], $MARK) && !str_contains($bad['body'], '%PDF'), 'no plaintext in the error response', $bad);
+    $pv = api('fin_con', 'preview', ['id' => $id]);
+    expect($pv, 500, 'preview of tampered blob');
+    check(!str_contains($pv['body'], $MARK), 'no plaintext in the preview error');
+    file_put_contents($path, $blob);
+    $ok = api('fin_con', 'download', ['id' => $id]);
+    check($ok['status'] === 200 && $ok['body'] === $c, 'restored blob downloads again', $ok);
+});
+
+/* ══ 15. names, versions, checkout ══════════════════════════════════════════ */
+test(15, 'Same name → 409; new version; restore_version; checkout blocks others', function () use ($D, $D_NAME, $D_CONTENT, $FC) {
+    $r = upload('fin_con', $FC, $D_NAME, pdf('dup'));
+    expect($r, 409, 'same file name in the same folder');
+    check(($r['json']['document_id'] ?? null) === $D, 'conflict names the existing document', $r);
+    $r = upload('fin_con', $FC, strtoupper($D_NAME), pdf('dup2'));
+    expect($r, 409, 'same name, different case');
+    $v2 = pdf('version two ' . bin2hex(random_bytes(3)));
+    $r = upload('fin_con', null, $D_NAME, $v2, ['document_id' => $D]);
+    expect($r, 200, 'upload as new version');
+    check(($r['json']['version'] ?? 0) === 2, 'version 2', $r);
+    $dl = api('fin_con', 'download', ['id' => $D]);
+    check($dl['body'] === $v2, 'current version is v2');
+    expect(upload('fin_con', null, 'other.docx', ooxml(), ['document_id' => $D]), 422, 'new version of a different type');
+    $doc = api('fin_con', 'doc', ['id' => $D]);
+    $v1 = null;
+    foreach ($doc['json']['versions'] ?? [] as $v) if ((int) $v['version_no'] === 1) $v1 = $v['id'];
+    check($v1 !== null, 'version 1 listed', $doc);
+    $old = api('fin_con', 'download', ['id' => $D, 'version_id' => $v1]);
+    check($old['status'] === 200 && $old['body'] === $D_CONTENT, 'old version downloadable by id', $old);
+    $r = post('fin_con', 'restore_version', ['id' => $D, 'version_id' => $v1]);
+    expect($r, 200, 'restore version 1');
+    check(($r['json']['version'] ?? 0) === 3, 'restore creates version 3', $r);
+    $dl = api('fin_con', 'download', ['id' => $D]);
+    check($dl['body'] === $D_CONTENT, 'current content is v1 again');
+    expect(post('fin_con', 'restore_version', ['id' => $D, 'version_id' => q1("SELECT id FROM dms_versions WHERE document_id = ? AND version_no = 1", [$GLOBALS['HR_DOC']])]), 404, 'restore a version id from another document');
+
+    expect(post('fin_con', 'checkout', ['id' => $D]), 200, 'owner checks out');
+    expect(post('fin_con2', 'checkout', ['id' => $D]), 404, 'second checkout by someone else');
+    $r = upload('fin_con2', null, $D_NAME, pdf('blocked'), ['document_id' => $D]);
+    check($r['status'] === 404 || $r['status'] === 409, 'other user cannot add a version while checked out', $r);
+    $r = post('fin_con2', 'restore_version', ['id' => $D, 'version_id' => $v1]);
+    check($r['status'] === 404 || $r['status'] === 409, 'other user cannot restore a version while checked out', $r);
+    expect(post('fin_con2', 'update_meta', ['id' => $D, 'title' => 'hijack']), 404, 'other user cannot edit metadata while checked out');
+    expect(post('fin_con2', 'checkin', ['id' => $D]), 409, 'other user cannot check it in');
+    $vcount = (int) q1('SELECT COUNT(*) FROM dms_versions WHERE document_id = ?', [$D]);
+    check($vcount === 3, 'no version added by the blocked user', $vcount);
+    expect(upload('fin_con', null, $D_NAME, pdf('v4 by owner'), ['document_id' => $D]), 200, 'lock holder adds a version');
+    expect(post('fin_con', 'checkin', ['id' => $D]), 200, 'owner checks in');
+    expect(upload('fin_con2', null, $D_NAME, pdf('v5 by colleague'), ['document_id' => $D]), 200, 'colleague adds a version after check-in');
+    // restore the original content as current so later tests see it
+    post('fin_con', 'restore_version', ['id' => $D, 'version_id' => $v1]);
+    $r = post('fin_con', 'rename_doc', ['id' => $D, 'name' => 'Budget.exe']);
+    expect($r, 422, 'rename cannot change the extension');
+});
+
+/* ══ 16. folder tree rules ══════════════════════════════════════════════════ */
+test(16, 'Folder depth limit, no move into own subtree, no cross-workspace move', function () use ($FIN_ROOT, $HR_ROOT, $HRC, $D, $FC) {
+    $mk = static fn(?string $parent, string $name) => post('multi', 'mkdir', ['parent_id' => (string) $parent, 'name' => $name]);
+    $parent = $FIN_ROOT;
+    $levels = [];
+    for ($d = 1; $d <= 8; $d++) {
+        $r = $mk($parent, "L$d");
+        if (!expect($r, 200, "mkdir depth $d")) return;
+        $parent = $levels[$d] = $r['json']['id'];
+    }
+    expect($mk($parent, 'L9'), 422, 'mkdir depth 9');
+    expect($mk($FIN_ROOT, '../evil'), 422, 'folder name with ../');
+    expect($mk($FIN_ROOT, 'NUL'), 422, 'reserved folder name');
+    expect($mk($FIN_ROOT, 'L1'), 409, 'duplicate folder name');
+    expect($mk($FIN_ROOT, 'l1'), 409, 'duplicate folder name, other case');
+
+    $A = $mk($FIN_ROOT, 'A')['json']['id'] ?? null;
+    $B = $mk($A, 'B')['json']['id'] ?? null;
+    if (!check($A && $B, 'folders A and A/B created')) return;
+    $pathA = q1('SELECT path FROM dms_folders WHERE id = ?', [$A]);
+    expect(post('multi', 'move_folder', ['id' => $A, 'target_id' => $B]), 422, 'move a folder into its own child');
+    expect(post('multi', 'move_folder', ['id' => $A, 'target_id' => $A]), 422, 'move a folder into itself');
+    expect(post('multi', 'move_folder', ['id' => $FIN_ROOT, 'target_id' => $A]), 422, 'move the workspace root');
+    expect(post('multi', 'move_folder', ['id' => $A, 'target_id' => $HR_ROOT]), 404, 'move a folder to another workspace');
+    expect(post('multi', 'move_doc', ['id' => $D, 'target_id' => $HRC]), 404, 'move a document to another workspace');
+    check(q1('SELECT path FROM dms_folders WHERE id = ?', [$A]) === $pathA, 'folder A did not move');
+    check(q1('SELECT folder_id FROM dms_documents WHERE id = ?', [$D]) === $FC, 'document D did not move');
+    check(q1('SELECT workspace_id FROM dms_folders WHERE id = ?', [$A]) === q1('SELECT workspace_id FROM dms_folders WHERE id = ?', [$FIN_ROOT]), 'A still in Finance');
+    // a move that would push the subtree past the depth limit
+    expect(post('multi', 'move_folder', ['id' => $A, 'target_id' => $levels[7]]), 422, 'move making the subtree 9 deep');
+    expect(post('multi', 'move_folder', ['id' => $B, 'target_id' => $levels[7]]), 200, 'move to exactly depth 8 is fine');
+    $row = qall('SELECT depth, path, parent_id FROM dms_folders WHERE id = ?', [$B])[0];
+    check((int) $row['depth'] === 8 && $row['parent_id'] === $levels[7] && str_starts_with($row['path'], q1('SELECT path FROM dms_folders WHERE id = ?', [$levels[7]])), 'path/depth rewritten', $row);
+    // rename a folder to a sibling's name
+    expect(post('multi', 'rename_folder', ['id' => $A, 'name' => 'L1']), 409, 'rename folder onto a sibling name');
+    expect(post('multi', 'rename_folder', ['id' => $FIN_ROOT, 'name' => 'X']), 422, 'rename the root');
+    // delete a non-empty folder as contributor is refused; as dept admin it goes to the bin and hides the subtree
+    $C = post('fin_con', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => 'ConDir'])['json']['id'] ?? '';
+    upload('fin_con', $C, 'in-condir.pdf', pdf('condir'));
+    expect(post('fin_con', 'delete_folder', ['id' => $C]), 403, 'contributor deletes a non-empty folder');
+    expect(post('multi', 'delete_folder', ['id' => $C]), 200, 'dept admin deletes it to the bin');
+    expect(api('fin_con', 'list', ['folder_id' => $C]), 404, 'deleted folder is not listable');
+    $s = api('fin_con', 'search', ['q' => 'in-condir']);
+    check(($s['json']['results'] ?? null) === [], 'files in a binned folder are not searchable', $s);
+});
+
+/* ══ 17. admins cannot grant themselves content access ═════════════════════ */
+test(17, 'Super Admin / Project Admin cannot self-grant a workspace role to bypass break-glass or the policy', function () use ($D, $FC, $WS_FIN, $WS_HR, $USERS, $EMAIL) {
+    // Super Admin: content only through break-glass (two-person rule). A self-granted Dept Admin role skips that.
+    $r = admin('sa1', 'assign_role', [], ['role' => 'dept_admin', 'user_id' => (string) $USERS['sa1'], 'workspace_id' => $WS_FIN]);
+    check($r['status'] !== 200, 'super admin assigns HIMSELF dept_admin of P1/Finance → refused', $r);
+    $r2 = post('sa1', 'member_add', ['workspace_id' => $WS_FIN, 'role' => 'viewer', 'who' => $EMAIL('sa1')]);
+    check($r2['status'] !== 200, 'super admin adds HIMSELF as viewer via member_add → refused', $r2);
+    expect(api('sa1', 'download', ['id' => $D]), 404, 'super admin download after self-grant attempts');
+    // Project Admin: content only when project_admin_reads_content = 1 (it is 0 here)
+    $r3 = admin('pa', 'assign_role', [], ['role' => 'dept_admin', 'user_id' => (string) $USERS['pa'], 'workspace_id' => $WS_FIN]);
+    check($r3['status'] !== 200, 'project admin assigns HIMSELF dept_admin → refused', $r3);
+    $r4 = post('pa', 'member_add', ['workspace_id' => $WS_HR, 'role' => 'viewer', 'who' => $EMAIL('pa')]);
+    check($r4['status'] !== 200, 'project admin adds HIMSELF as viewer via member_add → refused', $r4);
+    expect(api('pa', 'download', ['id' => $D]), 404, 'project admin download with policy off after self-grant attempts');
+    // undo whatever got through so later tests are unaffected
+    q("DELETE FROM dms_role_assignments WHERE user_id IN (?, ?) AND workspace_id IS NOT NULL", [$USERS['sa1'], $USERS['pa']]);
+});
+
+/* ══ 18. a dept admin cannot demote a fellow dept admin ════════════════════ */
+test(18, 'Dept Admin cannot remove or demote a fellow Dept Admin (member_add replace path)', function () use ($WS_FIN, $USERS, $EMAIL, $FIN_ROOT) {
+    $r = post('fin_da', 'member_add', ['workspace_id' => $WS_FIN, 'role' => 'viewer', 'who' => $EMAIL('multi')]);
+    check($r['status'] !== 200, 'fin_da re-adds fellow dept admin "multi" as viewer → refused', $r);
+    $role = q1('SELECT role FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ?', [$USERS['multi'], $WS_FIN]);
+    check($role === 'dept_admin', 'multi is still dept_admin', $role ?? 'no role');
+    if ($role !== 'dept_admin') {   // repair for later tests
+        q('DELETE FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ?', [$USERS['multi'], $WS_FIN]);
+        admin('pa', 'assign_role', [], ['role' => 'dept_admin', 'user_id' => (string) $USERS['multi'], 'workspace_id' => $WS_FIN]);
+    }
+});
+
+/* ══ 19. contributors and folders they do not own ══════════════════════════ */
+test(19, 'Contributor cannot move a folder out from under a deny (exposing it) or rename others\' folders', function () use ($FIN_ROOT, $FC) {
+    $mk = static fn(?string $parent, string $name) => post('fin_da', 'mkdir', ['parent_id' => (string) $parent, 'name' => $name])['json']['id'] ?? null;
+    $B = $mk($FIN_ROOT, 'Board');
+    $Mi = $B ? $mk($B, 'Minutes') : null;
+    if (!check($B && $Mi, 'dept admin creates Board and Board/Minutes')) return;
+    upload('fin_da', $Mi, 'board-minutes.pdf', pdf('board minutes'));
+    expect(post('fin_da', 'acl_set', ['folder_id' => $B, 'principal_type' => 'role', 'principal' => 'viewer', 'effect' => 'deny', 'perms' => ['VIEW']]), 200, 'deny viewers on Board');
+    expect(api('fin_view', 'list', ['folder_id' => $Mi]), 404, 'viewer cannot see Board/Minutes (control)');
+    $r = post('fin_con', 'move_folder', ['id' => $Mi, 'target_id' => $FIN_ROOT]);
+    check($r['status'] !== 200, "contributor moves the Dept Admin's folder Board/Minutes to the root → refused", $r);
+    $v = api('fin_view', 'list', ['folder_id' => $Mi]);
+    check($v['status'] === 404, 'viewer still cannot see Minutes', $v);
+    if ($r['status'] === 200) post('fin_da', 'move_folder', ['id' => $Mi, 'target_id' => $B]);
+    $r = post('fin_con', 'rename_folder', ['id' => $FC, 'name' => 'Contracts-renamed']);
+    check($r['status'] !== 200, "contributor renames the department template folder 'Contracts' → refused", $r);
+    if ($r['status'] === 200) post('fin_da', 'rename_folder', ['id' => $FC, 'name' => 'Contracts']);
+});
+
+/* ══ 20. hardened grant rules: no Super Admin shortcut, account lineage, Dept-Admin-only folder powers ═══ */
+test(20, 'Super Admin cannot appoint Dept Admins; lineage blocks grants; only the Dept Admin moves folders or changes inheritance', function () use ($WS_FIN, $WS_HR, $FIN_ROOT, $FC, $USERS, $EMAIL) {
+    // a Super Admin without a Project Admin assignment cannot hand out content roles
+    $r = admin('sa1', 'assign_role', [], ['role' => 'dept_admin', 'user_id' => (string) $USERS['outsider'], 'workspace_id' => $WS_FIN]);
+    expect($r, 403, 'super admin appoints a dept admin directly');
+    $r = post('sa1', 'member_add', ['workspace_id' => $WS_HR, 'role' => 'viewer', 'who' => $EMAIL('outsider')]);
+    expect($r, 404, 'super admin adds a member directly');
+    check((int) q1('SELECT COUNT(*) FROM dms_role_assignments WHERE user_id = ?', [$USERS['outsider']]) === 0, 'outsider got no role');
+    // lineage: an account the granter created is treated as a possible second identity
+    q('UPDATE users SET created_by = ? WHERE id = ?', [$USERS['pa'], $USERS['outsider']]);
+    $r = admin('pa', 'assign_role', [], ['role' => 'dept_admin', 'user_id' => (string) $USERS['outsider'], 'workspace_id' => $WS_FIN]);
+    expect($r, 403, 'project admin appoints an account he created');
+    check(str_contains($r['json']['error'] ?? '', 'Ask a different administrator'), 'refusal says who must do it', $r);
+    q('UPDATE users SET created_by = ? WHERE id = ?', [$USERS['sa1'], $USERS['outsider']]);
+    $r = admin('sa1', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $USERS['outsider'], 'project_id' => '']);
+    expect($r, 403, 'super admin appoints an auditor he created');
+    q('UPDATE users SET created_by = ? WHERE id = ?', [$USERS['sa1'], $USERS['sa2']]);
+    $r = admin('sa2', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $USERS['outsider'], 'project_id' => '']);
+    expect($r, 403, 'super admin appoints an auditor created by the same admin (shared lineage)');
+    check(str_contains($r['json']['error'] ?? '', 'independent Super Admin'), 'shared-lineage refusal explains the recovery', $r);
+    q('UPDATE users SET created_by = NULL WHERE id IN (?, ?)', [$USERS['outsider'], $USERS['sa2']]);
+    check((int) q1('SELECT COUNT(*) FROM dms_role_assignments WHERE user_id = ?', [$USERS['outsider']]) === 0, 'outsider still has no role');
+    // folder powers that change permissions belong to the Dept Admin only
+    $mine = post('fin_con', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => 'ConOwn'])['json']['id'] ?? null;
+    if (!check($mine !== null, 'contributor creates a folder (control)')) return;
+    $path = q1('SELECT path FROM dms_folders WHERE id = ?', [$mine]);
+    expect(post('fin_con', 'move_folder', ['id' => $mine, 'target_id' => $FC]), 403, 'contributor moves even his own folder');
+    check(q1('SELECT path FROM dms_folders WHERE id = ?', [$mine]) === $path, 'folder did not move');
+    $r = post('fin_con', 'set_inherit', ['id' => $mine, 'inherit' => '0']);
+    check(in_array($r['status'], [403, 404], true), 'contributor breaks inheritance → refused', $r);
+    check((int) q1('SELECT inherit_perms FROM dms_folders WHERE id = ?', [$mine]) === 1, 'inheritance unchanged');
+    $n = (int) q1('SELECT COUNT(*) FROM dms_acl WHERE folder_id = ?', [$mine]);
+    $r = post('fin_con', 'acl_set', ['folder_id' => $mine, 'principal_type' => 'role', 'principal' => 'viewer', 'effect' => 'deny', 'perms' => ['VIEW']]);
+    check(in_array($r['status'], [403, 404], true), 'contributor sets a whole-role rule → refused', $r);
+    check((int) q1('SELECT COUNT(*) FROM dms_acl WHERE folder_id = ?', [$mine]) === $n, 'no rule was added');
+    expect(post('fin_da', 'move_folder', ['id' => $mine, 'target_id' => $FC]), 200, 'dept admin moves it (control)');
+});
+
+/* ── summary + cleanup ───────────────────────────────────────────────────── */
+$failed = array_filter($RESULTS, static fn($r) => $r['fail']);
+$checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
+echo "\n" . str_repeat('─', 72) . "\n";
+printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", count($RESULTS), count($RESULTS) - count($failed), count($failed),
+       $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
+if ($failed) echo 'FAILED: ' . implode(', ', array_map(static fn($r) => $r['n'], $failed)) . "\n";
+if (is_file("$TMP/php-errors.log") && filesize("$TMP/php-errors.log") > 0) {
+    echo "\nServer-side error log (unique messages; the tampered-blob test is expected to log 'integrity check failed'):\n";
+    $seen = [];
+    foreach (file("$TMP/php-errors.log") as $l) {
+        $m = trim(preg_replace('/^\[[^\]]+\]\s*/', '', $l));
+        if ($m === '' || isset($seen[$m])) continue;
+        $seen[$m] = true;
+        echo '  ' . mb_substr($m, 0, 220) . "\n";
+        if (count($seen) >= 20) break;
+    }
+}
+if (getenv('DMS_TEST_KEEP')) { echo "DMS_TEST_KEEP set: fixture left in place ($TMP)\n"; exit($failed ? 1 : 0); }
+cleanup();
+echo "fixture removed (audit rows kept: the log is append-only)\n";
+exit($failed ? 1 : 0);

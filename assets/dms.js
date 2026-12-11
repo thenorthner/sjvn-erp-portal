@@ -1,0 +1,1340 @@
+/* Document Management System: the document browser (dms.php).
+   Every list and action goes to dms_api.php, which checks permissions on every request. What this script hides or
+   shows is for convenience only. All DOM is built with createElement / textContent: no server data is ever parsed
+   as HTML. POSTs carry the X-CSRF-Token header; every request is same-origin with credentials.
+   A 401 from any request means the session ended (idle timeout): the "Your session ended" dialog opens. */
+(function () {
+  'use strict';
+
+  var root = document.querySelector('[data-dms]');
+  if (!root) return;
+
+  var API = 'dms_api.php';
+  var CSRF = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+  var MAX_UPLOAD = parseInt(root.getAttribute('data-max-upload'), 10) || 0;
+  var ALLOWED = (root.getAttribute('data-allowed') || '').split(',').filter(Boolean);
+  var PREVIEWABLE = ['pdf', 'png', 'jpg', 'jpeg'];
+  var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  var CLASS_LABEL = { 'public': 'Public', internal: 'Internal', confidential: 'Confidential', restricted: 'Restricted' };
+  var ROLE_LABEL = { dept_admin: 'Dept Admin', contributor: 'Contributor', viewer: 'Viewer',
+                     project_admin: 'Project Admin (read only)', break_glass: 'Break-glass access (read only)' };
+  var PERM_LABEL = { VIEW: 'View', PREVIEW: 'Preview', DOWNLOAD: 'Download', UPLOAD: 'Upload', CREATE_FOLDER: 'Create folders',
+                     RENAME: 'Rename', MOVE: 'Move', EDIT_METADATA: 'Edit details', NEW_VERSION: 'New version', DELETE: 'Delete',
+                     RESTORE: 'Restore from bin', SHARE: 'Share', MANAGE_PERMISSIONS: 'Manage permissions' };
+
+  var state = {
+    workspaces: [], ws: null, view: 'files',
+    folderId: null, page: 1, sort: 'name', dir: 'asc', filter: '',
+    listing: null, openDoc: null, ended: false
+  };
+
+  /* ── small helpers ─────────────────────────────────────────────── */
+  function $(id) { return document.getElementById(id); }
+
+  /** el('button', {class:'btn', type:'button', onclick: fn, text:'Save'}, child, …). Never sets innerHTML. */
+  function el(tag, attrs) {
+    var n = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        var v = attrs[k];
+        if (v === null || v === undefined || v === false) return;
+        if (k === 'text') n.textContent = String(v);
+        else if (k === 'class') n.className = v;
+        else if (k.slice(0, 2) === 'on' && typeof v === 'function') n.addEventListener(k.slice(2), v);
+        else if (k === 'hidden') n.hidden = !!v;
+        else if (k === 'disabled') n.disabled = !!v;
+        else if (k === 'checked') n.checked = !!v;
+        else if (k === 'value') n.value = String(v);
+        else n.setAttribute(k, v === true ? '' : String(v));
+      });
+    }
+    for (var i = 2; i < arguments.length; i++) append(n, arguments[i]);
+    return n;
+  }
+  function append(n, c) {
+    if (c === null || c === undefined || c === false) return;
+    if (Array.isArray(c)) { c.forEach(function (x) { append(n, x); }); return; }
+    n.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }
+  function icon(name) {
+    var t = $('dms-icons');
+    var s = t && t.content.querySelector('[data-ic="' + name + '"] svg');
+    return s ? s.cloneNode(true) : null;
+  }
+  function has(perms, p) { return Array.isArray(perms) && perms.indexOf(p) !== -1; }
+  function ext(name) { var m = /\.([^.]+)$/.exec(name || ''); return m ? m[1].toLowerCase() : ''; }
+  function bytes(n) {
+    n = Number(n) || 0;
+    var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? String(n) : n.toFixed(n < 10 ? 1 : 0)) + ' ' + u[i];
+  }
+  function when(s) {
+    if (!s) return '';
+    var d = new Date(String(s).replace(' ', 'T'));
+    if (isNaN(d)) return String(s);
+    return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  function role() { return state.ws ? state.ws.role : null; }
+  function isDA() { return role() === 'dept_admin'; }
+  function canWriteRole() { return role() === 'dept_admin' || role() === 'contributor'; }
+  function canWriteWs() { return state.ws && !state.ws.read_only && (role() === 'dept_admin' || role() === 'contributor'); }
+  function fileIcon(name) {
+    var e = ext(name);
+    if (e === 'xlsx' || e === 'csv') return icon('sheet');
+    if (e === 'png' || e === 'jpg' || e === 'jpeg') return icon('image');
+    if (e === 'dwg') return icon('drawing');
+    return icon('file');
+  }
+
+  /* ── messages ──────────────────────────────────────────────────── */
+  var flashEl = $('flash');
+  var flashTimer = null;
+  function flash(msg, isErr) {
+    clearTimeout(flashTimer);
+    flashEl.textContent = msg || '';
+    flashEl.classList.toggle('flash--err', !!isErr);
+    if (msg && !isErr) flashTimer = setTimeout(function () { flashEl.textContent = ''; }, 8000);
+  }
+  function fail(e) {
+    if (e && e.sessionEnded) return;
+    flash((e && e.message) || 'Something went wrong. Try again.', true);
+  }
+
+  /* ── API ───────────────────────────────────────────────────────── */
+  function ApiError(message, status, data) { this.message = message; this.status = status; this.data = data || {}; }
+  ApiError.prototype = Object.create(Error.prototype);
+
+  function sessionEnded() {
+    if (state.ended) return;
+    state.ended = true;
+    document.querySelectorAll('dialog[open]').forEach(function (d) { if (d.id !== 'dms-ended') d.close(); });
+    flash('Your session ended. Sign in again to continue.', true);
+    var d = $('dms-ended');
+    if (d && !d.open) d.showModal();
+  }
+
+  function defaultError(status) {
+    if (status === 404) return 'That item was not found, or you do not have access to it.';
+    if (status === 403) return 'You are not allowed to do that.';
+    if (status === 413) return 'Not enough storage left in this department.';
+    if (status === 429) return 'Too many files opened in a short time. Wait a few minutes and try again.';
+    return 'Something went wrong on the server. Try again.';
+  }
+
+  function url(action, params) {
+    var q = 'action=' + encodeURIComponent(action);
+    if (params) Object.keys(params).forEach(function (k) {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== '') q += '&' + encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+    });
+    return API + '?' + q;
+  }
+
+  /** GET when body is undefined, else POST JSON with the CSRF header. Resolves to the JSON; rejects with ApiError. */
+  function api(action, params, body) {
+    if (state.ended) return Promise.reject({ sessionEnded: true });
+    var opts = { credentials: 'same-origin', headers: { 'Accept': 'application/json' } };
+    if (body !== undefined) {
+      opts.method = 'POST';
+      opts.headers['Content-Type'] = 'application/json';
+      opts.headers['X-CSRF-Token'] = CSRF;
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(url(action, params), opts).then(function (res) {
+      if (res.status === 401) { sessionEnded(); throw { sessionEnded: true }; }
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new ApiError(data.error || defaultError(res.status), res.status, data);
+        return data;
+      });
+    }, function () {
+      throw new ApiError('The server could not be reached. Check your connection and try again.', 0);
+    });
+  }
+  function post(action, body) { return api(action, null, body || {}); }
+
+  /* Downloads go through fetch so a 401 / 404 / 429 shows a message instead of a JSON page. */
+  function download(docId, name, versionId) {
+    if (state.ended) return;
+    flash('Preparing ' + name + '…');
+    fetch(url('download', { id: docId, version_id: versionId }), { credentials: 'same-origin' }).then(function (res) {
+      if (res.status === 401) { sessionEnded(); throw { sessionEnded: true }; }
+      if (!res.ok) return res.json().catch(function () { return {}; }).then(function (d) { throw new ApiError(d.error || defaultError(res.status), res.status); });
+      return res.blob().then(function (b) {
+        var href = URL.createObjectURL(b);
+        var a = el('a', { href: href, download: name, hidden: true });
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(href); a.remove(); }, 2000);
+        flash('Downloaded ' + name + '.');
+      });
+    }).catch(fail);
+  }
+
+  /* ── dialogs ───────────────────────────────────────────────────── */
+  var lastFocus = null;
+  function openDialog(d) {
+    if (state.ended && d.id !== 'dms-ended') return;
+    if (!d.open) { lastFocus = document.activeElement; d.showModal(); }
+  }
+  document.addEventListener('click', function (e) {
+    var c = e.target.closest('[data-close]');
+    if (c) { var d = c.closest('dialog'); if (d) d.close(); }
+  });
+  document.querySelectorAll('dialog.dms-dialog').forEach(function (d) {
+    d.addEventListener('close', function () {
+      if (d.id === 'dms-preview') clear($('dms-preview-body'));     // stop the iframe
+      if (lastFocus && document.contains(lastFocus) && !document.querySelector('dialog[open]')) lastFocus.focus();
+    });
+    if (d.id === 'dms-ended') d.addEventListener('cancel', function (e) { e.preventDefault(); });
+    if (d.id === 'dms-doc') d.addEventListener('close', function () {
+      var h = readHash();
+      if (h.d) { delete h.d; history.replaceState(null, '', hashFor(h)); }
+      state.openDoc = null;
+    });
+  });
+
+  function confirmBox(title, text, okLabel, danger) {
+    return new Promise(function (resolve) {
+      var d = $('dms-confirm'), ok = $('dms-confirm-ok');
+      $('dms-confirm-h').textContent = title;
+      $('dms-confirm-text').textContent = text;
+      ok.textContent = okLabel || 'Yes';
+      ok.className = 'btn ' + (danger ? 'btn--danger' : 'btn--primary');
+      var done = false;
+      function finish(v) { if (done) return; done = true; ok.removeEventListener('click', onOk); d.removeEventListener('close', onClose); resolve(v); }
+      function onOk() { finish(true); d.close(); }
+      function onClose() { finish(false); }
+      ok.addEventListener('click', onOk);
+      d.addEventListener('close', onClose);
+      openDialog(d);
+      d.querySelector('[data-close]').focus();
+    });
+  }
+
+  /** Name prompt. submit(name) returns a promise; a rejection shows its message under the field. */
+  function promptBox(title, label, value, okLabel, submit) {
+    var d = $('dms-prompt'), form = $('dms-prompt-form'), inp = $('dms-prompt-input'), err = $('dms-prompt-err');
+    $('dms-prompt-h').textContent = title;
+    $('dms-prompt-label').textContent = label;
+    $('dms-prompt-ok').textContent = okLabel || 'Save';
+    inp.value = value || '';
+    inp.removeAttribute('aria-invalid');
+    err.hidden = true;
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      var v = inp.value.trim();
+      if (!v) { showErr('Enter a name.'); return; }
+      $('dms-prompt-ok').disabled = true;
+      submit(v).then(function () { d.close(); }, function (ex) {
+        if (ex && ex.sessionEnded) return;
+        showErr((ex && ex.message) || 'That did not work.');
+      }).then(function () { $('dms-prompt-ok').disabled = false; });
+    };
+    function showErr(m) { err.textContent = m; err.hidden = false; inp.setAttribute('aria-invalid', 'true'); inp.focus(); }
+    openDialog(d);
+    inp.focus();
+    if (value) { var dot = value.lastIndexOf('.'); inp.setSelectionRange(0, dot > 0 ? dot : value.length); }
+  }
+
+  /* ── badges ────────────────────────────────────────────────────── */
+  function classBadge(cls, perms) {
+    var b = el('span', { class: 'dms-badge dms-badge--' + cls, text: CLASS_LABEL[cls] || cls });
+    if (cls === 'restricted' && perms && !has(perms, 'DOWNLOAD')) {
+      return [b, ' ', el('span', { class: 'dms-chip', text: 'Dept Admin only' })];
+    }
+    return b;
+  }
+  function statusChips(d) {
+    var out = [];
+    if (d.status === 'scanning') out.push(el('span', { class: 'dms-chip dms-chip--wait', text: 'Being scanned' }));
+    if (d.status === 'quarantined') out.push(el('span', { class: 'dms-chip dms-chip--bad', text: 'Blocked by antivirus' }));
+    if (d.locked_by_me) out.push(el('span', { class: 'dms-chip dms-chip--lock' }, icon('lock'), 'Checked out by you'));
+    else if (d.locked || d.locked_by) out.push(el('span', { class: 'dms-chip dms-chip--lock' }, icon('lock'), d.locked_by ? 'Checked out by ' + d.locked_by : 'Checked out'));
+    return out;
+  }
+
+  /* ── routing (location.hash: #ws=<id>&f=<folder>&v=<view>&d=<doc>) ── */
+  function readHash() {
+    var o = {};
+    location.hash.replace(/^#/, '').split('&').forEach(function (p) {
+      var kv = p.split('=');
+      if (kv[0]) o[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
+    });
+    return o;
+  }
+  function hashFor(o) {
+    var parts = [];
+    ['ws', 'f', 'v', 'd'].forEach(function (k) { if (o[k]) parts.push(k + '=' + encodeURIComponent(o[k])); });
+    return '#' + parts.join('&');
+  }
+  function go(o) {
+    var h = hashFor(o);
+    if (h === location.hash) route(); else location.hash = h;
+  }
+  window.addEventListener('hashchange', route);
+
+  function route() {
+    if (!state.workspaces.length) return;
+    var h = readHash();
+    var ws = state.workspaces.filter(function (w) { return w.id === h.ws; })[0] || state.ws || state.workspaces[0];
+    var wsChanged = !state.ws || state.ws.id !== ws.id;
+    state.ws = ws;
+    $('dms-ws').value = ws.id;
+    var views = ['files', 'search', 'recycle', 'members', 'notifications'];
+    var v = views.indexOf(h.v) !== -1 ? h.v : 'files';
+    if (v === 'members' && !isDA()) v = 'files';
+    if (v === 'recycle' && !canWriteRole()) v = 'files';
+    if (wsChanged) { renderWsChrome(); loadQuota(); }
+    var f = UUID.test(h.f || '') ? h.f : ws.root_id;
+    if (f !== state.folderId) { state.page = 1; state.filter = ''; $('dms-filter').value = ''; }
+    state.folderId = f;
+    showView(v);
+    if (v === 'files') loadList().then(function () { if (UUID.test(h.d || '')) openDoc(h.d); });
+  }
+
+  function showView(v) {
+    var prev = state.view;
+    state.view = v;
+    document.querySelectorAll('[data-nav]').forEach(function (b) {
+      if (b.getAttribute('data-nav') === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('#content .app-view').forEach(function (s) { s.hidden = s.getAttribute('data-view') !== v; });
+    var heads = {
+      files: [state.ws ? state.ws.department : 'Files', state.ws ? 'Folders and files of this department. Only its members can open them.' : ''],
+      search: ['Search', 'Find documents across the workspaces you belong to.'],
+      recycle: ['Recycle bin', isDA() ? 'Deleted folders and files of this workspace.' : 'Folders and files you deleted.'],
+      members: ['Members', 'Who can open ' + (state.ws ? state.ws.label : 'this workspace') + ', and what they can do.'],
+      notifications: ['Notifications', 'Messages about your documents and access.']
+    };
+    $('view-h').textContent = heads[v][0];
+    $('view-line').textContent = heads[v][1];
+    if (v !== 'files') { $('dms-new-folder').hidden = true; $('dms-upload-open').hidden = true; }
+    if (v === 'search') { renderSearchIdle(); }
+    if (v === 'recycle') loadBin();
+    if (v === 'members') loadMembers();
+    if (v === 'notifications') loadNotifs();
+    if (prev !== v) $('view-h').focus();
+  }
+
+  document.querySelectorAll('[data-nav]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = b.getAttribute('data-nav');
+      go({ ws: state.ws && state.ws.id, f: v === 'files' ? state.folderId : null, v: v === 'files' ? null : v });
+    });
+  });
+
+  /* ── workspaces ────────────────────────────────────────────────── */
+  function loadWorkspaces() {
+    return api('workspaces').then(function (data) {
+      state.workspaces = (data.workspaces || []).filter(function (w) { return w.root_id; }).map(function (w) {
+        w.label = w.project_code + ' / ' + w.department;
+        return w;
+      });
+      var sel = clear($('dms-ws'));
+      if (!state.workspaces.length) {
+        sel.appendChild(el('option', { value: '', text: 'No workspace' }));
+        $('dms-role-line').textContent = 'No document workspace';
+        $('dms-none').hidden = false;
+        document.querySelectorAll('[data-nav]').forEach(function (b) { b.disabled = true; });
+        $('view-h').textContent = 'Documents';
+        $('view-line').textContent = '';
+        return;
+      }
+      var groups = {};
+      state.workspaces.forEach(function (w) {
+        var key = w.project_code + ': ' + w.project_name;
+        if (!groups[key]) { groups[key] = el('optgroup', { label: key }); sel.appendChild(groups[key]); }
+        groups[key].appendChild(el('option', { value: w.id, text: w.department + (w.read_only ? ' (read only)' : '') }));
+      });
+      sel.disabled = state.workspaces.length < 2;
+      route();
+      loadNotifCount();
+    }).catch(function (e) {
+      fail(e);
+      $('dms-role-line').textContent = '';
+    });
+  }
+  $('dms-ws').addEventListener('change', function () {
+    var w = state.workspaces.filter(function (x) { return x.id === $('dms-ws').value; })[0];
+    if (!w) return;
+    var v = state.view === 'members' && w.role !== 'dept_admin' ? null : (state.view === 'files' ? null : state.view);
+    go({ ws: w.id, f: w.root_id, v: v });
+  });
+
+  function renderWsChrome() {
+    var w = state.ws;
+    $('dms-role-line').textContent = (ROLE_LABEL[w.role] || 'Member') + ' · ' + w.label;
+    var eb = clear($('dms-eyebrow'));
+    append(eb, [el('b', { text: w.project_code }), el('span', { 'aria-hidden': 'true', text: '·' }), el('span', { text: w.project_name || '' }),
+      w.read_only ? [el('span', { 'aria-hidden': 'true', text: '·' }), el('span', { text: 'Read only' })] : null]);
+    document.querySelector('[data-nav="members"]').hidden = w.role !== 'dept_admin';
+    document.querySelector('[data-nav="recycle"]').hidden = !(w.role === 'dept_admin' || w.role === 'contributor');
+    var note = $('dms-access-note');
+    var msg = '';
+    if (w.role === 'project_admin') msg = 'You can read this workspace because your project allows Project Admins to read content. You cannot change anything. Every file you open is recorded.';
+    else if (w.role === 'break_glass') msg = 'Emergency (break-glass) access: read only, for a limited time. Every file you open is recorded and the Dept Admins are told.';
+    else if (w.read_only) msg = 'This workspace is read only: it is archived or its project is closed. You can open files but not change them.';
+    note.textContent = msg;
+    note.hidden = !msg;
+  }
+
+  /* ── quota meter (Contributors and Dept Admins) ────────────────── */
+  function loadQuota() {
+    var box = $('dms-quota');
+    if (!state.ws || (state.ws.role !== 'dept_admin' && state.ws.role !== 'contributor')) { box.hidden = true; return; }
+    var wsId = state.ws.id;
+    api('quota', { workspace_id: wsId }).then(function (q) {
+      if (!state.ws || state.ws.id !== wsId) return;
+      state.quota = q;
+      box.hidden = false;
+      var used = (q.used || 0) + (q.reserved || 0), total = q.total || 0;
+      var pct = total > 0 ? Math.min(100, Math.round(used * 100 / total)) : 100;
+      var fill = $('dms-quota-fill');
+      fill.style.width = pct + '%';
+      var lvl = total === 0 || pct >= 100 ? 'full' : pct >= 95 ? 'high' : pct >= 80 ? 'warn' : 'ok';
+      box.className = 'dms-quota dms-quota--' + lvl;
+      $('dms-quota-used').textContent = total > 0 ? bytes(used) : '0';
+      $('dms-quota-of').textContent = total > 0 ? 'of ' + bytes(total) + ' · ' + pct + '%' : 'none allocated';
+      $('dms-quota-text').textContent = total > 0
+        ? bytes(used) + ' of ' + bytes(total) + ' used (' + pct + '%). ' + bytes(q.remaining) + ' free.'
+        : 'No storage has been allocated to this workspace yet.';
+      var stateMsg = {
+        ok: '',
+        warn: 'Storage is over 80% full. Delete old versions or files you no longer need.',
+        high: 'Storage is over 95% full. Uploads will stop soon. Ask your Dept Admin to free space or request more.',
+        full: total === 0 ? 'Uploads are not possible until your Project Admin allocates storage.' : 'Storage is full. Uploads are blocked until space is freed or the quota is raised.'
+      }[lvl];
+      $('dms-quota-state').textContent = stateMsg;
+      // the recycle bin still counts: say so where it helps
+      if (lvl !== 'ok') $('dms-quota-state').textContent += ' Files in the recycle bin still count until they are deleted for good.';
+    }).catch(function (e) { if (e && e.status === 404) box.hidden = true; else fail(e); });
+  }
+
+  /* ── files view ────────────────────────────────────────────────── */
+  var listSeq = 0;
+  function loadList() {
+    if (!state.folderId) return Promise.resolve();
+    var seq = ++listSeq;
+    var body = $('dms-list-body');
+    body.setAttribute('aria-busy', 'true');
+    return api('list', { folder_id: state.folderId, page: state.page, sort: state.sort, dir: state.dir, filter: state.filter }).then(function (data) {
+      if (seq !== listSeq) return;
+      state.listing = data;
+      renderList(data);
+    }).catch(function (e) {
+      if (seq !== listSeq) return;
+      if (e && e.status === 404 && state.ws && state.folderId !== state.ws.root_id) {
+        flash('That folder was not found, or you do not have access to it. Showing the top folder.', true);
+        go({ ws: state.ws.id, f: state.ws.root_id });
+        return;
+      }
+      fail(e);
+    }).then(function () { body.removeAttribute('aria-busy'); });
+  }
+
+  function renderPath(list, crumbs, onPick) {
+    clear(list);
+    crumbs.forEach(function (c, i) {
+      var last = i === crumbs.length - 1;
+      list.appendChild(el('li', { class: 'dms-path__item' },
+        last ? el('span', { 'aria-current': 'location', text: c.name })
+             : el('button', { type: 'button', class: 'dms-path__btn', text: c.name, onclick: function () { onPick(c.id); } })));
+    });
+  }
+
+  function renderList(data) {
+    var f = data.folder, fp = f.perms || [];
+    renderPath($('dms-path'), data.breadcrumb || [], function (id) { go({ ws: state.ws.id, f: id }); });
+    $('dms-folder-h').textContent = state.ws && f.id === state.ws.root_id ? 'All files' : f.name;
+    $('dms-list-cap').textContent = 'Folders and files in ' + f.name + ', sorted by ' + state.sort + (state.dir === 'desc' ? ', descending' : ', ascending');
+
+    // header buttons
+    $('dms-new-folder').hidden = !has(fp, 'CREATE_FOLDER');
+    $('dms-upload-open').hidden = !has(fp, 'UPLOAD');
+    var fa = clear($('dms-folder-actions'));
+    if (!f.is_root) {
+      var folderRow = { id: f.id, name: f.name, perms: fp, inherit_perms: f.inherit_perms };
+      fa.appendChild(folderMenu(folderRow, 'This folder'));
+    } else if (has(fp, 'MANAGE_PERMISSIONS')) {
+      fa.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Folder permissions',
+        onclick: function () { openAcl({ id: f.id, name: f.name }); } }));
+    }
+
+    // sort header state
+    document.querySelectorAll('#dms-list th[data-sort]').forEach(function (th) {
+      var k = th.getAttribute('data-sort');
+      if (k === state.sort) th.setAttribute('aria-sort', state.dir === 'desc' ? 'descending' : 'ascending');
+      else th.removeAttribute('aria-sort');
+    });
+
+    var body = clear($('dms-list-body'));
+    var folders = data.page === 1 ? (data.folders || []) : [];
+    folders.forEach(function (c) { body.appendChild(folderRowEl(c)); });
+    (data.documents || []).forEach(function (d) { body.appendChild(docRowEl(d)); });
+    if (!body.firstChild) {
+      var msg = state.filter ? 'Nothing in this folder matches "' + state.filter + '".' : 'This folder is empty.';
+      if (!state.filter && has(fp, 'UPLOAD')) msg += ' Upload files or drag them here.';
+      body.appendChild(el('tr', null, el('td', { colspan: '6', class: 'dms-empty', text: msg })));
+    }
+
+    var pager = $('dms-pager');
+    pager.hidden = (data.pages || 1) <= 1;
+    $('dms-page-text').textContent = 'Page ' + data.page + ' of ' + data.pages + ' (' + data.total + ' files)';
+    pager.querySelector('[data-page="prev"]').disabled = data.page <= 1;
+    pager.querySelector('[data-page="next"]').disabled = data.page >= data.pages;
+  }
+
+  function folderRowEl(c) {
+    var open = el('button', { type: 'button', class: 'dms-name', onclick: function () { go({ ws: state.ws.id, f: c.id }); } },
+      icon('folder'), el('span', { text: c.name }), el('span', { class: 'sr-only', text: ' (folder)' }));
+    return el('tr', { class: 'dms-row dms-row--folder' },
+      el('td', null, open),
+      el('td', null, c.inherit_perms === 0 ? el('span', { class: 'dms-chip', text: 'Own permissions' }) : ''),
+      el('td', null, ''),
+      el('td', { class: 'num' }, ''),
+      el('td', { class: 'num', text: when(c.created_at) }),
+      el('td', null, el('div', { class: 'row-actions' }, folderMenu(c))));
+  }
+
+  function docRowEl(d) {
+    var open = el('button', { type: 'button', class: 'dms-name', onclick: function () { openDoc(d.id); } },
+      fileIcon(d.name), el('span', null, el('span', { class: 'dms-name__file', text: d.name }),
+        d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null));
+    var actions = el('div', { class: 'row-actions' });
+    if (has(d.perms, 'PREVIEW') && PREVIEWABLE.indexOf(ext(d.name)) !== -1) {
+      actions.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-icbtn', title: 'Preview', onclick: function () { preview(d); } },
+        icon('eye'), el('span', { class: 'sr-only', text: 'Preview ' + d.name }), el('span', { 'aria-hidden': 'true', text: 'Preview' })));
+    }
+    if (has(d.perms, 'DOWNLOAD')) {
+      actions.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-icbtn', title: 'Download', onclick: function () { download(d.id, d.name); } },
+        icon('download'), el('span', { class: 'sr-only', text: 'Download ' + d.name }), el('span', { 'aria-hidden': 'true', text: 'Download' })));
+    }
+    actions.appendChild(docMenu(d));
+    return el('tr', { class: 'dms-row' },
+      el('td', null, open, el('div', { class: 'dms-chips' }, statusChips(d))),
+      el('td', null, classBadge(d.classification, d.perms)),
+      el('td', { class: 'num', text: d.version_no ? 'v' + d.version_no : '' }),
+      el('td', { class: 'num', text: d.size || '' }),
+      el('td', { class: 'num', text: when(d.updated_at) }),
+      el('td', null, actions));
+  }
+
+  /* a small disclosure menu (details/summary): keyboard and screen-reader friendly without ARIA menus */
+  function menu(label, items) {
+    items = items.filter(Boolean);
+    if (!items.length) return el('span');
+    var det = el('details', { class: 'dms-menu' });
+    var list = el('ul', { class: 'dms-menu__list', role: 'list' });
+    items.forEach(function (it) {
+      list.appendChild(el('li', null, el('button', { type: 'button', class: 'dms-menu__item' + (it.danger ? ' dms-menu__item--danger' : ''), text: it.text,
+        onclick: function () { det.open = false; it.run(); } })));
+    });
+    det.appendChild(el('summary', { class: 'btn btn--secondary btn--sm', title: 'More actions' }, icon('more'), el('span', { 'aria-hidden': 'true', text: 'More' }), el('span', { class: 'sr-only', text: label })));
+    det.appendChild(list);
+    det.addEventListener('keydown', function (e) { if (e.key === 'Escape') { det.open = false; det.querySelector('summary').focus(); } });
+    return det;
+  }
+  document.addEventListener('click', function (e) {
+    document.querySelectorAll('details.dms-menu[open]').forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
+  });
+
+  function folderMenu(c, label) {
+    var p = c.perms || [];
+    return menu((label || 'More actions for folder') + ' ' + c.name, [
+      has(p, 'RENAME') && { text: 'Rename', run: function () { renameFolder(c); } },
+      // moving a folder changes what its subtree inherits: the API allows it to the Dept Admin only
+      has(p, 'MOVE') && isDA() && { text: 'Move', run: function () { moveItem('folder', c); } },
+      has(p, 'MANAGE_PERMISSIONS') && { text: 'Permissions', run: function () { openAcl(c); } },
+      has(p, 'DELETE') && { text: 'Delete', danger: true, run: function () { deleteFolder(c); } }
+    ]);
+  }
+  function docMenu(d) {
+    var p = d.perms || [];
+    return menu('More actions for ' + d.name, [
+      { text: 'Details and versions', run: function () { openDoc(d.id); } },
+      has(p, 'RENAME') && { text: 'Rename', run: function () { renameDoc(d); } },
+      has(p, 'MOVE') && { text: 'Move', run: function () { moveItem('doc', d); } },
+      has(p, 'DELETE') && { text: 'Delete', danger: true, run: function () { deleteDoc(d); } }
+    ]);
+  }
+
+  // sorting, filter, paging
+  document.querySelectorAll('.dms-sort').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var k = b.getAttribute('data-sort');
+      if (state.sort === k) state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+      else { state.sort = k; state.dir = k === 'name' ? 'asc' : 'desc'; }
+      state.page = 1;
+      loadList();
+    });
+  });
+  var filterTimer = null;
+  $('dms-filter').addEventListener('input', function () {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(function () { state.filter = $('dms-filter').value.trim(); state.page = 1; loadList(); }, 300);
+  });
+  $('dms-pager').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-page]');
+    if (!b || !state.listing) return;
+    state.page = Math.max(1, Math.min(state.listing.pages, state.page + (b.getAttribute('data-page') === 'next' ? 1 : -1)));
+    loadList().then(function () { $('dms-list').scrollIntoView({ block: 'start' }); });
+  });
+
+  /* ── folder actions ────────────────────────────────────────────── */
+  $('dms-new-folder').addEventListener('click', function () {
+    promptBox('New folder', 'Folder name', '', 'Create folder', function (name) {
+      return post('mkdir', { parent_id: state.folderId, name: name }).then(function () {
+        flash('Folder "' + name + '" created.');
+        loadList();
+      });
+    });
+  });
+  function renameFolder(c) {
+    promptBox('Rename folder', 'New name for "' + c.name + '"', c.name, 'Rename', function (name) {
+      return post('rename_folder', { id: c.id, name: name }).then(function () { flash('Folder renamed to "' + name + '".'); loadList(); });
+    });
+  }
+  function deleteFolder(c) {
+    var txt = isDA()
+      ? 'The folder "' + c.name + '" and everything in it go to the recycle bin. You can restore them from there.'
+      : 'The folder "' + c.name + '" goes to the recycle bin. You can delete only empty folders you created.';
+    confirmBox('Delete this folder?', txt, 'Move to recycle bin', true).then(function (ok) {
+      if (!ok) return;
+      post('delete_folder', { id: c.id }).then(function () {
+        flash('Folder "' + c.name + '" moved to the recycle bin.');
+        if (c.id === state.folderId && state.listing && state.listing.breadcrumb.length > 1) {
+          var bc = state.listing.breadcrumb;
+          go({ ws: state.ws.id, f: bc[bc.length - 2].id });
+        } else loadList();
+      }).catch(fail);
+    });
+  }
+
+  /* ── document actions ──────────────────────────────────────────── */
+  function renameDoc(d, after) {
+    promptBox('Rename file', 'New name for "' + d.name + '" (keep the .' + ext(d.name) + ' ending)', d.name, 'Rename', function (name) {
+      return post('rename_doc', { id: d.id, name: name }).then(function () { flash('File renamed to "' + name + '".'); loadList(); if (after) after(); });
+    });
+  }
+  function deleteDoc(d, after) {
+    confirmBox('Delete this file?', '"' + d.name + '" goes to the recycle bin with all its versions. It can be restored from there.', 'Move to recycle bin', true).then(function (ok) {
+      if (!ok) return;
+      post('delete_doc', { id: d.id }).then(function () {
+        flash('"' + d.name + '" moved to the recycle bin.');
+        loadList();
+        if (after) after();
+      }).catch(fail);
+    });
+  }
+
+  /* ── move: folder picker ───────────────────────────────────────── */
+  function moveItem(kind, item, after) {
+    var d = $('dms-picker'), list = $('dms-picker-list'), err = $('dms-picker-err'), ok = $('dms-picker-ok');
+    var cur = null;
+    $('dms-picker-h').textContent = 'Move "' + item.name + '" to';
+    err.hidden = true;
+    function load(folderId) {
+      clear(list).appendChild(el('li', { class: 'dms-empty', text: 'Loading folders…' }));
+      ok.disabled = true;
+      api('list', { folder_id: folderId, page: 1 }).then(function (data) {
+        cur = data;
+        renderPath($('dms-picker-path'), data.breadcrumb || [], load);
+        clear(list);
+        var kids = (data.folders || []).filter(function (c) { return !(kind === 'folder' && c.id === item.id); });
+        kids.forEach(function (c) {
+          list.appendChild(el('li', null, el('button', { type: 'button', class: 'dms-picker-item', onclick: function () { load(c.id); } },
+            icon('folder'), el('span', { text: c.name }), el('span', { class: 'sr-only', text: ' (open)' }))));
+        });
+        if (!kids.length) list.appendChild(el('li', { class: 'dms-empty', text: 'No folders inside.' }));
+        var need = kind === 'folder' ? 'CREATE_FOLDER' : 'UPLOAD';
+        var here = data.folder.id;
+        var same = kind === 'folder' ? here === state.folderId || here === item.id : here === (item.folder_id || state.folderId);
+        ok.disabled = !has(data.folder.perms, need) || same;
+        ok.textContent = 'Move to "' + data.folder.name + '"';
+        $('dms-picker-note').textContent = same ? 'It is already here. Open another folder.'
+          : (!has(data.folder.perms, need) ? 'You cannot move things into this folder.' : 'Choose a folder in this workspace. Files cannot be moved to another department.');
+      }).catch(function (e) { clear(list); fail(e); });
+    }
+    ok.onclick = function () {
+      if (!cur) return;
+      ok.disabled = true;
+      var target = cur.folder;
+      post(kind === 'folder' ? 'move_folder' : 'move_doc', { id: item.id, target_id: target.id }).then(function () {
+        d.close();
+        flash('"' + item.name + '" moved to "' + target.name + '".');
+        loadList();
+        if (after) after();
+      }).catch(function (e) {
+        if (e && e.sessionEnded) return;
+        err.textContent = e.message; err.hidden = false; ok.disabled = false;
+      });
+    };
+    openDialog(d);
+    load(state.ws.root_id);
+  }
+
+  /* ── preview ───────────────────────────────────────────────────── */
+  function preview(d) {
+    if (PREVIEWABLE.indexOf(ext(d.name)) === -1) { flash('This file type has no preview. Download it instead.', true); return; }
+    var body = clear($('dms-preview-body'));
+    $('dms-preview-h').textContent = 'Preview: ' + d.name;
+    body.appendChild(el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: url('preview', { id: d.id }),
+      referrerpolicy: 'same-origin' }));
+    body.appendChild(el('p', { class: 'form__note', text: 'Opening a preview is recorded in the audit log.' }));
+    openDialog($('dms-preview'));
+  }
+
+  /* ── document details ──────────────────────────────────────────── */
+  function openDoc(id) {
+    var d = $('dms-doc'), body = clear($('dms-doc-body'));
+    body.appendChild(el('p', { class: 'dms-empty', text: 'Loading…' }));
+    $('dms-doc-h').textContent = 'Document';
+    openDialog(d);
+    return api('doc', { id: id }).then(function (data) {
+      state.openDoc = data.document;
+      renderDoc(data.document, data.versions || []);
+    }).catch(function (e) {
+      clear(body);
+      if (e && e.sessionEnded) return;
+      body.appendChild(el('p', { class: 'flash flash--err', text: e.message }));
+    });
+  }
+  function refreshDoc() { if (state.openDoc && $('dms-doc').open) openDoc(state.openDoc.id); }
+
+  function renderDoc(doc, versions) {
+    var p = doc.perms || [];
+    var body = clear($('dms-doc-body'));
+    $('dms-doc-h').textContent = doc.name;
+
+    // summary
+    body.appendChild(el('div', { class: 'dms-doc-sum' },
+      classBadge(doc.classification, p), statusChips(doc),
+      el('p', { class: 'form__note', text: (doc.owner ? 'Owner: ' + doc.owner.name + '. ' : '') + 'Size ' + doc.size + '. Updated ' + when(doc.updated_at) + '.' })));
+    if (doc.classification === 'restricted' && !has(p, 'DOWNLOAD')) {
+      body.appendChild(el('p', { class: 'dms-notice', text: 'Restricted document: only the Dept Admin can open or download it. Everyone else sees its details only.' }));
+    }
+
+    // actions
+    var acts = el('div', { class: 'btn-row dms-doc-acts' });
+    var previewable = doc.previewable && PREVIEWABLE.indexOf(ext(doc.name)) !== -1;
+    if (has(p, 'PREVIEW') && previewable) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { preview(doc); } }, icon('eye'), 'Preview'));
+    if (has(p, 'DOWNLOAD')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--primary btn--sm', onclick: function () { download(doc.id, doc.name); } }, icon('download'), 'Download'));
+    if (!doc.locked_by && has(p, 'NEW_VERSION')) {
+      acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Check out',
+        title: 'Lock the file while you edit it, so nobody else adds a version',
+        onclick: function () { post('checkout', { id: doc.id }).then(function () { flash('Checked out. Others cannot add versions until you check it in.'); refreshDoc(); loadList(); }).catch(fail); } }));
+    }
+    if (doc.locked_by && (doc.locked_by_me || isDA())) {
+      acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: doc.locked_by_me ? 'Check in' : 'Release check-out',
+        onclick: function () { post('checkin', { id: doc.id }).then(function () { flash('Checked in.'); refreshDoc(); loadList(); }).catch(fail); } }));
+    }
+    if (has(p, 'NEW_VERSION')) acts.appendChild(newVersionPicker(doc));
+    if (has(p, 'RENAME')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Rename', onclick: function () { renameDoc(doc, refreshDoc); } }));
+    if (has(p, 'MOVE')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Move', onclick: function () { moveItem('doc', doc, refreshDoc); } }));
+    if (has(p, 'DELETE')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--danger btn--sm', text: 'Delete',
+      onclick: function () { deleteDoc(doc, function () { $('dms-doc').close(); }); } }));
+    if (acts.firstChild) body.appendChild(acts);
+    if (doc.status === 'scanning') body.appendChild(el('p', { class: 'form__note', text: 'This file is still being scanned for viruses. It can be opened once the scan is clean.' }));
+
+    // metadata
+    body.appendChild(metaSection(doc, has(p, 'EDIT_METADATA')));
+
+    // versions
+    var vs = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-ver-h' }, el('h3', { id: 'dms-ver-h', class: 'dms-sub-h', text: 'Versions' }));
+    var tbl = el('table', { class: 'tbl dms-tbl dms-tbl--compact' },
+      el('caption', { class: 'sr-only', text: 'Versions of ' + doc.name + ', newest first' }),
+      el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Version' }), el('th', { scope: 'col', text: 'Uploaded' }),
+        el('th', { scope: 'col', text: 'By' }), el('th', { scope: 'col', text: 'Size' }), el('th', { scope: 'col', text: 'Scan' }),
+        el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Actions' })))));
+    var tb = el('tbody');
+    versions.forEach(function (v, i) {
+      var okScan = v.scan_status === 'clean' || v.scan_status === 'not_scanned';
+      var cell = el('div', { class: 'row-actions' });
+      var fname = doc.name.replace(/(\.[^.]+)$/, '_v' + v.version_no + '$1');
+      if (okScan && has(p, 'DOWNLOAD')) cell.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { download(doc.id, i === 0 ? doc.name : fname, v.id); } },
+        el('span', { 'aria-hidden': 'true', text: 'Download' }), el('span', { class: 'sr-only', text: 'Download version ' + v.version_no })));
+      if (i > 0 && okScan && has(p, 'NEW_VERSION')) cell.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm',
+        onclick: function () { restoreVersion(doc, v); } },
+        el('span', { 'aria-hidden': 'true', text: 'Restore' }), el('span', { class: 'sr-only', text: 'Restore version ' + v.version_no })));
+      tb.appendChild(el('tr', null,
+        el('td', { text: 'v' + v.version_no + (i === 0 ? ' (latest)' : '') }),
+        el('td', { class: 'num', text: when(v.created_at) }),
+        el('td', { text: v.uploaded_by || '' }),
+        el('td', { class: 'num', text: v.size }),
+        el('td', { text: { clean: 'Clean', not_scanned: 'Not scanned', pending: 'Waiting', infected: 'Infected' }[v.scan_status] || v.scan_status }),
+        el('td', null, cell)));
+    });
+    tbl.appendChild(tb);
+    vs.appendChild(el('div', { class: 'tbl-wrap' }, tbl));
+    vs.appendChild(el('p', { class: 'form__note', text: 'Every version counts towards the department’s storage.' }));
+    body.appendChild(vs);
+
+    // who accessed this (Dept Admin)
+    if (isDA()) {
+      var hs = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-hist-h' }, el('h3', { id: 'dms-hist-h', class: 'dms-sub-h', text: 'Who accessed this' }));
+      var holder = el('div');
+      hs.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Show access history', onclick: function (e) {
+        var btn = e.currentTarget;
+        btn.disabled = true;
+        api('doc_history', { id: doc.id }).then(function (h) { btn.remove(); renderHistory(holder, h.events || []); }).catch(function (ex) { btn.disabled = false; fail(ex); });
+      } }));
+      hs.appendChild(holder);
+      body.appendChild(hs);
+    }
+  }
+
+  function metaSection(doc, editable) {
+    var sec = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-meta-h' }, el('h3', { id: 'dms-meta-h', class: 'dms-sub-h', text: 'Details' }));
+    var fields = [
+      ['title', 'Title', 250, 'text'], ['doc_number', 'Document number', 80, 'text'], ['doc_type', 'Document type', 60, 'text'],
+      ['doc_date', 'Document date', 0, 'date'], ['tags', 'Tags (separate with commas)', 500, 'text']
+    ];
+    if (!editable) {
+      var dl = el('dl', { class: 'dms-meta' });
+      fields.forEach(function (f) {
+        dl.appendChild(el('dt', { text: f[1].replace(/ \(.*\)$/, '') }));
+        dl.appendChild(el('dd', { text: doc[f[0]] || '—' }));
+      });
+      sec.appendChild(dl);
+      return sec;
+    }
+    var form = el('form', { class: 'form dms-meta-form', novalidate: true });
+    fields.forEach(function (f) {
+      var id = 'dms-m-' + f[0];
+      form.appendChild(el('div', { class: 'field' }, el('label', { for: id, text: f[1] }),
+        el('input', { id: id, name: f[0], type: f[3], maxlength: f[2] || null, value: doc[f[0]] || '', autocomplete: 'off' })));
+    });
+    var sel = el('select', { id: 'dms-m-class', name: 'classification', 'aria-describedby': 'dms-m-class-hint' });
+    ['public', 'internal', 'confidential', 'restricted'].forEach(function (c) {
+      sel.appendChild(el('option', { value: c, text: CLASS_LABEL[c], selected: c === doc.classification ? true : null }));
+    });
+    form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-class', text: 'Classification' }), sel,
+      el('span', { class: 'form__note', id: 'dms-m-class-hint', text: isDA() ? 'Restricted files can be opened only by the Dept Admin; others see the details only.' : 'Only the Dept Admin can lower a classification.' })));
+    var status = el('p', { class: 'form__status', role: 'status' });
+    form.appendChild(el('div', { class: 'btn-row' }, el('button', { type: 'submit', class: 'btn btn--primary btn--sm', text: 'Save details' })));
+    form.appendChild(status);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var body = { id: doc.id };
+      fields.forEach(function (f) { body[f[0]] = form.elements[f[0]].value; });
+      body.classification = sel.value;
+      var btn = form.querySelector('[type="submit"]');
+      btn.disabled = true;
+      status.textContent = 'Saving…';
+      post('update_meta', body).then(function () {
+        status.textContent = 'Details saved.';
+        flash('Details of "' + doc.name + '" saved.');
+        loadList();
+        if (sel.value !== doc.classification) refreshDoc();
+      }).catch(function (ex) {
+        if (ex && ex.sessionEnded) return;
+        status.textContent = ex.message;
+      }).then(function () { btn.disabled = false; });
+    });
+    sec.appendChild(form);
+    return sec;
+  }
+
+  function renderHistory(holder, events) {
+    clear(holder);
+    if (!events.length) { holder.appendChild(el('p', { class: 'form__note', text: 'No access has been recorded yet.' })); return; }
+    var ACT = { view: 'Opened details', download: 'Downloaded', preview: 'Previewed', upload: 'Uploaded', new_version: 'New version',
+                rename: 'Renamed', move: 'Moved', 'delete': 'Deleted', restore: 'Restored', edit_metadata: 'Edited details',
+                checkout: 'Checked out', checkin: 'Checked in', restore_version: 'Restored a version', access_document: 'Tried to open' };
+    var tb = el('tbody');
+    events.forEach(function (ev) {
+      tb.appendChild(el('tr', { class: ev.result !== 'success' ? 'dms-row--denied' : null },
+        el('td', { class: 'num', text: when(ev.ts) }),
+        el('td', { text: (ev.name || 'Unknown') + (ev.employee_id ? ' (' + ev.employee_id + ')' : '') }),
+        el('td', { text: (ACT[ev.action] || ev.action) + (ev.result !== 'success' ? ' (' + ev.result + ')' : '') }),
+        el('td', { text: ev.ip || '' })));
+    });
+    holder.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl dms-tbl--compact' },
+      el('caption', { class: 'sr-only', text: 'Access history, newest first' }),
+      el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'When' }), el('th', { scope: 'col', text: 'Who' }),
+        el('th', { scope: 'col', text: 'What' }), el('th', { scope: 'col', text: 'IP address' }))), tb)));
+  }
+
+  function restoreVersion(doc, v) {
+    confirmBox('Restore version ' + v.version_no + '?', 'A copy of version ' + v.version_no + ' becomes the newest version of "' + doc.name + '". Older versions are kept. The copy uses ' + v.size + ' of storage.', 'Restore version').then(function (ok) {
+      if (!ok) return;
+      post('restore_version', { id: doc.id, version_id: v.id }).then(function (r) {
+        flash('Version ' + v.version_no + ' restored as version ' + r.version + '.');
+        refreshDoc(); loadList(); loadQuota();
+      }).catch(fail);
+    });
+  }
+
+  function newVersionPicker(doc) {
+    var id = 'dms-nv-' + doc.id;
+    var input = el('input', { type: 'file', id: id, class: 'sr-only', accept: '.' + ext(doc.name) });
+    var lab = el('label', { for: id, class: 'btn btn--secondary btn--sm dms-file-btn', text: 'Upload new version' });
+    input.addEventListener('change', function () {
+      var file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (ext(file.name) !== ext(doc.name)) { flash('A new version must be a .' + ext(doc.name) + ' file.', true); return; }
+      var wrap = lab.parentNode;
+      var prog = el('progress', { max: '100', value: '0', 'aria-label': 'Upload progress for the new version' });
+      wrap.appendChild(prog);
+      // pre-flight for size, type and quota; a 404 there (no UPLOAD right on the folder) is left to the server to judge
+      preflight(file, doc.folder_id).then(function (chk) {
+        if (!chk.ok) throw new ApiError(chk.error, 422);
+      }, function (e) { if (!(e && e.status === 404)) throw e; }).then(function () {
+        return sendFile(file, { document_id: doc.id }, function (pct) { prog.value = pct; });
+      }).then(function (r) {
+        flash('Version ' + r.version + ' of "' + doc.name + '" uploaded' + (r.status === 'scanning' ? '. It can be opened once the virus scan is clean.' : '.'));
+        refreshDoc(); loadList(); loadQuota();
+      }).catch(fail).then(function () { prog.remove(); });
+    });
+    return el('span', { class: 'dms-file-wrap' }, input, lab);
+  }
+
+  /* ── upload ────────────────────────────────────────────────────── */
+  var queue = [];
+  function preflight(file, folderId) {
+    return api('upload_check', { folder_id: folderId || state.folderId, name: file.name, size: file.size });
+  }
+
+  /** XHR (for upload progress). Resolves with the JSON; rejects with ApiError (data.conflict on 409). */
+  function sendFile(file, extra, onProgress) {
+    return new Promise(function (resolve, reject) {
+      if (state.ended) { reject({ sessionEnded: true }); return; }
+      var fd = new FormData();
+      Object.keys(extra).forEach(function (k) { if (extra[k] !== undefined && extra[k] !== null && extra[k] !== '') fd.append(k, extra[k]); });
+      fd.append('file', file, file.name);
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', url('upload'));
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('X-CSRF-Token', CSRF);
+      xhr.setRequestHeader('Accept', 'application/json');
+      xhr.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded * 100 / e.total)); };
+      xhr.onload = function () {
+        if (xhr.status === 401) { sessionEnded(); reject({ sessionEnded: true }); return; }
+        var data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (e) { data = {}; }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new ApiError(data.error || defaultError(xhr.status), xhr.status, data));
+      };
+      xhr.onerror = function () { reject(new ApiError('The upload was interrupted. Check your connection and try again.', 0)); };
+      xhr.send(fd);
+    });
+  }
+
+  function openUpload(files) {
+    if (!state.listing || !has(state.listing.folder.perms, 'UPLOAD')) { flash('You cannot upload to this folder.', true); return; }
+    $('dms-upload-to').textContent = 'Uploading to: ' + (state.listing.breadcrumb || []).map(function (c) { return c.name; }).join(' / ');
+    if (!$('dms-upload').open) { queue = []; renderQueue(); }
+    openDialog($('dms-upload'));
+    if (files && files.length) addFiles(files);
+  }
+  $('dms-upload-open').addEventListener('click', function () { openUpload(); });
+  $('dms-files').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
+
+  function addFiles(list) {
+    Array.prototype.forEach.call(list, function (f) {
+      var item = { file: f, status: 'ready', msg: '', pct: 0, conflictId: null };
+      var e = ext(f.name);
+      if (ALLOWED.length && ALLOWED.indexOf(e) === -1) { item.status = 'error'; item.msg = 'Files of type .' + (e || '?') + ' are not allowed.'; }
+      else if (MAX_UPLOAD && f.size > MAX_UPLOAD) { item.status = 'error'; item.msg = 'Larger than ' + bytes(MAX_UPLOAD) + '.'; }
+      else if (f.size === 0) { item.status = 'error'; item.msg = 'The file is empty.'; }
+      queue.push(item);
+    });
+    renderQueue();
+  }
+
+  function renderQueue() {
+    var ul = clear($('dms-queue'));
+    $('dms-queue-h').hidden = !queue.length;
+    queue.forEach(function (it, i) {
+      var li = el('li', { class: 'dms-queue__item dms-queue__item--' + it.status },
+        el('div', { class: 'dms-queue__name' }, fileIcon(it.file.name), el('span', { text: it.file.name }), el('small', { text: bytes(it.file.size) })));
+      if (it.status === 'sending') li.appendChild(el('progress', { max: '100', value: String(it.pct), 'aria-label': 'Upload progress for ' + it.file.name }));
+      var msg = { ready: 'Ready to upload', checking: 'Checking…', sending: 'Uploading ' + it.pct + '%', done: it.msg || 'Uploaded', error: it.msg, conflict: it.msg, skipped: 'Skipped' }[it.status];
+      li.appendChild(el('p', { class: 'dms-queue__msg', text: msg }));
+      var acts = el('div', { class: 'row-actions' });
+      if (it.status === 'conflict') {
+        acts.appendChild(el('button', { type: 'button', class: 'btn btn--primary btn--sm', text: 'Upload as new version', onclick: function () { sendOne(it, it.conflictId); } }));
+        acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Skip', onclick: function () { it.status = 'skipped'; renderQueue(); } }));
+      }
+      if (it.status === 'ready' || it.status === 'error') {
+        acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { queue.splice(i, 1); renderQueue(); } },
+          el('span', { 'aria-hidden': 'true', text: 'Remove' }), el('span', { class: 'sr-only', text: 'Remove ' + it.file.name + ' from the list' })));
+      }
+      if (acts.firstChild) li.appendChild(acts);
+      ul.appendChild(li);
+    });
+    $('dms-upload-go').disabled = !queue.some(function (it) { return it.status === 'ready'; });
+  }
+
+  function sendOne(it, asVersionOf) {
+    it.status = 'sending'; it.pct = 0; renderQueue();
+    var extra = asVersionOf ? { document_id: asVersionOf }
+      : { folder_id: state.folderId, classification: $('dms-up-class').value, title: $('dms-up-title').value.trim() };
+    var lastPaint = 0;
+    return sendFile(it.file, extra, function (pct) {
+      it.pct = pct;
+      var now = Date.now();
+      if (now - lastPaint > 200 || pct === 100) { lastPaint = now; renderQueue(); }
+    }).then(function (r) {
+      it.status = 'done';
+      it.msg = (asVersionOf ? 'Uploaded as version ' + r.version : 'Uploaded') +
+        (r.status === 'scanning' ? '. Being scanned for viruses; it opens once the scan is clean.' : '.') +
+        (r.duplicate_of ? ' The same content is already stored as "' + r.duplicate_of.name + '".' : '');
+    }, function (e) {
+      if (e && e.sessionEnded) { it.status = 'error'; it.msg = 'Your session ended.'; return; }
+      if (e.status === 409 && e.data && e.data.conflict && !asVersionOf) {
+        it.status = 'conflict'; it.conflictId = e.data.document_id; it.msg = e.message;
+      } else if (asVersionOf && e.status === 404) {
+        it.status = 'error'; it.msg = 'You cannot add a version to that file (it may be checked out by someone else). Rename your file and upload it again.';
+      } else { it.status = 'error'; it.msg = e.message; }
+    }).then(renderQueue);
+  }
+
+  $('dms-upload-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var todo = queue.filter(function (it) { return it.status === 'ready'; });
+    if (!todo.length) return;
+    $('dms-upload-go').disabled = true;
+    var chain = Promise.resolve();
+    todo.forEach(function (it) {
+      chain = chain.then(function () {
+        if (state.ended) return;
+        it.status = 'checking'; renderQueue();
+        return preflight(it.file).then(function (chk) {
+          if (!chk.ok) { it.status = 'error'; it.msg = chk.error || 'This file cannot be uploaded.'; renderQueue(); return; }
+          if (chk.exists) {
+            it.status = 'conflict'; it.conflictId = chk.exists;
+            it.msg = 'A file with this name is already in the folder. Upload it as a new version of that file, or skip it.';
+            renderQueue(); return;
+          }
+          return sendOne(it, null);
+        }, function (ex) {
+          it.status = 'error'; it.msg = (ex && ex.message) || 'Check failed.'; renderQueue();
+        });
+      });
+    });
+    chain.then(function () {
+      var ok = queue.filter(function (it) { return it.status === 'done'; }).length;
+      var bad = queue.filter(function (it) { return it.status === 'error'; }).length;
+      var cf = queue.filter(function (it) { return it.status === 'conflict'; }).length;
+      flash(ok + ' uploaded' + (bad ? ', ' + bad + ' failed' : '') + (cf ? ', ' + cf + ' waiting for your choice (name already used)' : '') + '.', bad > 0);
+      loadList(); loadQuota();
+      renderQueue();
+    });
+  });
+
+  /* drag and drop: onto the upload dialog's drop zone, or straight onto the folder listing */
+  function dropZone(zone, onFiles) {
+    var depth = 0;
+    zone.addEventListener('dragenter', function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth++; zone.classList.add('is-over'); });
+    zone.addEventListener('dragover', function (e) { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+    zone.addEventListener('dragleave', function () { depth = Math.max(0, depth - 1); if (!depth) zone.classList.remove('is-over'); });
+    zone.addEventListener('drop', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); depth = 0; zone.classList.remove('is-over');
+      onFiles(e.dataTransfer.files);
+    });
+  }
+  function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; }
+  dropZone($('dms-drop'), addFiles);
+  dropZone($('dms-drop-target'), function (files) { openUpload(files); });
+  $('dms-drop-target').addEventListener('dragenter', function () {
+    $('dms-drop-hint').hidden = !(state.listing && has(state.listing.folder.perms, 'UPLOAD'));
+  });
+  $('dms-drop-target').addEventListener('drop', function () { $('dms-drop-hint').hidden = true; });
+  $('dms-drop-target').addEventListener('dragleave', function (e) { if (!this.contains(e.relatedTarget)) $('dms-drop-hint').hidden = true; });
+
+  /* ── search ────────────────────────────────────────────────────── */
+  function renderSearchIdle() {
+    var out = $('dms-search-results');
+    if (!out.firstChild) out.appendChild(el('p', { class: 'form__note', text: 'Results appear here.' }));
+  }
+  $('dms-search-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var q = $('dms-q').value.trim();
+    var out = clear($('dms-search-results'));
+    if (q.length < 2) { out.appendChild(el('p', { class: 'field__error', text: 'Type at least two characters.' })); $('dms-q').focus(); return; }
+    out.appendChild(el('p', { class: 'form__note', role: 'status', text: 'Searching…' }));
+    var scope = $('dms-q-scope').value === 'current' && state.ws ? state.ws.id : null;
+    api('search', { q: q, workspace_id: scope }).then(function (r) {
+      clear(out);
+      var res = r.results || [];
+      out.appendChild(el('p', { class: 'form__note', role: 'status', text: res.length ? res.length + (res.length >= 100 ? '+ ' : ' ') + 'documents found for "' + q + '".' : 'No documents found for "' + q + '".' }));
+      if (!res.length) return;
+      var tb = el('tbody');
+      res.forEach(function (d) {
+        var ws = state.workspaces.filter(function (w) { return w.label === d.workspace; })[0];
+        var wsId = ws ? ws.id : (state.ws && state.ws.id);
+        var href = 'dms.php' + hashFor({ ws: wsId, f: d.folder_id, d: d.id });
+        tb.appendChild(el('tr', null,
+          el('td', null, el('a', { href: href, class: 'dms-name' }, fileIcon(d.name),
+            el('span', null, el('span', { class: 'dms-name__file', text: d.name }), d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null))),
+          el('td', { text: d.doc_number || '' }),
+          el('td', null, el('span', { text: d.workspace }), el('br'), el('a', { href: 'dms.php' + hashFor({ ws: wsId, f: d.folder_id }), text: 'Folder: ' + d.folder_name })),
+          el('td', null, classBadge(d.classification, d.perms)),
+          el('td', { class: 'num', text: when(d.updated_at) })));
+      });
+      out.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
+        el('caption', { class: 'sr-only', text: 'Search results for ' + q }),
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Document' }), el('th', { scope: 'col', text: 'Number' }),
+          el('th', { scope: 'col', text: 'Where' }), el('th', { scope: 'col', text: 'Classification' }), el('th', { scope: 'col', text: 'Updated' }))), tb)));
+    }).catch(function (ex) { clear(out); fail(ex); });
+  });
+
+  /* ── recycle bin ───────────────────────────────────────────────── */
+  function loadBin() {
+    var out = clear($('dms-bin'));
+    out.appendChild(el('p', { class: 'form__note', text: 'Loading…' }));
+    api('recycle', { workspace_id: state.ws.id }).then(function (r) {
+      clear(out);
+      $('dms-bin-note').textContent = 'Items stay here for ' + r.retention_days + ' days, then they are deleted for good. They still count towards storage until then.';
+      var rows = (r.folders || []).map(function (f) { f.kind = 'folder'; return f; }).concat((r.documents || []).map(function (d) { d.kind = 'doc'; return d; }));
+      rows.sort(function (a, b) { return String(b.deleted_at).localeCompare(String(a.deleted_at)); });
+      if (!rows.length) { out.appendChild(el('p', { class: 'dms-empty', text: 'The recycle bin is empty.' })); return; }
+      if (!r.can_restore) out.appendChild(el('p', { class: 'form__note', text: 'Only the Dept Admin can restore items. Ask them if you deleted something by mistake.' }));
+      var tb = el('tbody');
+      rows.forEach(function (it) {
+        var acts = el('div', { class: 'row-actions' });
+        if (r.can_restore) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { restoreItem(it); } },
+          el('span', { 'aria-hidden': 'true', text: 'Restore' }), el('span', { class: 'sr-only', text: 'Restore ' + it.name })));
+        if (r.can_purge) acts.appendChild(el('button', { type: 'button', class: 'btn btn--danger btn--sm', onclick: function () { purgeItem(it); } },
+          el('span', { 'aria-hidden': 'true', text: 'Delete for good' }), el('span', { class: 'sr-only', text: 'Delete ' + it.name + ' for good' })));
+        tb.appendChild(el('tr', null,
+          el('td', null, el('span', { class: 'dms-name dms-name--static' }, it.kind === 'folder' ? icon('folder') : fileIcon(it.name), el('span', { text: it.name }),
+            el('span', { class: 'sr-only', text: it.kind === 'folder' ? ' (folder and its contents)' : '' }))),
+          el('td', { text: it.kind === 'folder' ? 'Folder' : 'File in ' + (it.folder_name || '') }),
+          el('td', { class: 'num', text: it.size || '' }),
+          el('td', { class: 'num', text: when(it.deleted_at) }),
+          el('td', null, acts)));
+      });
+      out.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
+        el('caption', { class: 'sr-only', text: 'Deleted folders and files, most recent first' }),
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Name' }), el('th', { scope: 'col', text: 'Type' }),
+          el('th', { scope: 'col', text: 'Size' }), el('th', { scope: 'col', text: 'Deleted' }), el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Actions' })))), tb)));
+    }).catch(function (e) { clear(out); fail(e); });
+  }
+  function restoreItem(it) {
+    post('restore', { type: it.kind === 'folder' ? 'folder' : 'document', id: it.id }).then(function () {
+      flash('"' + it.name + '" restored.');
+      loadBin();
+    }).catch(fail);
+  }
+  function purgeItem(it) {
+    var what = it.kind === 'folder' ? 'the folder "' + it.name + '", every folder and file inside it, and all their versions' : '"' + it.name + '" and all its versions';
+    confirmBox('Delete for good?', 'This permanently deletes ' + what + '. It cannot be undone, and nobody (including IT) can get it back. The storage is freed at once.', 'Delete for good', true).then(function (ok) {
+      if (!ok) return;
+      post('purge', { type: it.kind === 'folder' ? 'folder' : 'document', id: it.id }).then(function () {
+        flash('"' + it.name + '" deleted for good.');
+        loadBin(); loadQuota();
+      }).catch(fail);
+    });
+  }
+
+  /* ── members (Dept Admin) ──────────────────────────────────────── */
+  var membersCache = null;
+  function loadMembers() {
+    var out = clear($('dms-members'));
+    out.appendChild(el('p', { class: 'form__note', text: 'Loading…' }));
+    return api('members', { workspace_id: state.ws.id }).then(function (r) {
+      membersCache = { ws: state.ws.id, list: r.members || [] };
+      var roleSel = $('dms-member-role');
+      var hasDA = !!roleSel.querySelector('option[value="dept_admin"]');
+      if (r.can_assign_dept_admin && !hasDA) roleSel.appendChild(el('option', { value: 'dept_admin', text: 'Dept Admin: manages files, members and permissions' }));
+      if (!r.can_assign_dept_admin && hasDA) roleSel.querySelector('option[value="dept_admin"]').remove();
+      clear(out);
+      if (!membersCache.list.length) { out.appendChild(el('p', { class: 'dms-empty', text: 'No members yet.' })); return; }
+      var tb = el('tbody');
+      membersCache.list.forEach(function (m) {
+        var canRemove = m.role !== 'dept_admin' || r.can_assign_dept_admin;
+        tb.appendChild(el('tr', null,
+          el('td', null, el('div', { class: 'who' }, el('div', null, el('b', { text: m.name }), el('small', { text: m.email || '' })))),
+          el('td', { text: m.employee_id || '' }),
+          el('td', { text: m.department || '' }),
+          el('td', null, el('span', { class: 'role' + (m.role === 'dept_admin' ? ' role--admin' : ''), text: ROLE_LABEL[m.role] || m.role })),
+          el('td', null, el('div', { class: 'row-actions' }, canRemove ? el('button', { type: 'button', class: 'btn btn--danger btn--sm', onclick: function () { removeMember(m); } },
+            el('span', { 'aria-hidden': 'true', text: 'Remove' }), el('span', { class: 'sr-only', text: 'Remove ' + m.name })) : null))));
+      });
+      out.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
+        el('caption', { class: 'sr-only', text: 'Members of ' + state.ws.label }),
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Name' }), el('th', { scope: 'col', text: 'Employee ID' }),
+          el('th', { scope: 'col', text: 'Department' }), el('th', { scope: 'col', text: 'Role' }), el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Actions' })))), tb)));
+    }).catch(function (e) { clear(out); fail(e); });
+  }
+  $('dms-member-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var who = $('dms-who'), roleV = $('dms-member-role').value;
+    if (!who.value.trim()) { who.setAttribute('aria-invalid', 'true'); flash('Enter an employee ID or email.', true); who.focus(); return; }
+    who.removeAttribute('aria-invalid');
+    var btn = this.querySelector('[type="submit"]');
+    btn.disabled = true;
+    post('member_add', { workspace_id: state.ws.id, who: who.value.trim(), role: roleV }).then(function (r) {
+      flash((r.name || 'The employee') + ' now has ' + (ROLE_LABEL[roleV] || roleV) + ' access to ' + state.ws.label + '.');
+      who.value = '';
+      loadMembers();
+    }).catch(fail).then(function () { btn.disabled = false; });
+  });
+  function removeMember(m) {
+    confirmBox('Remove ' + m.name + '?', m.name + ' will lose access to ' + state.ws.label + ' documents at once. Files they checked out are released. The files they own stay.', 'Remove access', true).then(function (ok) {
+      if (!ok) return;
+      post('member_remove', { id: m.id }).then(function () { flash(m.name + ' was removed.'); loadMembers(); }).catch(fail);
+    });
+  }
+
+  /* ── folder permissions (ACL) ──────────────────────────────────── */
+  function openAcl(folder) {
+    var body = clear($('dms-acl-body'));
+    $('dms-acl-h').textContent = 'Permissions: ' + folder.name;
+    body.appendChild(el('p', { class: 'form__note', text: 'Loading…' }));
+    openDialog($('dms-acl'));
+    var membersP = (membersCache && membersCache.ws === state.ws.id) ? Promise.resolve(membersCache.list)
+      : api('members', { workspace_id: state.ws.id }).then(function (r) { membersCache = { ws: state.ws.id, list: r.members || [] }; return membersCache.list; }, function () { return null; });
+    Promise.all([api('acl', { folder_id: folder.id }), membersP]).then(function (res) { renderAcl(folder, res[0], res[1]); })
+      .catch(function (e) { clear(body); if (!(e && e.sessionEnded)) body.appendChild(el('p', { class: 'flash flash--err', text: e.message })); });
+  }
+
+  function renderAcl(folder, acl, members) {
+    var body = clear($('dms-acl-body'));
+    var status = el('p', { class: 'form__status', role: 'status' });
+    body.appendChild(el('p', { class: 'form__note', text: 'Each role starts with its normal rights. Here you can allow extra rights or deny rights in this folder and every folder inside it. A deny always wins over an allow. The Dept Admin always keeps full control.' }));
+
+    // inheritance and rules for a whole role: the API allows these to the Dept Admin only
+    var da = isDA();
+    if (da) {
+      var inh = el('input', { type: 'checkbox', id: 'dms-acl-inherit', checked: acl.inherit_perms === 1 });
+      inh.addEventListener('change', function () {
+        var v = inh.checked;
+        post('set_inherit', { id: folder.id, inherit: v ? 1 : 0 }).then(function () {
+          status.textContent = v ? 'This folder now follows the permissions of the folders above it.' : 'This folder no longer takes extra rights from the folders above it. Denies above still apply.';
+          loadList();
+        }).catch(function (e) { inh.checked = !v; fail(e); });
+      });
+      body.appendChild(el('div', { class: 'dms-check' }, inh, el('label', { for: 'dms-acl-inherit', text: 'Take permissions from the folders above (inherit)' })));
+      body.appendChild(el('p', { class: 'form__note', text: 'When this is off, only the rights set on this folder apply to Contributors and Viewers here.' }));
+    } else {
+      body.appendChild(el('p', { class: 'form__note', text: (acl.inherit_perms === 1
+        ? 'This folder takes permissions from the folders above it.'
+        : 'This folder does not take extra rights from the folders above it.') + ' Only the Dept Admin can change this, set rules for a whole role or move folders. You can set rules for single members.' }));
+    }
+
+    // entries
+    var memberName = {};
+    (members || []).forEach(function (m) { memberName[String(m.user_id)] = m.name + (m.employee_id ? ' (' + m.employee_id + ')' : ''); });
+    var entries = acl.entries || [];
+    if (!entries.length) body.appendChild(el('p', { class: 'dms-empty', text: 'No extra rules on this folder.' }));
+    else {
+      var tb = el('tbody');
+      entries.forEach(function (en) {
+        var who = en.principal_type === 'role' ? 'Everyone with role ' + (ROLE_LABEL[en.principal] || en.principal)
+          : (en.user_name ? en.user_name + (en.employee_id ? ' (' + en.employee_id + ')' : '') : memberName[en.principal] || 'User #' + en.principal);
+        tb.appendChild(el('tr', null,
+          el('td', { text: who }),
+          el('td', null, el('span', { class: 'dms-chip ' + (en.effect === 'deny' ? 'dms-chip--bad' : 'dms-chip--ok'), text: en.effect === 'deny' ? 'Deny' : 'Allow' })),
+          el('td', { text: (en.perms || []).map(function (p) { return PERM_LABEL[p] || p; }).join(', ') }),
+          el('td', null, (en.principal_type === 'role' && !da) ? null : el('button', { type: 'button', class: 'btn btn--danger btn--sm', onclick: function () {
+            post('acl_remove', { folder_id: folder.id, id: en.id }).then(function () { flash('Rule removed.'); openAcl(folder); }).catch(fail);
+          } }, el('span', { 'aria-hidden': 'true', text: 'Remove' }), el('span', { class: 'sr-only', text: 'Remove rule for ' + who })))));
+      });
+      body.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl dms-tbl--compact' },
+        el('caption', { class: 'sr-only', text: 'Permission rules on ' + folder.name }),
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Who' }), el('th', { scope: 'col', text: 'Effect' }),
+          el('th', { scope: 'col', text: 'Rights' }), el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Actions' })))), tb)));
+    }
+
+    // add a rule
+    var form = el('form', { class: 'form dms-acl-form', novalidate: true });
+    form.appendChild(el('h3', { class: 'dms-sub-h', text: 'Add or change a rule' }));
+    var ptype = el('select', { id: 'dms-acl-ptype' }, da ? el('option', { value: 'role', text: 'A role' }) : null, el('option', { value: 'user', text: 'One member' }));
+    var principalWrap = el('div', { class: 'field' });
+    function principalField() {
+      clear(principalWrap);
+      if (ptype.value === 'role') {
+        var s = el('select', { id: 'dms-acl-principal', name: 'principal' });
+        (acl.roles || ['contributor', 'viewer']).filter(function (r) { return r !== 'dept_admin'; }).forEach(function (r) { s.appendChild(el('option', { value: r, text: ROLE_LABEL[r] || r })); });
+        principalWrap.appendChild(el('label', { for: 'dms-acl-principal', text: 'Role' }));
+        principalWrap.appendChild(s);
+      } else if (members) {
+        var su = el('select', { id: 'dms-acl-principal', name: 'principal' });
+        members.filter(function (m) { return m.role !== 'dept_admin'; }).forEach(function (m) {
+          su.appendChild(el('option', { value: String(m.user_id), text: m.name + (m.employee_id ? ' (' + m.employee_id + ')' : '') + ', ' + (ROLE_LABEL[m.role] || m.role) }));
+        });
+        principalWrap.appendChild(el('label', { for: 'dms-acl-principal', text: 'Member' }));
+        principalWrap.appendChild(su);
+      } else {
+        principalWrap.appendChild(el('label', { for: 'dms-acl-principal', text: 'Member user number' }));
+        principalWrap.appendChild(el('input', { id: 'dms-acl-principal', name: 'principal', inputmode: 'numeric', autocomplete: 'off' }));
+      }
+    }
+    ptype.addEventListener('change', principalField);
+    principalField();
+    var effect = el('select', { id: 'dms-acl-effect' }, el('option', { value: 'allow', text: 'Allow' }), el('option', { value: 'deny', text: 'Deny' }));
+    form.appendChild(el('div', { class: 'dms-acl-grid' },
+      el('div', { class: 'field' }, el('label', { for: 'dms-acl-ptype', text: 'Rule for' }), ptype),
+      principalWrap,
+      el('div', { class: 'field' }, el('label', { for: 'dms-acl-effect', text: 'Effect' }), effect)));
+    var fs = el('fieldset', { class: 'dms-perms' }, el('legend', { text: 'Rights' }));
+    (acl.permission_names || Object.keys(PERM_LABEL)).filter(function (p) { return p !== 'SHARE'; }).forEach(function (p) {
+      var id = 'dms-acl-p-' + p;
+      fs.appendChild(el('div', { class: 'dms-check' }, el('input', { type: 'checkbox', id: id, value: p }), el('label', { for: id, text: PERM_LABEL[p] || p })));
+    });
+    form.appendChild(fs);
+    form.appendChild(el('p', { class: 'form__note', text: 'Allow cannot give read-only visitors (Project Admin, break-glass) any write rights. Sharing outside the workspace is switched off.' }));
+    form.appendChild(el('div', { class: 'btn-row' }, el('button', { type: 'submit', class: 'btn btn--primary btn--sm', text: 'Save rule' })));
+    form.appendChild(status);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var perms = Array.prototype.map.call(fs.querySelectorAll('input:checked'), function (c) { return c.value; });
+      var principal = form.querySelector('#dms-acl-principal').value.trim();
+      if (!perms.length) { status.textContent = 'Choose at least one right.'; return; }
+      if (!principal) { status.textContent = 'Choose who the rule is for.'; return; }
+      post('acl_set', { folder_id: folder.id, principal_type: ptype.value, principal: principal, effect: effect.value, perms: perms }).then(function () {
+        flash('Permission rule saved for "' + folder.name + '".');
+        openAcl(folder);
+        loadList();
+      }).catch(function (ex) { if (!(ex && ex.sessionEnded)) status.textContent = ex.message; });
+    });
+    body.appendChild(form);
+  }
+
+  /* ── notifications ─────────────────────────────────────────────── */
+  function setUnread(n) {
+    var b = $('dms-unread');
+    b.hidden = !n;
+    // a generic span cannot carry aria-label: say "unread" with screen-reader-only text instead
+    clear(b);
+    if (n) b.append(String(n), el('span', { class: 'sr-only', text: ' unread' }));
+  }
+  function loadNotifCount() {
+    api('notifications').then(function (r) {
+      setUnread((r.notifications || []).filter(function (n) { return String(n.is_read) === '0'; }).length);
+    }).catch(function () {});
+  }
+  function loadNotifs() {
+    var out = clear($('dms-notifs'));
+    out.appendChild(el('p', { class: 'form__note', text: 'Loading…' }));
+    api('notifications').then(function (r) {
+      clear(out);
+      var list = r.notifications || [];
+      var unread = list.filter(function (n) { return String(n.is_read) === '0'; }).length;
+      setUnread(unread);
+      $('dms-notif-read').disabled = !unread;
+      if (!list.length) { out.appendChild(el('p', { class: 'dms-empty', text: 'You have no notifications.' })); return; }
+      var ul = el('ul', { class: 'dms-notifs', role: 'list' });
+      list.forEach(function (n) {
+        var isNew = String(n.is_read) === '0';
+        ul.appendChild(el('li', { class: 'dms-notif' + (isNew ? ' is-new' : '') + (n.kind === 'security_alert' || n.kind === 'break_glass' ? ' dms-notif--alert' : '') },
+          isNew ? el('span', { class: 'dms-chip dms-chip--ok', text: 'New' }) : null,
+          el('p', { text: n.message }),
+          el('time', { datetime: String(n.created_at).replace(' ', 'T'), text: when(n.created_at) })));
+      });
+      out.appendChild(ul);
+    }).catch(function (e) { clear(out); fail(e); });
+  }
+  $('dms-notif-read').addEventListener('click', function () {
+    post('notif_read').then(function () { flash('All notifications marked as read.'); loadNotifs(); }).catch(fail);
+  });
+
+  /* ── start ─────────────────────────────────────────────────────── */
+  loadWorkspaces();
+})();

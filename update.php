@@ -1,0 +1,109 @@
+<?php
+include "db.php";
+require_once __DIR__ . '/dms/portal_audit.php';
+
+$admin = portal_require_admin($conn, true);   // role from the DB + CSRF token
+
+if ($_SERVER["REQUEST_METHOD"] !== "POST") {
+    exit("Invalid request");
+}
+
+$id          = (int) ($_POST['id'] ?? 0);
+$name        = trim((string) ($_POST['name'] ?? ''));
+$employee_id = trim((string) ($_POST['employee_id'] ?? ''));
+$phone       = trim((string) ($_POST['phone'] ?? ''));
+$email       = trim((string) ($_POST['email'] ?? ''));
+$department  = (string) ($_POST['department'] ?? '');
+$role        = (string) ($_POST['role'] ?? '');
+
+$allowedDepts = ["ALL", "HR", "Finance", "Commercial", "PM", "PO", "ESS"];
+if ($id <= 0 || $name === '' || $employee_id === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)
+    || !in_array($department, $allowedDepts, true) || !in_array($role, ['admin', 'user'], true)) {
+    exit("Error: check the fields and try again.");
+}
+
+$adminId = (int) $admin['id'];
+$pwChanged = !empty($_POST['password']);
+if ($pwChanged && strlen((string) $_POST['password']) < 8) exit("Error: the password needs at least 8 characters.");
+
+/* One transaction: the admin rows are locked so two admins cannot demote each other at the same moment and leave
+   the portal with no admin, and the caller's own role is checked again under the lock. */
+$cleanup = null;
+$err = null;
+try {
+    mysqli_begin_transaction($conn);
+
+    $res = mysqli_query($conn, "SELECT id FROM users WHERE role = 'admin' FOR UPDATE");
+    $adminIds = [];
+    while ($r = mysqli_fetch_row($res)) $adminIds[] = (int) $r[0];
+
+    $st = mysqli_prepare($conn, "SELECT role FROM users WHERE id = ? FOR UPDATE");
+    mysqli_stmt_bind_param($st, 'i', $id);
+    mysqli_stmt_execute($st);
+    $old = mysqli_fetch_assoc(mysqli_stmt_get_result($st));
+
+    if (!in_array($adminId, $adminIds, true)) {
+        $err = "Error: your account is no longer an admin.";
+    } elseif (!$old) {
+        $err = "Error: user not found.";
+    } elseif ($id === $adminId && $role !== $old['role']) {
+        $err = "Error: you cannot change your own role. Ask another admin.";
+    } elseif ($old['role'] === 'admin' && $role !== 'admin' && count(array_diff($adminIds, [$id])) < 1) {
+        $err = "Error: this is the last admin account. Make another user an admin first.";
+    }
+    if ($err !== null) {
+        mysqli_rollback($conn);
+        exit($err);
+    }
+
+    $roleChanged = $role !== $old['role'];
+    $sets  = "name=?, employee_id=?, phone=?, email=?, department=?, role=?";
+    $types = 'ssssss';
+    $args  = [$name, $employee_id, $phone, $email, $department, $role];
+    if ($roleChanged) {
+        // role_changed_by: the DMS refuses grants and break-glass approvals between this admin and this account
+        $sets .= ", role_changed_at=NOW(), role_changed_by=?";
+        $types .= 'i';
+        $args[] = $adminId;
+    }
+    if ($pwChanged) {
+        $sets .= ", password=?";
+        $types .= 's';
+        $args[] = password_hash((string) $_POST['password'], PASSWORD_DEFAULT);
+    }
+    $types .= 'i';
+    $args[] = $id;
+    $st = mysqli_prepare($conn, "UPDATE users SET $sets WHERE id=?");
+    mysqli_stmt_bind_param($st, $types, ...$args);
+    mysqli_stmt_execute($st);
+
+    /* A Super Admin (users.role 'admin') never holds a workspace content role: on promotion, remove the user's
+       Dept Admin / Contributor / Viewer / Project Admin assignments and their own (user-principal) folder ACL allow entries. Deny entries stay: they still narrow
+       what a Super Admin can read during break-glass. */
+    if ($roleChanged && $role === 'admin') {
+        $st = mysqli_prepare($conn, "DELETE FROM dms_role_assignments
+                                     WHERE user_id = ? AND role IN ('dept_admin','contributor','viewer','project_admin')");
+        mysqli_stmt_bind_param($st, 'i', $id);
+        mysqli_stmt_execute($st);
+        $roles = mysqli_stmt_affected_rows($st);
+        $principal = (string) $id;
+        $st = mysqli_prepare($conn, "DELETE FROM dms_acl WHERE principal_type = 'user' AND principal = ? AND effect = 'allow'");
+        mysqli_stmt_bind_param($st, 's', $principal);
+        mysqli_stmt_execute($st);
+        $acls = mysqli_stmt_affected_rows($st);
+        $cleanup = "removed $roles workspace/project role(s) and $acls user ACL allow entr" . ($acls === 1 ? 'y' : 'ies') . " (deny entries kept)";
+    }
+
+    mysqli_commit($conn);
+} catch (mysqli_sql_exception $ex) {
+    try { mysqli_rollback($conn); } catch (Throwable $x) {}
+    portal_audit('user_update', $adminId, (string) $id, 'error', 'update failed');
+    exit("Error: the update failed (is the email already in use?)");
+}
+
+portal_audit('user_update', $adminId, (string) $id, 'success',
+    ($roleChanged ? "role {$old['role']}→$role; " : '') . ($pwChanged ? 'password reset; ' : '') . "dept=$department");
+if ($cleanup !== null) {
+    portal_audit('role_cleanup_on_promote', $adminId, (string) $id, 'success', $cleanup);
+}
+echo "User Updated Successfully";

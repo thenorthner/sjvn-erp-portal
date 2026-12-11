@@ -1,0 +1,35 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sjvn-php",
+      "runtimeExecutable": "php",
+      "runtimeArgs": [
+        "-d",
+        "upload_max_filesize=50M",
+        "-d",
+        "post_max_size=55M",
+        "-S",
+        "localhost:8000",
+        "-t",
+        "."
+      ],
+      "port": 8000
+    },
+    {
+      "name": "sjvn-dms",
+      "runtimeExecutable": "php",
+      "runtimeArgs": [
+        "-d",
+        "upload_max_filesize=50M",
+        "-d",
+        "post_max_size=55M",
+        "-S",
+        "localhost:8010",
+        "-t",
+        "."
+      ],
+      "port": 8010
+    }
+  ]
+}

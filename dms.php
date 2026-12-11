@@ -1,0 +1,360 @@
+<?php
+/* Document Management System: the document browser for workspace members (Dept Admin, Contributor, Viewer) and for
+   read-only access (Project Admin by policy, Super Admin under approved break-glass).
+   This page is only the shell. Every list, document and action comes from dms_api.php, which checks permissions
+   on each request; what the page hides is for convenience only. Behaviour: assets/dms.js. Styles: assets/dms.css. */
+require __DIR__ . '/dms/bootstrap.php';
+$u = dms_require_user();
+require_once __DIR__ . '/partials/icons.php';
+
+$csrf      = dms_csrf_token();
+$whoName   = (string) ($u['name'] ?? '');
+$whoEmail  = (string) ($u['email'] ?? '');
+$isSuper   = !empty($u['is_super']);
+$hasAdminPage = is_file(__DIR__ . '/dms_admin.php');
+$idleMin   = (int) round(($DMS_CFG['idle_timeout_s'] ?? 900) / 60);
+$maxUpload = (int) ($DMS_CFG['max_upload_bytes'] ?? 0);
+$allowedExt = array_keys($DMS_CFG['allowed_types'] ?? []);
+$accept    = implode(',', array_map(static fn($e) => '.' . $e, $allowedExt));
+
+$pageTitle    = 'Documents | SJVN ERP Portal | SJVN Limited';
+$pageDesc     = 'Department document workspaces: browse, upload and manage project documents.';
+$pageKeywords = 'SJVN documents, document management, department workspace, project documents';
+$pageUpdated  = '2026-12-10';
+$pageKey      = '';
+$footerMode   = 'app';
+$headExtra    = '<meta name="csrf-token" content="' . dms_h($csrf) . '">' . "\n"
+              . dms_theme_head()
+              . '<link rel="stylesheet" href="assets/dms.css">' . "\n"
+              . '<script src="assets/dms.js" defer></script>';
+include __DIR__ . '/partials/head.php';
+?>
+</head>
+<body class="page-admin page-dms dms-ui">
+<?php include __DIR__ . '/header.php'; ?>
+
+<main id="main-content" tabindex="-1" class="app" data-dms
+      data-max-upload="<?= $maxUpload ?>"
+      data-allowed="<?= dms_h(implode(',', $allowedExt)) ?>"
+      data-idle-min="<?= $idleMin ?>">
+  <aside class="app-side" aria-label="Documents">
+    <div class="app-side__who">
+      <b><?= dms_h($whoName !== '' ? $whoName : 'Signed in') ?></b>
+      <?php if ($whoEmail !== ''): ?><span><?= dms_h($whoEmail) ?></span><?php endif; ?>
+      <span id="dms-role-line">Loading your access…</span>
+    </div>
+
+    <div class="field dms-ws">
+      <label for="dms-ws">Department workspace</label>
+      <select id="dms-ws" disabled>
+        <option value="">Loading…</option>
+      </select>
+    </div>
+
+    <nav class="dms-nav" aria-label="Document views">
+      <button class="app-nav" type="button" data-nav="files" aria-current="page"><?= icon('folder-open') ?>Files</button>
+      <button class="app-nav" type="button" data-nav="search"><?= icon('search') ?>Search</button>
+      <button class="app-nav" type="button" data-nav="recycle"><?= icon('trash-2') ?>Recycle bin</button>
+      <button class="app-nav" type="button" data-nav="members" hidden><?= icon('users') ?>Members</button>
+      <button class="app-nav" type="button" data-nav="notifications"><?= icon('bell') ?>Notifications <span class="dms-count" id="dms-unread" hidden></span></button>
+    </nav>
+
+    <section class="dms-quota" id="dms-quota" aria-labelledby="dms-quota-h" hidden>
+      <h2 id="dms-quota-h" class="dms-quota__h"><?= icon('database') ?>Storage</h2>
+      <p class="dms-quota__fig" aria-hidden="true"><b id="dms-quota-used"></b><span id="dms-quota-of"></span></p>
+      <div class="dms-quota__bar" aria-hidden="true"><span id="dms-quota-fill"></span></div>
+      <p class="dms-quota__text" id="dms-quota-text"></p>
+      <p class="dms-quota__state" id="dms-quota-state" role="status"></p>
+    </section>
+
+    <?php if ($isSuper && $hasAdminPage): ?>
+    <a class="app-nav" href="dms_admin.php"><?= icon('cog') ?>Document administration</a>
+    <?php endif; ?>
+    <a class="app-nav" href="<?= $isSuper ? 'admin_dashboard.php' : 'user_dashboard.php' ?>"><?= icon('layout-dashboard') ?>Dashboard</a>
+    <?php require_once __DIR__ . '/partials/signout.php'; ?>
+    <?= portal_signout_button('app-nav app-nav--end', icon('log-out') . 'Sign out') ?>
+  </aside>
+
+  <div class="app-main">
+    <?php $crumbs = [['Dashboard', $isSuper ? 'admin_dashboard.php' : 'user_dashboard.php'], ['Documents']]; $crumbsClass = 'crumbs--inline'; include __DIR__ . '/partials/breadcrumb.php'; ?>
+    <div class="app-head">
+      <div>
+        <p class="dms-eyebrow" id="dms-eyebrow"></p>
+        <h1 id="view-h" tabindex="-1">Documents</h1>
+        <p id="view-line">Files of your department workspace.</p>
+      </div>
+      <div class="dms-head-actions" id="dms-head-actions">
+        <button class="btn btn--secondary" type="button" id="dms-new-folder" hidden><?= icon('folder-plus') ?><span>New folder</span></button>
+        <button class="btn btn--primary" type="button" id="dms-upload-open" hidden><?= icon('upload') ?><span>Upload files</span></button>
+      </div>
+    </div>
+
+    <p class="dms-notice" id="dms-access-note" hidden></p>
+    <p class="flash" id="flash" role="status" aria-live="polite"></p>
+
+    <div id="content">
+      <!-- no workspace -->
+      <section class="panel-box dms-empty-box" id="dms-none" hidden aria-labelledby="dms-none-h">
+        <h2 id="dms-none-h">No document workspace yet</h2>
+        <?php if ($isSuper): ?>
+        <p>Super Admins manage projects, workspaces and quotas, but do not see document content. To open a workspace's files in an emergency, request break-glass access; a second Super Admin must approve it, and it lasts two hours.</p>
+        <?php if ($hasAdminPage): ?><p><a class="btn btn--primary" href="dms_admin.php">Go to document administration</a></p><?php endif; ?>
+        <?php else: ?>
+        <p>You are not a member of any department document workspace. Ask your department's Dept Admin to add you.</p>
+        <?php endif; ?>
+      </section>
+
+      <!-- files -->
+      <div class="app-view app-view--stack" data-view="files" hidden>
+        <section class="panel-box dms-files" aria-labelledby="dms-folder-h">
+          <nav class="dms-path" aria-label="Folder path"><ol class="dms-path__list" id="dms-path"></ol></nav>
+          <div class="dms-toolbar">
+            <h2 id="dms-folder-h" class="dms-folder-h">Folder</h2>
+            <div class="field dms-filter">
+              <label for="dms-filter">Filter this folder by name</label>
+              <input id="dms-filter" type="search" autocomplete="off" spellcheck="false" maxlength="100" placeholder="Filter by name">
+            </div>
+            <div class="dms-folder-actions" id="dms-folder-actions"></div>
+          </div>
+          <div class="dms-drop-target" id="dms-drop-target">
+            <div class="tbl-wrap">
+              <table class="tbl dms-tbl" id="dms-list">
+                <caption class="sr-only" id="dms-list-cap">Folders and files</caption>
+                <thead>
+                  <tr>
+                    <th scope="col" aria-sort="ascending" data-sort="name"><button type="button" class="dms-sort" data-sort="name">Name</button></th>
+                    <th scope="col">Classification</th>
+                    <th scope="col">Version</th>
+                    <th scope="col" data-sort="size"><button type="button" class="dms-sort" data-sort="size">Size</button></th>
+                    <th scope="col" data-sort="date"><button type="button" class="dms-sort" data-sort="date">Updated</button></th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody id="dms-list-body"></tbody>
+              </table>
+            </div>
+            <p class="dms-drop-hint" id="dms-drop-hint" hidden>Drop files here to upload them to this folder.</p>
+          </div>
+          <nav class="dms-pager" id="dms-pager" aria-label="Pages of this folder" hidden>
+            <button class="btn btn--secondary btn--sm" type="button" data-page="prev">Previous page</button>
+            <span id="dms-page-text"></span>
+            <button class="btn btn--secondary btn--sm" type="button" data-page="next">Next page</button>
+          </nav>
+        </section>
+      </div>
+
+      <!-- search -->
+      <div class="app-view app-view--stack" data-view="search" hidden>
+        <section class="panel-box" aria-labelledby="dms-search-h">
+          <h2 id="dms-search-h">Search documents</h2>
+          <form class="dms-search" id="dms-search-form" role="search">
+            <div class="field">
+              <label for="dms-q">Name, title, document number, type or tag</label>
+              <input id="dms-q" type="search" minlength="2" maxlength="100" autocomplete="off" required>
+            </div>
+            <div class="field">
+              <label for="dms-q-scope">Look in</label>
+              <select id="dms-q-scope">
+                <option value="all">All my workspaces</option>
+                <option value="current">This workspace only</option>
+              </select>
+            </div>
+            <button class="btn btn--primary" type="submit"><?= icon('search') ?><span>Search</span></button>
+          </form>
+          <p class="form__note">Type at least two characters. You see only documents you are allowed to open.</p>
+          <div id="dms-search-results"></div>
+        </section>
+      </div>
+
+      <!-- recycle bin -->
+      <div class="app-view app-view--stack" data-view="recycle" hidden>
+        <section class="panel-box" aria-labelledby="dms-bin-h">
+          <div class="panel-head">
+            <h2 id="dms-bin-h">Recycle bin</h2>
+            <p id="dms-bin-note" class="form__note"></p>
+          </div>
+          <div id="dms-bin"></div>
+        </section>
+      </div>
+
+      <!-- members -->
+      <div class="app-view app-view--stack" data-view="members" hidden>
+        <section class="panel-box" aria-labelledby="dms-add-h">
+          <h2 id="dms-add-h">Add a member</h2>
+          <form class="form dms-member-form" id="dms-member-form" novalidate>
+            <div class="field">
+              <label for="dms-who">Employee ID or email <abbr class="req" title="required">*</abbr></label>
+              <input id="dms-who" name="who" autocomplete="off" required maxlength="120" aria-describedby="dms-who-hint">
+              <span class="form__note" id="dms-who-hint">For example EMP001 or name@sjvn.nic.in</span>
+            </div>
+            <div class="field">
+              <label for="dms-member-role">Role <abbr class="req" title="required">*</abbr></label>
+              <select id="dms-member-role" name="role" required>
+                <option value="viewer">Viewer: can open and download files</option>
+                <option value="contributor">Contributor: can also upload and edit their own files</option>
+              </select>
+            </div>
+            <div class="btn-row"><button class="btn btn--primary" type="submit"><?= icon('user-plus') ?><span>Add member</span></button></div>
+          </form>
+          <p class="form__note">Adding someone who is already a member changes their role.</p>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-members-h">
+          <h2 id="dms-members-h">Members of this workspace</h2>
+          <div id="dms-members"></div>
+        </section>
+      </div>
+
+      <!-- notifications -->
+      <div class="app-view app-view--stack" data-view="notifications" hidden>
+        <section class="panel-box" aria-labelledby="dms-notif-h">
+          <div class="dms-row-between">
+            <h2 id="dms-notif-h">Notifications</h2>
+            <button class="btn btn--secondary btn--sm" type="button" id="dms-notif-read"><?= icon('check') ?><span>Mark all as read</span></button>
+          </div>
+          <div id="dms-notifs"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- icons the script clones into rows (static, trusted markup) -->
+<template id="dms-icons">
+  <span data-ic="folder"><?= icon('folder') ?></span>
+  <span data-ic="file"><?= icon('file-text') ?></span>
+  <span data-ic="sheet"><?= icon('file-spreadsheet') ?></span>
+  <span data-ic="image"><?= icon('image-off') ?></span>
+  <span data-ic="drawing"><?= icon('drafting-compass') ?></span>
+  <span data-ic="download"><?= icon('download') ?></span>
+  <span data-ic="eye"><?= icon('eye') ?></span>
+  <span data-ic="lock"><?= icon('lock') ?></span>
+  <span data-ic="more"><?= icon('ellipsis') ?></span>
+  <span data-ic="info"><?= icon('circle-question-mark') ?></span>
+</template>
+
+<!-- details of one document -->
+<dialog class="dms-dialog dms-sheet" id="dms-doc" aria-labelledby="dms-doc-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-doc-h">Document</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close document details</span></button>
+  </div>
+  <div class="dms-dialog__body" id="dms-doc-body"></div>
+</dialog>
+
+<!-- upload -->
+<dialog class="dms-dialog" id="dms-upload" aria-labelledby="dms-upload-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-upload-h">Upload files</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close upload</span></button>
+  </div>
+  <form class="dms-dialog__body form" id="dms-upload-form" novalidate>
+    <p class="form__note" id="dms-upload-to"></p>
+    <div class="dms-drop" id="dms-drop">
+      <?= icon('upload', 'dms-drop__ic') ?>
+      <p><b>Drag files here</b> or choose them</p>
+      <div class="field">
+        <label for="dms-files">Files</label>
+        <input id="dms-files" type="file" multiple accept="<?= dms_h($accept) ?>" aria-describedby="dms-files-hint">
+      </div>
+      <p class="form__note" id="dms-files-hint">Allowed: <?= dms_h(implode(', ', array_map('strtoupper', $allowedExt))) ?>. Up to <?= dms_h(dms_bytes($maxUpload)) ?> each. Every file is scanned for viruses.</p>
+    </div>
+    <div class="field">
+      <label for="dms-up-class">Classification <abbr class="req" title="required">*</abbr></label>
+      <select id="dms-up-class" required aria-describedby="dms-up-class-hint">
+        <option value="public">Public</option>
+        <option value="internal" selected>Internal</option>
+        <option value="confidential">Confidential</option>
+        <option value="restricted">Restricted (only the Dept Admin can open it)</option>
+      </select>
+      <span class="form__note" id="dms-up-class-hint">Applies to every file in this upload.</span>
+    </div>
+    <div class="field">
+      <label for="dms-up-title">Title (optional)</label>
+      <input id="dms-up-title" maxlength="250" autocomplete="off" aria-describedby="dms-up-title-hint">
+      <span class="form__note" id="dms-up-title-hint">A plain description, for example "Tender drawing, Lot 2". Applies to every file in this upload.</span>
+    </div>
+    <h3 class="dms-sub-h" id="dms-queue-h" hidden>Files to upload</h3>
+    <ul class="dms-queue" id="dms-queue" aria-labelledby="dms-queue-h" role="list"></ul>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-upload-go" disabled>Upload</button>
+      <button class="btn btn--secondary" type="button" data-close>Close</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- name prompt (new folder, rename) -->
+<dialog class="dms-dialog dms-dialog--sm" id="dms-prompt" aria-labelledby="dms-prompt-h">
+  <form class="dms-dialog__body form" id="dms-prompt-form" novalidate>
+    <h2 id="dms-prompt-h">Name</h2>
+    <div class="field">
+      <label for="dms-prompt-input" id="dms-prompt-label">Name</label>
+      <input id="dms-prompt-input" required maxlength="200" autocomplete="off" aria-describedby="dms-prompt-err">
+      <span class="field__error" id="dms-prompt-err" hidden></span>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-prompt-ok">Save</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- confirm -->
+<dialog class="dms-dialog dms-dialog--sm" id="dms-confirm" role="alertdialog" aria-labelledby="dms-confirm-h" aria-describedby="dms-confirm-text">
+  <div class="dms-dialog__body">
+    <h2 id="dms-confirm-h">Are you sure?</h2>
+    <p id="dms-confirm-text"></p>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" id="dms-confirm-ok">Yes</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- folder picker (move) -->
+<dialog class="dms-dialog" id="dms-picker" aria-labelledby="dms-picker-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-picker-h">Move to</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close</span></button>
+  </div>
+  <div class="dms-dialog__body">
+    <p class="form__note" id="dms-picker-note">Choose a folder in this workspace. Files cannot be moved to another department.</p>
+    <nav aria-label="Folder path in the picker"><ol class="dms-path__list" id="dms-picker-path"></ol></nav>
+    <ul class="dms-picker-list" id="dms-picker-list" role="list"></ul>
+    <p class="field__error" id="dms-picker-err" hidden></p>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="button" id="dms-picker-ok">Move here</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- folder permissions -->
+<dialog class="dms-dialog dms-dialog--wide" id="dms-acl" aria-labelledby="dms-acl-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-acl-h">Folder permissions</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close folder permissions</span></button>
+  </div>
+  <div class="dms-dialog__body" id="dms-acl-body"></div>
+</dialog>
+
+<!-- preview -->
+<dialog class="dms-dialog dms-dialog--preview" id="dms-preview" aria-labelledby="dms-preview-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-preview-h">Preview</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close preview</span></button>
+  </div>
+  <div class="dms-dialog__body dms-preview-body" id="dms-preview-body"></div>
+</dialog>
+
+<!-- session ended -->
+<dialog class="dms-dialog dms-dialog--sm" id="dms-ended" role="alertdialog" aria-labelledby="dms-ended-h" aria-describedby="dms-ended-text">
+  <div class="dms-dialog__body">
+    <h2 id="dms-ended-h">Your session ended</h2>
+    <p id="dms-ended-text">You were signed out after <?= $idleMin ?> minutes without activity, to keep the documents safe. Anything you had not saved was not changed. Sign in again to continue.</p>
+    <div class="btn-row"><a class="btn btn--primary" href="login.php">Sign in again</a></div>
+  </div>
+</dialog>
+
+<?php include __DIR__ . '/footer.php'; ?>
+</body>
+</html>

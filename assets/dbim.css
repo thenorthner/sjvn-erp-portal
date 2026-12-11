@@ -1,0 +1,324 @@
+/* SJVN ERP portal: DBIM v3 (MeitY, Jan 2025) + GIGW 3.0 design tokens and base styles.
+   Loaded after the kit (system.css, ui/cards.css, motion.css, backgrounds.css, layout.css, icon.css) and after
+   sjvn.css, so it maps the DBIM values onto the kit's own variables and components without editing the kit.
+   Load order (partials/head.php): kit -> sjvn.css -> dbim.css -> gov-header.css -> gov-footer.css -> a11y.css
+   -> pages.css -> print.css (media=print).
+
+   Decisions (docs/dbim-gigw-checklist.md):
+   - Colour group: DBIM Blue, key colour #162F6A (checklist 1.1). Every other colour is from the functional
+     palette, DBIM 2.2.1 Table 1 (checklist 1.2). V3 #5279D7 never carries text (DBIM 4.4 Fig 17).
+   - Type: Noto Sans + Noto Sans Devanagari, weights 400/500/600/700, the DBIM 4.3.1/4.3.2 scale in rem so
+     text resizes to 200% (GIGW 5.2.15). Breakpoint: "mobile" is below 640px (project decision, D20).
+   - Radius: html[data-radius="sharp"] (4/6/8px) and html[data-buttons="solid"] (project decision; DBIM silent).
+   - Token names are the cross-WP contract (gap report C.9): --brand-v1..v5, --ok --warn --err --info,
+     --grey-1..3, --linen, --ic-sm, --ic-md; plus --link, --focus, --heading set per ground. */
+
+/* ------------------------------------------------------------------ 1. tokens */
+:root {
+  /* DBIM 2.1 primary palette, Blue group: V1 (key) to V5 */
+  --brand-v1: #162F6A;
+  --brand-v2: #214AAB;
+  --brand-v3: #5279D7;   /* fills and rules only: never text, never under text */
+  --brand-v4: #A3BBF3;
+  --brand-v5: #D2DFFF;
+
+  /* DBIM 2.2.1 functional palette */
+  --linen: #EBEAEA;
+  --white: #FFFFFF;
+  --earth: #150202;      /* Deep Earthy Brown: body text */
+  --black: #000000;
+  --ok: #198754;         /* Liberty Green: success */
+  --warn: #FFC107;       /* Mustard Yellow: warning, always with --earth text */
+  --err: #DC3545;        /* Coral Red: error */
+  --info: #0D6EFD;       /* Blue: information (icons and borders on white only) */
+  --grey-1: #C6C6C6;
+  --grey-2: #8E8E8E;
+  --grey-3: #606060;     /* secondary text and UI boundaries (inputs): 6.29:1 on white */
+
+  /* the kit's page palette (system.css --p-*) */
+  --p-bg: #FFFFFF;
+  --p-surface: #EBEAEA;
+  --p-ink: #150202;
+  --p-muted: #606060;
+  --p-accent: #162F6A;
+  --p-accent-ink: #FFFFFF;
+  --p-action: #162F6A;
+  --p-action-ink: #FFFFFF;
+  --p-inv-bg: #162F6A;
+  --p-inv-surface: #214AAB;
+  --p-inv-ink: #FFFFFF;
+  --p-inv-muted: #FFFFFF;
+  --p-inv-accent: #FFFFFF;
+  --p-inv-accent-ink: #162F6A;
+  --p-inv-action: #FFFFFF;
+  --p-inv-action-ink: #162F6A;
+
+  /* the kit's lit grounds (system.js picks one when <html> has no data-ground): DBIM V5 behind UI */
+  --ground-bg: #D2DFFF; --ground-surface: #FFFFFF; --ground-ink: #150202; --ground-muted: #162F6A; --ground-accent: #162F6A;
+
+  /* fonts (DBIM 4.1, 4.2): loaded as a Google Fonts stylesheet in head.php */
+  --font-display: "Noto Sans", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --font-text: var(--font-display);
+  --font-mono: var(--font-display);   /* no mono face in DBIM: figures use tabular-nums instead */
+  --display-weight: 600;
+  --display-tracking: 0;
+  --display-tracking-xl: 0;
+  --display-stretch: 100%;
+  --display-axes: normal;
+  --ly-scale: 1;
+
+  /* DBIM 4.3.1 Table 3 (desktop), in rem: H1 36, H2 24, H3 20, P1 16, P2 14, Small Text 1 12.
+     h4-h6 are not in DBIM: they take P1, P2 and Small Text 1 at Semi-Bold. */
+  --t-h1: 2.25rem;
+  --t-h2: 1.5rem;
+  --t-h3: 1.25rem;
+  --t-h4: 1rem;
+  --t-h5: .875rem;
+  --t-h6: .75rem;
+  --t-body: 1rem;
+  --t-small: .875rem;
+  --t-label: .75rem;
+  --t-lead: var(--t-body);
+  --t-card: var(--t-h3);
+  --t-stat: var(--t-h2);
+  /* the kit's hero sizes (layout.css) all collapse to the one H1 */
+  --ly-h1: var(--t-h1); --ly-h1-xl: var(--t-h1); --ly-h1-col: var(--t-h1); --ly-h1-mega: var(--t-h1);
+  --ly-h1-word: var(--t-h1); --ly-h1-quiet: var(--t-h1); --ly-h1-side: var(--t-h1);
+  --ly-lead: var(--t-body);
+
+  /* DBIM 3.4: icons at 24 / 32 (each with 2px padding) */
+  --ic-sm: 24px;
+  --ic-md: 32px;
+}
+/* DBIM 4.3.2 Table 4 (mobile): H1 24, H2 20, H3 16, P1 14, P2 12, Small Text 1 10 */
+@media (max-width: 639px) {
+  :root {
+    --t-h1: 1.5rem;
+    --t-h2: 1.25rem;
+    --t-h3: 1rem;
+    --t-h4: .875rem;
+    --t-h5: .75rem;
+    --t-h6: .625rem;
+    --t-body: .875rem;
+    --t-small: .75rem;
+    --t-label: .625rem;
+  }
+}
+/* every value of data-ground maps to the same DBIM ground (system.css has one rule per name) */
+html[data-ground] { --ground-bg: #D2DFFF; --ground-surface: #FFFFFF; --ground-ink: #150202; --ground-muted: #162F6A; --ground-accent: #162F6A; }
+
+/* per-ground roles: links, focus ring, headings, button hovers, rules */
+:root, .ground-base, .ground-surface {
+  --link: var(--brand-v1);          /* 12.74:1 on white, 10.6:1 on Linen */
+  --link-visited: var(--brand-v2);  /* 7.98:1 on white */
+  --link-hover: var(--brand-v2);
+  --focus: var(--brand-v1);
+  --heading: var(--brand-v1);
+  --action-hover: var(--brand-v2);
+  --secondary-hover: var(--brand-v5);
+  --line: var(--linen);             /* DBIM: Linen for the outline of boxes and components (decorative) */
+  --line-strong: var(--grey-3);     /* UI boundaries: 3:1 or more (GIGW 5.2.18) */
+}
+.ground-surface { --line: var(--grey-1); }   /* Linen rules vanish on a Linen ground */
+.ground-inverse, .footer--dark, .gov-footer {
+  --link: var(--white);
+  --link-visited: var(--white);
+  --link-hover: var(--white);
+  --focus: var(--white);
+  --heading: var(--white);
+  --action-hover: var(--brand-v5);
+  --secondary-hover: var(--brand-v2);
+  --line: var(--brand-v2);
+  --line-strong: var(--white);
+}
+
+/* ------------------------------------------------------------------ 2. type */
+html { font-family: var(--font-text); }
+body { font: 400 var(--t-body)/1.5 var(--font-text); color: var(--ink); }
+:lang(hi) { font-family: "Noto Sans Devanagari", "Noto Sans", system-ui, sans-serif; }
+h1, h2, h3, h4, h5, h6 { font-family: var(--font-display); letter-spacing: 0; font-stretch: 100%; font-variation-settings: normal; margin: 0; overflow-wrap: break-word; }
+h1, .t-h1 { font-size: var(--t-h1); line-height: 1.25; font-weight: 700; }
+h2, .t-h2 { font-size: var(--t-h2); line-height: 1.3; font-weight: 600; }
+h3, .t-h3 { font-size: var(--t-h3); line-height: 1.3; font-weight: 600; }
+h4 { font-size: var(--t-h4); line-height: 1.4; font-weight: 600; letter-spacing: 0; }
+h5 { font-size: var(--t-h5); line-height: 1.4; font-weight: 600; }
+h6 { font-size: var(--t-h6); line-height: 1.4; font-weight: 600; }
+.t-card { font-size: var(--t-card); line-height: 1.3; font-weight: 600; letter-spacing: 0; }
+.t-lead { font-size: var(--t-body); line-height: 1.5; }
+.t-body { font-size: var(--t-body); line-height: 1.5; }
+.t-small { font-size: var(--t-small); line-height: 1.5; }
+.t-label { font-size: var(--t-label); line-height: 1.4; font-weight: 600; letter-spacing: 0; }
+.t-stat { font-size: var(--t-stat); line-height: 1.25; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-text); font-variant-numeric: tabular-nums; }
+/* DBIM 4.4: page headings may take the key colour on a light ground; body text stays Deep Earthy Brown */
+main :is(h1, h2):where(:not(.ground-inverse *, .footer--dark *, [aria-hidden="true"] *)) { color: var(--heading); }
+/* the kit's hero and moment sizes are display sizes: back to the DBIM H1/H2 line heights */
+.hero h1, :is(.hero--photo, .hero--collage, .hero--editorial, .hero--word, .hero--statement, .hero--triptych) h1 {
+  font-size: var(--t-h1); line-height: 1.25; letter-spacing: 0; font-weight: 700;
+}
+.hero .hero__lead { font-size: var(--t-body); line-height: 1.5; }
+.mo-wh__text, [data-moment="word-highlight"] > .container > p { font-size: var(--t-h2); line-height: 1.4; font-weight: 500; letter-spacing: 0; }
+/* the moment's resting words: Grey 03 (6.29:1) instead of half ink (about 3.6:1), then ink when reached */
+.mo-wh .mo-w { color: var(--grey-3); }
+.mo-wh .mo-w.is-on { color: var(--ink); }
+.mo-wh strong .mo-w.is-on { color: var(--brand-v1); }
+/* moments/word-highlight/moment.css is injected at run time after this file, so the same-specificity rules above
+   lose on source order: the leading html lifts these over it (DBIM 2.2: functional palette only, no color-mix) */
+html .mo-wh .mo-w { color: var(--grey-3); }
+html .mo-wh .mo-w.is-on { color: var(--earth); }
+html .mo-wh strong .mo-w.is-on { color: var(--brand-v1); }
+@media (prefers-reduced-motion: reduce) {
+  html .mo-wh .mo-w { color: var(--earth); }
+  html .mo-wh strong .mo-w { color: var(--brand-v1); }
+}
+html[data-motion="off"] .mo-wh .mo-w { color: var(--earth); }
+html[data-motion="off"] .mo-wh strong .mo-w { color: var(--brand-v1); }
+p, li, dd { overflow-wrap: break-word; }
+/* DBIM 4.1.1(i): body text left-aligned */
+.section-head--center, .section-head--center > * { text-align: left; }
+strong, b { font-weight: 700; }
+::selection { background: var(--brand-v4); color: var(--earth); }
+
+/* ------------------------------------------------------------------ 3. links (GIGW 5.2.12: colour and underline) */
+a:not([class]):where(:not(header *, .nav *)), .link, .t-link {
+  color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em;
+  text-decoration-color: currentColor;
+  transition: color var(--dur) var(--ease), text-decoration-thickness var(--dur) var(--ease);
+}
+a:not([class]):where(:not(header *, .nav *)):visited { color: var(--link-visited); }
+a:not([class]):where(:not(header *, .nav *)):hover, .link:hover, .t-link:hover { color: var(--link-hover); text-decoration-thickness: 2px; }
+.link { font-weight: 600; }
+/* a phone: the 44px target comes from padding, so the underline stays under the words (not at the foot of a flex box) */
+@media (max-width: 639px) { .link { display: inline-block; min-height: 0; padding-block: .75rem; line-height: 1.5; } }
+
+/* ------------------------------------------------------------------ 4. focus (GIGW 5.2.33) */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+:focus:not(:focus-visible) { outline: none; }
+
+/* ------------------------------------------------------------------ 5. buttons (DBIM 4.5, Fig 19; checklist 1.5)
+   One size: at least 44px tall, 24px side padding, P1 text at Semi-Bold. Primary is filled with the key colour,
+   secondary is outlined in it; both darken or tint on hover, show the 2px focus ring, and grey out when disabled.
+   Heights are minimums so the label can wrap under 200% text or text-spacing overrides (GIGW 5.2.19). */
+.btn {
+  height: auto; min-height: var(--btn-h); padding: .5rem 1.5rem; border: 2px solid transparent; border-radius: var(--r-btn);
+  font: 600 var(--t-body)/1.25 var(--font-text); letter-spacing: 0; white-space: normal; text-align: center; text-decoration: none;
+}
+.btn--primary { background: var(--action); color: var(--action-ink); border-color: var(--action); }
+.btn--primary:hover, .ground-brand .btn--primary:hover { background: var(--action-hover); border-color: var(--action-hover); color: var(--action-ink); }
+.btn--secondary { background: var(--bg); color: var(--link); border-color: currentColor; }
+.btn--secondary:hover { background: var(--secondary-hover); color: var(--link); border-color: currentColor; }
+/* Fig 19 focus: the tint background plus the 2px key-colour ring (the ring comes from :focus-visible below) */
+.btn--secondary:focus-visible { background: var(--secondary-hover); }
+.btn--primary:focus-visible { background: var(--action-hover); border-color: var(--action-hover); }
+.btn--sm { height: auto; min-height: var(--btn-h-sm); padding: .25rem 1rem; font-size: var(--t-small); }
+.btn--xl, .btn--xl.btn--wide { height: auto; min-height: 56px; font: 600 var(--t-h3)/1.25 var(--font-text); letter-spacing: 0; }
+.btn:disabled, .btn[disabled], .btn[aria-disabled="true"], .btn.is-disabled,
+.btn:disabled:hover, .btn[aria-disabled="true"]:hover {
+  background: var(--grey-1); border-color: var(--grey-1); color: var(--grey-3); cursor: not-allowed; transform: none; box-shadow: none;
+}
+.btn--danger { color: var(--err); border-color: currentColor; }
+.btn--danger:hover { background: var(--err); color: var(--white); border-color: var(--err); }
+/* the phone's second action: a text link in the link colour (system.css) */
+@media (max-width: 639px) {
+  .btn-row > .btn--secondary { color: var(--link); text-decoration-color: currentColor; border-color: transparent; }
+}
+
+/* ------------------------------------------------------------------ 6. forms (DBIM Annex B; GIGW 5.2.18, 5.2.45) */
+.field { font-size: var(--t-small); font-weight: 600; color: var(--ink); }
+.field :is(input, select, textarea),
+input:where([type="text"], [type="email"], [type="password"], [type="search"], [type="tel"], [type="number"], [type="date"], [type="url"], :not([type])),
+select, textarea {
+  border: 1px solid var(--grey-3); border-radius: var(--r-sm); background: var(--white); color: var(--earth);
+  font-family: var(--font-text);
+}
+.field :is(input, select) { height: auto; min-height: var(--btn-h); padding: .5rem .75rem; }
+/* 16px input text on every width: a smaller one makes phones zoom in on focus */
+.field :is(input, select, textarea) { font: 400 1rem/1.4 var(--font-text); }
+.field :is(input, select, textarea):hover { border-color: var(--earth); }
+.field :is(input, select, textarea):focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--brand-v1);
+}
+::placeholder { color: var(--grey-3); opacity: 1; }
+input[type="checkbox"], input[type="radio"], progress { accent-color: var(--brand-v1); }
+.form { --error: var(--err); }
+.field :is(input, select, textarea)[aria-invalid="true"] { border: 2px solid var(--err); }
+.field__error { color: var(--err); font-weight: 600; }
+.field__error::before { background: var(--err); color: var(--white); }
+.req, abbr.req { color: var(--err); text-decoration: none; font-weight: 700; }
+.form__note { font-size: var(--t-small); color: var(--muted); }
+
+/* ------------------------------------------------------------------ 7. tables (DBIM 4.1.1(i): text left, numbers right, headers centred) */
+table { border-collapse: collapse; }
+caption { caption-side: top; text-align: left; font-weight: 600; font-size: var(--t-body); padding: 0 0 .5rem; color: var(--ink); }
+:where(main) table:not([class]) { width: 100%; font-size: var(--t-small); }
+:where(main) table:not([class]) :is(th, td) { padding: .75rem 1rem; border: 1px solid var(--grey-1); vertical-align: middle; }
+:is(.tbl, :where(main) table:not([class])) thead th { text-align: center; background: var(--brand-v5); color: var(--earth); font-weight: 600; }
+:is(.tbl, :where(main) table:not([class])) th[scope="row"] { text-align: left; }
+:is(.tbl, :where(main) table:not([class])) td { text-align: left; }
+:is(.tbl, :where(main) table:not([class])) :is(td.num, th.num) { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------------ 8. icons (DBIM 3.4, 3.7(iii): 24/32px, key colour or white) */
+.ic-accent { color: var(--brand-v1); }
+.ground-inverse .ic-accent { color: var(--white); }
+
+/* the kit's list bullets (system.css .checks) are a filled check disc: the line circle-check instead, so the page
+   keeps one icon style (DBIM 3.3), in the 24px box with its 20px live area (DBIM 3.4), stroked in the key colour */
+.checks li { grid-template-columns: 24px minmax(0, 1fr); }
+.checks li::before {
+  width: 24px; height: 24px; margin-top: 0; background: var(--brand-v1);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m8.5 12 2.5 2.5 4.5-5'/%3E%3C/svg%3E") center / 24px no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m8.5 12 2.5 2.5 4.5-5'/%3E%3C/svg%3E") center / 24px no-repeat;
+}
+.ground-inverse .checks li::before { background: var(--white); }
+/* the header's disclosure chevrons and the phone menu's expand arrow: the 24px icon box (DBIM 3.4), with padding
+   for the live area; the chevrons' negative margin keeps the nav row's spacing as it was (gov-header.css drew them
+   at 12px and 16px; the leading html lifts these over that file, which loads after this one) */
+html :is(.gov-tool, .gov-nav .nav__link) .chev { box-sizing: border-box; width: 24px; height: 24px; padding: 4px; margin-inline: -4px; }
+html .gov-header .nav__expand svg { box-sizing: border-box; width: 24px; height: 24px; padding: 2px; }
+/* the arrows inside buttons and the about.php row links, and the pause/play glyph: the same 24px icon box, with
+   padding so the drawn arrow keeps its size; the negative block margin keeps the button height as it was */
+html :is(.btn, .page-about .bpa__go) svg.m-arrow { box-sizing: border-box; width: 24px; height: 24px; padding: 5px; margin-block: -5px; margin-inline: -5px -7px; }
+html button:is(.ui-pause, .loop-pause) svg { box-sizing: border-box; width: 24px; height: 24px; padding: 5px; }
+
+/* ------------------------------------------------------------------ 9. layout: no fixed-height text boxes (GIGW 5.2.19, checklist 1.3l)
+   system.css makes every section exactly one or two screens tall (the one-section-per-screen rhythm, which DBIM
+   does not ask for) and the hero exactly one screen. Here a section is as tall as its content with the same
+   space above and below it, and the hero is at least one screen and grows with its content, so 200% text and
+   the text-spacing overrides never push content over the next section. */
+:root { --padt: 96px; --padb: 96px; }
+@media (max-width: 639px) { :root { --padt: 56px; --padb: 56px; } }
+html { scroll-padding-top: var(--nav); }
+main > :is(section, .section):not(.hero, .section--hero), footer.closing {
+  height: auto; min-height: 0;
+}
+:where(main > :is(section, .section):not(.hero, .section--hero), footer.closing) { display: block; }
+main > :is(section, .section):not(.hero, .section--hero) > :is(.wrap, .container), footer.closing > .wrap { height: auto; min-height: 0; }
+main > :is(section, .section) > .wrap > .fill, .group > .fill { flex: 0 0 auto; min-height: 320px; }
+/* a two-screen section (.g2 / .g2m) is one flow now: its two groups sit one card gap apart */
+main > :is(section, .section):is(.g2, .g2m) > :is(.wrap, .container), footer.closing:is(.g2, .g2m) > .wrap {
+  grid-template-rows: auto auto; row-gap: var(--card-gap);
+}
+main > :is(.hero, .section--hero) { height: auto; min-height: 100vh; min-height: 100svh; }
+main > :is(.hero, .section--hero):has(> :is(.wrap, .container)) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; grid-auto-rows: auto; }
+main > :is(.hero, .section--hero) > :is(.wrap, .container) { height: auto; }
+.nav__link { min-height: 36px; height: auto; }
+
+/* ------------------------------------------------------------------ 10. surfaces */
+/* the kit's cards mix their border and text from the ink (ui/cards.css): DBIM values instead. Linen outlines a box
+   (decorative, DBIM 2.2.1); card text is Deep Earthy Brown */
+.card { --c-border: var(--linen); --c-text: var(--earth); }
+/* the kit's pause button (ui/base.css): a Grey 03 ring, 6.29:1, so it reads as a control (GIGW 5.2.18, 3:1) */
+html button:is(.ui-pause, .loop-pause) { border-color: var(--grey-3); opacity: 1; }
+hr { border: 0; border-top: 1px solid var(--grey-1); }
+mark { background: var(--warn); color: var(--earth); }
+
+/* ------------------------------------------------------------------ 11. headings break at word ends only */
+h1, h2, h3, h4, .t-card, .card h3 { hyphens: manual; -webkit-hyphens: manual; }
+
+/* ------------------------------------------------------------------ 12. forced colours (WCAG 1.4.1)
+   The kit draws link underlines as a background gradient (motion.css); Windows High Contrast drops author
+   backgrounds, so the links get a real underline there */
+@media (forced-colors: active) {
+  a { text-decoration: underline !important; background-image: none !important; }
+}

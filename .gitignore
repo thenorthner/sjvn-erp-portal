@@ -1,0 +1,10 @@
+# local tooling / screenshots / backups (about 1.1 GB, not source)
+.taste-skill/
+shots/
+.claude/settings.local.json
+.DS_Store
+
+# dev-only files: never commit
+dms/config.local.php
+demo_login.php
+_preview*

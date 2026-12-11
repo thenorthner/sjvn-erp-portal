@@ -1,0 +1,335 @@
+/* gov-footer.css: the DBIM v3 footer (Fig 33), the cookie consent banner (Fig 40), the leave-site dialog
+   (GIGW 5.4.4) and the mandatory content pages (Help, Sitemap, Feedback, Website Policies, Archives,
+   Related Links, Cookie Settings). Loaded by partials/head.php after dbim.css and gov-header.css.
+   Colours are DBIM tokens from dbim.css only: key colour --brand-v1 #162F6A with white text; V3 #5279D7 only
+   for rules, never under text; body text --earth #150202; UI boundaries Grey 03 (3:1 or more).
+   Type: the DBIM scale variables (--t-h1 .. --t-label) that dbim.css switches below 640px. */
+
+/* the sticky offset for in-page contents: the header's stuck nav row (gov-header.css --gh-stuck), else the kit's --nav */
+:root { --gp-sticky: var(--gh-stuck, var(--nav, 0px)); }
+
+/* ================================================================== 1. footer (DBIM 5.6, Fig 33) */
+.gov-footer {
+  --link: var(--white); --link-visited: var(--white); --link-hover: var(--white); --focus: var(--white);
+  background: var(--brand-v1); color: var(--white);
+  padding-block: var(--s-8) var(--s-6);
+  font-size: var(--t-small); line-height: 1.5;
+  position: relative; z-index: 1;
+}
+.gov-footer :focus-visible { outline: 2px solid var(--white); outline-offset: 3px; }
+.gov-footer__grid {
+  display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gutter); row-gap: var(--s-7);
+}
+.gov-footer__links { grid-column: 1 / span 8; }
+.gov-footer__gov { grid-column: 9 / -1; }
+.gov-footer__h {
+  margin: 0 0 var(--s-4); color: var(--white);
+  font: 600 var(--t-h3)/1.3 var(--font-text); letter-spacing: .02em; text-transform: uppercase;
+}
+.gov-footer__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-1) var(--gutter); }
+.gov-footer__list--ext { grid-template-columns: minmax(0, 1fr); }
+.gov-footer__list a,
+.gov-footer__small a {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 36px;
+  color: var(--white); font-size: var(--t-small); font-weight: 500;
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .25em; text-decoration-color: currentColor;
+  transition: text-decoration-thickness var(--dur) var(--ease);
+}
+.gov-footer__list a:visited, .gov-footer__small a:visited { color: var(--white); }
+/* the "›" chevron before each Useful Link (Fig 33): drawn, so a screen reader does not announce it */
+.gov-footer__list a::before {
+  content: ""; flex: none; width: 6px; height: 6px; margin-right: 2px;
+  border-top: 1.5px solid currentColor; border-right: 1.5px solid currentColor; transform: rotate(45deg);
+  transition: transform var(--dur) var(--ease);
+}
+.gov-footer__list a:hover, .gov-footer__small a:hover { text-decoration-thickness: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-motion="off"]) .gov-footer__list a:hover::before { transform: translateX(3px) rotate(45deg); }
+}
+/* external-link marks: the DBIM 24px icon box with 2px padding, so the glyph is 20px (DBIM 3.4) */
+.gov-footer__ext { box-sizing: border-box; width: 24px; height: 24px; padding: 2px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform var(--dur) var(--ease); }
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-motion="off"]) .gov-footer__list a:hover .gov-footer__ext { transform: translate(2px, -2px); }
+}
+.gov-footer__updated { margin: var(--s-5) 0 0; padding-top: var(--s-4); border-top: 1px solid var(--brand-v3); font-weight: 600; }
+.gov-footer__updated time { font-variant-numeric: tabular-nums; }
+
+.gov-footer__base { margin-top: var(--s-7); padding-top: var(--s-5); border-top: 1px solid var(--brand-v3); display: grid; gap: var(--s-3); }
+.gov-footer__base p { margin: 0; max-width: none; }
+.gov-footer__lineage { font-size: var(--t-small); }
+.gov-footer__legal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-6); }
+.gov-footer__small { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--s-5); }
+.gov-footer__small a { min-height: 32px; font-weight: 400; }
+
+/* the app pages (sign-in, dashboards): the same footer as the public pages (DBIM 5.6: one footer), the same
+   headings, columns and links; only the space above and below is a little tighter */
+.gov-footer--app { padding-block: var(--s-7) var(--s-6); }
+
+@media (max-width: 1023px) {
+  .gov-footer__links, .gov-footer__gov { grid-column: 1 / -1; }
+  .gov-footer__list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gov-footer__list--ext { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  .gov-footer { padding-block: var(--s-7) var(--s-6); }
+  .gov-footer__list a, .gov-footer__small a { min-height: 44px; }
+  .gov-footer__list--ext { grid-template-columns: minmax(0, 1fr); }
+  .gov-footer__legal { flex-direction: column; align-items: flex-start; }
+}
+/* the old full-screen closing footer's rules key off footer.closing, which no longer exists */
+
+/* ================================================================== 2. cookie consent banner (DBIM 7.6.1, Fig 40) */
+.ck-banner {
+  position: fixed; inset: auto 0 0 0; z-index: 70;
+  background: var(--white); color: var(--earth);
+  border-top: 3px solid var(--brand-v1);
+  padding-block: var(--s-5) calc(var(--s-5) + env(safe-area-inset-bottom, 0px));
+  max-height: 70vh; overflow-y: auto;
+}
+.ck-banner[hidden] { display: none; }
+.ck-banner__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4) var(--s-7); }
+.ck-banner__text { flex: 1 1 420px; min-width: 0; }
+/* the banner's title is a label (a <p> naming the region), set as P1 Bold */
+.ck-banner__text p.ck-banner__h { margin: 0 0 var(--s-1); max-width: none; font: 700 var(--t-body)/1.4 var(--font-text); color: var(--earth); }
+.ck-banner__text p { margin: 0; font-size: var(--t-small); line-height: 1.5; max-width: 72ch; }
+.ck-banner__text a { color: var(--brand-v1); text-decoration: underline; text-underline-offset: .2em; font-weight: 600; }
+.ck-banner__actions { display: flex; flex-wrap: wrap; gap: var(--s-3); flex: 0 1 auto; }
+.ck-banner__actions .btn { min-width: 0; }
+/* the page can scroll its last lines (the footer's base row) out from under the banner */
+html.has-ck-banner body { padding-bottom: var(--ck-banner-h, 0px); }
+@media (max-width: 639px) {
+  .ck-banner { padding-block: var(--s-4) calc(var(--s-4) + env(safe-area-inset-bottom, 0px)); }
+  .ck-banner__actions { width: 100%; flex-direction: column-reverse; }
+  .ck-banner__actions .btn { width: 100%; }
+}
+@media print { .ck-banner, .xl-dialog { display: none !important; } }
+
+/* ================================================================== 3. leave-site dialog (GIGW 5.4.4) */
+.xl-dialog {
+  width: min(560px, calc(100% - 2 * var(--gut))); max-width: none; margin: auto; padding: var(--s-6);
+  background: var(--white); color: var(--earth);
+  border: 1px solid var(--grey-3); border-top: 4px solid var(--brand-v1); border-radius: var(--r-md);
+}
+.xl-dialog::backdrop { background: rgb(21 2 2 / .6); }
+.xl-dialog__h { margin: 0 0 var(--s-3); font: 600 var(--t-h3)/1.3 var(--font-text); color: var(--brand-v1); }
+.xl-dialog p { margin: 0 0 var(--s-3); font-size: var(--t-body); line-height: 1.5; }
+.xl-dialog__dest { color: var(--grey-3); font-size: var(--t-small) !important; overflow-wrap: anywhere; }
+.xl-dialog__dest span { color: var(--earth); font-weight: 600; }
+.xl-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-3); margin-top: var(--s-5); }
+@media (max-width: 639px) {
+  .xl-dialog { padding: var(--s-5); }
+  .xl-dialog__actions { flex-direction: column-reverse; }
+  .xl-dialog__actions .btn { width: 100%; }
+}
+
+/* ================================================================== 4. content pages (gp-*): banner, breadcrumb, contents, prose */
+/* the banner: DBIM inner-page pattern (breadcrumb, H1, one line). It matches the other inner pages (about.php,
+   pdf.php, portal.php, contact.php, calender.php, login.php: main > .crumbs in pages.css): white ground, the trail
+   the same distance under the header, the same "›" separator and weight, the H1 one --s-6 under the trail
+   (DBIM A.4, GIGW 5.1.23: one look on every page) */
+main > section.gp-banner:not(.hero) {
+  height: auto; min-height: 0; display: block;
+  background: var(--white); color: var(--earth);
+  padding: calc(var(--nav, 0px) + var(--s-4)) 0 0;
+  border-bottom: 0;
+}
+main > section.gp-banner:not(.hero) > .wrap { height: auto; display: block; }
+.gp-banner .crumbs { margin: 0 0 var(--s-6); padding: 0; background: none; border: 0; }
+.gp-banner .crumbs__list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) 0; font-size: var(--t-small); }
+.gp-banner .crumbs__item { display: inline-flex; align-items: center; }
+.gp-banner .crumbs__item + .crumbs__item::before {
+  content: "\203A"; content: "\203A" / ""; width: auto; height: auto; margin: 0 var(--s-2);
+  border: 0; transform: none; color: var(--grey-3); font-weight: 600;
+}
+.gp-banner .crumbs__link { color: var(--brand-v1); text-decoration: underline; text-underline-offset: .2em; font-weight: 600; }
+.gp-banner .crumbs__link:hover { text-decoration-thickness: 2px; }
+.gp-banner [aria-current="page"] { color: var(--earth); font-weight: 600; }
+.gp-banner h1 { margin: 0; color: var(--brand-v1); font: 700 var(--t-h1)/1.25 var(--font-text); }
+.gp-lead { margin: var(--s-3) 0 0; max-width: 68ch; font-size: var(--t-body); line-height: 1.5; color: var(--earth); }
+
+/* the body: contents on the left (sticky on a desktop), the text on the right */
+main > section.gp-body:not(.hero) {
+  height: auto; min-height: 0; display: block;
+  padding: var(--s-7) 0 var(--s-9);
+}
+main > section.gp-body:not(.hero) > .wrap { height: auto; }
+main > section.gp-body:not(.hero) > .wrap.gp-layout { display: grid; }
+.gp-layout { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); row-gap: var(--s-6); align-items: start; }
+.gp-layout > .gp-toc { grid-column: 1 / span 3; }
+.gp-layout > .gp-main { grid-column: 4 / -1; }
+.gp-layout > .gp-main--full { grid-column: 1 / -1; }
+@media (min-width: 1024px) {
+  .gp-layout > .gp-main { grid-column: 5 / -1; }
+  .gp-toc { position: sticky; top: calc(var(--gp-sticky) + var(--s-5)); max-height: calc(100vh - var(--gp-sticky) - var(--s-7)); overflow-y: auto; }
+}
+@media (max-width: 1023px) {
+  .gp-layout > .gp-toc, .gp-layout > .gp-main { grid-column: 1 / -1; }
+}
+.gp-toc { border: 1px solid var(--linen); border-left: 3px solid var(--brand-v1); border-radius: var(--r-md); padding: var(--s-4) var(--s-4) var(--s-3); background: var(--white); }
+/* a label, not a heading (a <p> named by the nav's aria-labelledby): P1 Bold on the DBIM scale */
+.gp-toc__h { margin: 0 0 var(--s-2); max-width: none; font: 700 var(--t-body)/1.4 var(--font-text); color: var(--brand-v1); }
+.gp-toc ol, .gp-toc ul { list-style: none; margin: 0; padding: 0; }
+.gp-toc a {
+  display: flex; align-items: center; min-height: 36px; padding: var(--s-1) 0;
+  color: var(--brand-v1); font-size: var(--t-small); font-weight: 500;
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em;
+}
+.gp-toc a:hover { text-decoration-thickness: 2px; }
+@media (max-width: 639px) { .gp-toc a { min-height: 44px; } }
+
+/* prose: DBIM type, left-aligned, a moderate measure (checklist 1.3) */
+.gp-main { min-width: 0; }
+.gp-main > section + section, .gp-sec + .gp-sec { margin-top: var(--s-6); padding-top: var(--s-6); border-top: 1px solid var(--grey-1); }
+.gp-main .gp-sec > :last-child { margin-bottom: 0; }
+.gp-sec { scroll-margin-top: calc(var(--gp-sticky) + var(--s-5)); }
+.gp-main h2 { margin: 0 0 var(--s-4); font: 600 var(--t-h2)/1.3 var(--font-text); color: var(--brand-v1); }
+.gp-main h3 { margin: var(--s-6) 0 var(--s-2); font: 600 var(--t-h3)/1.3 var(--font-text); color: var(--earth); }
+.gp-main p, .gp-main li, .gp-main dd { font-size: var(--t-body); line-height: 1.6; color: var(--earth); max-width: 72ch; }
+.gp-main p { margin: 0 0 var(--s-4); }
+.gp-main ul:not([class]) { margin: 0 0 var(--s-4); padding-left: 1.25em; list-style: disc; }
+.gp-main ol:not([class]) { margin: 0 0 var(--s-4); padding-left: 1.5em; list-style: decimal; }
+.gp-main li::marker { color: var(--brand-v1); }
+.gp-main li + li { margin-top: var(--s-2); }
+.gp-main a:not([class]) { color: var(--brand-v1); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.gp-main a:not([class]):visited { color: var(--brand-v2); }
+.gp-main a:not([class]):hover { text-decoration-thickness: 2px; color: var(--brand-v2); }
+.gp-main kbd { font: 600 .875em/1 var(--font-text); padding: 2px 6px; border: 1px solid var(--grey-3); border-bottom-width: 2px; border-radius: var(--r-sm); background: var(--white); white-space: nowrap; }
+.gp-note { margin: 0 0 var(--s-4); padding: var(--s-4) var(--s-5); background: var(--linen); border-left: 3px solid var(--brand-v1); border-radius: var(--r-sm); }
+.gp-note p:last-child { margin-bottom: 0; }
+
+/* data tables (GIGW 5.1.19; DBIM 4.1.1(i)): caption, th scope, text left, headers centred (dbim.css), scroll on a phone */
+.gp-table-wrap { margin: 0 0 var(--s-5); overflow-x: auto; }
+.gp-table-wrap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gp-table { width: 100%; border-collapse: collapse; font-size: var(--t-small); min-width: 520px; }
+.gp-table caption { caption-side: top; text-align: left; font-weight: 600; font-size: var(--t-body); padding: 0 0 var(--s-2); color: var(--earth); }
+.gp-table :is(th, td) { padding: .75rem 1rem; border: 1px solid var(--grey-1); vertical-align: top; text-align: left; line-height: 1.5; }
+.gp-table thead th { text-align: center; background: var(--brand-v5); color: var(--earth); font-weight: 600; }
+.gp-table tbody th { font-weight: 600; }
+.gp-table a { color: var(--brand-v1); text-decoration: underline; text-underline-offset: .2em; overflow-wrap: anywhere; }
+.gp-table a:hover { text-decoration-thickness: 2px; }
+/* a phone: the table fits the screen (a 520px floor widened the whole layout viewport to 497px, so the page and
+   the fixed cookie banner scrolled sideways); long words and addresses wrap inside their cells instead */
+@media (max-width: 639px) {
+  .gp-table { min-width: 0; }
+  .gp-table :is(th, td) { padding: .5rem .625rem; overflow-wrap: anywhere; }
+}
+
+/* the external-link mark after a link in the content (GIGW 5.4.4) */
+.gp-ext { box-sizing: border-box; display: inline-block; width: 24px; height: 24px; padding: 2px; margin-left: 2px; vertical-align: -6px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ================================================================== 5. link cards (Related Links, Archives, Help) */
+.gp-cards { list-style: none; margin: 0 0 var(--s-5); padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--card-gap); }
+@media (min-width: 1024px) { .gp-cards--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 639px) { .gp-cards { grid-template-columns: minmax(0, 1fr); } }
+.gp-cards > li { margin: 0 !important; max-width: none !important; }
+.gp-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-4); align-content: start; height: 100%;
+  padding: var(--s-5); border: 1px solid var(--grey-1); border-radius: var(--r-md); background: var(--white);
+  color: var(--earth); text-decoration: none;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+a.gp-card:hover { border-color: var(--brand-v1); background: var(--brand-v5); }
+.gp-card__name { grid-column: 1; font: 600 var(--t-h3)/1.3 var(--font-text); color: var(--brand-v1); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+a.gp-card:hover .gp-card__name { text-decoration-thickness: 2px; }
+.gp-card__go { grid-column: 2; grid-row: 1; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--grey-3); color: var(--brand-v1);
+  transition: transform var(--dur) var(--ease), border-color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.gp-card__go svg { box-sizing: border-box; width: 24px; height: 24px; padding: 2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-motion="off"]) a.gp-card:hover .gp-card__go { transform: translate(2px, -2px); border-color: var(--brand-v1); background: var(--white); }
+}
+.gp-card__desc { grid-column: 1 / -1; margin: 0 !important; font-size: var(--t-small) !important; line-height: 1.5; color: var(--earth); }
+.gp-card__host { grid-column: 1 / -1; margin: 0 !important; font-size: var(--t-small) !important; color: var(--grey-3) !important; overflow-wrap: anywhere; }
+
+/* ================================================================== 6. sitemap tree (balanced columns, DOM order top to bottom) */
+.gp-layout > .gp-main.gp-main--full { grid-column: 1 / -1; }
+.gp-main ul.gp-map { list-style: none; margin: 0; padding: 0; columns: 3; column-gap: var(--card-gap); }
+@media (max-width: 1023px) { .gp-main ul.gp-map { columns: 2; } }
+@media (max-width: 639px) { .gp-main ul.gp-map { columns: 1; } }
+.gp-map > li { break-inside: avoid; display: block; margin: 0 0 var(--card-gap) !important; max-width: none !important; padding: var(--s-5); border: 1px solid var(--grey-1); border-top: 3px solid var(--brand-v1); border-radius: var(--r-md); background: var(--white); }
+.gp-map h2 { margin: 0 0 var(--s-3); font: 600 var(--t-h2)/1.3 var(--font-text); color: var(--brand-v1); }
+.gp-map h2 a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.gp-map h2 a:hover { text-decoration-thickness: 2px; }
+.gp-map h2.gp-map__second { margin-top: var(--s-5); }
+.gp-main .gp-map ul:not([class]) { list-style: none; margin: 0; padding: 0; }
+.gp-main .gp-map li li { margin: 0; font-size: var(--t-small); line-height: 1.5; }
+.gp-map li li a { display: inline-block; padding-block: 6px; color: var(--brand-v1); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.gp-map li li a:hover { text-decoration-thickness: 2px; }
+.gp-map .gp-map__note { color: var(--grey-3); font-size: var(--t-small); }
+@media (max-width: 639px) { .gp-map li li a { padding-block: 11px; } }
+
+/* ================================================================== 7. forms (Feedback; DBIM Annex B, GIGW 5.2.7, 5.2.44-5.2.46) */
+.gp-form { display: grid; gap: var(--s-5); max-width: 640px; }
+.gp-form__intro { margin: 0; }
+.gp-field { display: grid; gap: var(--s-2); }
+.gp-field > label, .gp-field > .gp-field__label { font: 600 var(--t-body)/1.4 var(--font-text); color: var(--earth); }
+.gp-field .req { color: var(--err); font-weight: 700; text-decoration: none; margin-left: 2px; }
+.gp-field__hint { margin: 0 !important; font-size: var(--t-small) !important; color: var(--grey-3) !important; }
+.gp-field :is(input, select, textarea) {
+  width: 100%; min-height: 48px; padding: .625rem .75rem;
+  border: 1px solid var(--grey-3); border-radius: var(--r-sm); background: var(--white); color: var(--earth);
+  font: 400 1rem/1.5 var(--font-text);
+}
+.gp-field textarea { min-height: 160px; resize: vertical; }
+.gp-field input[type="text"], .gp-field input[type="email"] { max-width: 420px; }
+.gp-field select { max-width: 420px; }
+.gp-field :is(input, select, textarea):hover { border-color: var(--earth); }
+.gp-field :is(input, select, textarea):focus-visible { outline: 2px solid var(--brand-v1); outline-offset: 1px; border-color: var(--brand-v1); }
+.gp-field :is(input, select, textarea)[aria-invalid="true"] { border: 2px solid var(--err); }
+.gp-field__error { margin: 0 !important; color: var(--err) !important; font-weight: 600; font-size: var(--t-small) !important; }
+.gp-field__error[hidden] { display: none; }
+.gp-form__actions { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; }
+.gp-status { margin: 0; padding: var(--s-4) var(--s-5); border-left: 3px solid var(--ok); background: var(--linen); border-radius: var(--r-sm); }
+.gp-status:empty { display: none; }
+.gp-status--err { border-left-color: var(--err); }
+
+/* the feedback page: the form on the left, the contact block on the right (sticky on a desktop) */
+.gp-layout > .gp-fb-form { grid-column: 1 / span 7; }
+.gp-layout > .gp-fb-aside { grid-column: 9 / -1; }
+@media (min-width: 1024px) { .gp-fb-aside { position: sticky; top: calc(var(--gp-sticky) + var(--s-5)); } }
+@media (max-width: 1023px) { .gp-layout > .gp-fb-form, .gp-layout > .gp-fb-aside { grid-column: 1 / -1; } }
+.gp-fb-form > h2 { margin-bottom: var(--s-5); }
+.gp-fb-next { margin-top: var(--s-7); padding-top: var(--s-6); border-top: 1px solid var(--grey-1); }
+/* the contact block beside the form */
+.gp-contact { display: grid; gap: var(--s-4); padding: var(--s-5); border: 1px solid var(--grey-1); border-radius: var(--r-md); background: var(--white); }
+.gp-contact h2 { margin: 0; font-size: var(--t-h2); }
+.gp-contact dl { margin: 0; display: grid; gap: var(--s-3); }
+.gp-contact dt { font: 600 var(--t-small)/1.4 var(--font-text); color: var(--grey-3); }
+.gp-contact dd { margin: 0; font-size: var(--t-body); }
+.gp-contact address { font-style: normal; }
+.gp-contact a { color: var(--brand-v1); text-decoration: underline; text-underline-offset: .2em; font-variant-numeric: tabular-nums; }
+.gp-contact a:hover { text-decoration-thickness: 2px; }
+
+/* ================================================================== 8. cookie settings (DBIM 7.6.4(iii), Fig 41) */
+.ck-group { margin: 0 0 var(--s-6); border: 1px solid var(--grey-1); border-radius: var(--r-md); background: var(--white); overflow: hidden; }
+.ck-group__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-4) var(--s-5); background: var(--brand-v5); }
+.ck-group__h { margin: 0 !important; font: 700 var(--t-body)/1.4 var(--font-text) !important; letter-spacing: .04em; text-transform: uppercase; color: var(--earth) !important; }
+.ck-group__body { padding: var(--s-5); }
+.ck-group__body > p:last-child { margin-bottom: 0; }
+.ck-state { display: inline-flex; align-items: center; gap: var(--s-2); font: 600 var(--t-small)/1.4 var(--font-text); color: var(--earth); }
+/* the switch: a real checkbox (role="switch"), 44px target, Off / On words beside it */
+.ck-switch { display: inline-flex; align-items: center; gap: var(--s-3); min-height: 44px; cursor: pointer; font: 600 var(--t-small)/1.4 var(--font-text); color: var(--earth); }
+.ck-switch input {
+  appearance: none; -webkit-appearance: none; margin: 0; flex: none; position: relative;
+  width: 48px; height: 28px; border-radius: 999px; border: 2px solid var(--grey-3); background: var(--white); cursor: pointer;
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.ck-switch input::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--grey-3);
+  transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.ck-switch input:checked { background: var(--brand-v1); border-color: var(--brand-v1); }
+.ck-switch input:checked::after { transform: translateX(20px); background: var(--white); }
+.ck-switch input:disabled { cursor: not-allowed; }
+.ck-switch input:disabled:checked { background: var(--grey-3); border-color: var(--grey-3); }
+.ck-switch input:focus-visible { outline: 2px solid var(--brand-v1); outline-offset: 3px; }
+.ck-switch:hover input:not(:disabled) { border-color: var(--earth); }
+.ck-switch:hover input:checked:not(:disabled) { background: var(--brand-v2); border-color: var(--brand-v2); }
+.ck-switch__off, .ck-switch__on { min-width: 2ch; }
+.ck-switch input:checked ~ .ck-switch__off, .ck-switch input:not(:checked) ~ .ck-switch__on { display: none; }
+form[data-consent-form][hidden] { display: none; }
+.gp-layout > .gp-ck-main { grid-column: 1 / span 8; }
+@media (max-width: 1023px) { .gp-layout > .gp-ck-main { grid-column: 1 / -1; } }
+.gp-ck-sub { margin-top: 0 !important; font-size: var(--t-body) !important; }
+.gp-ck-more { margin-top: var(--s-6) !important; }

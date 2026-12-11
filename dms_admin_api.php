@@ -1,0 +1,496 @@
+<?php
+/*
+ * DMS administration API (JSON): projects, workspaces, quotas, role assignments, break-glass, audit.
+ * Super Admin = users.role 'admin'. Project Admin = dms_role_assignments 'project_admin'. Auditor = 'auditor'.
+ * None of these roles reads file content here: there is no content action in this file.
+ */
+require __DIR__ . '/dms/bootstrap.php';
+
+$u = dms_require_user(true);
+$action = (string) ($_GET['action'] ?? '');
+$isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+
+const ADM_GET  = ['overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles'];
+const ADM_POST = ['create_project', 'update_project', 'create_workspace', 'update_workspace', 'assign_role', 'revoke_role',
+                  'set_org_quota', 'bg_request', 'bg_decide', 'bg_end'];
+
+if (in_array($action, ADM_POST, true)) {
+    if (!$isPost) dms_json(['error' => 'Use POST.'], 405);
+    dms_check_csrf();
+} elseif (!in_array($action, ADM_GET, true)) {
+    dms_json(['error' => 'Unknown action.'], 400);
+}
+$in = $isPost ? dms_input() : $_GET;
+$str = static fn(string $k): string => is_string($in[$k] ?? null) ? trim((string) $in[$k]) : '';
+$gb  = static fn($v): int => (int) round(max(0, (float) $v) * 1024 * 1024 * 1024);   // quotas are entered in GB
+
+$requireSuper = static function () use ($u, $action) {
+    if (!$u['is_super']) { dms_audit('admin_' . $action, null, null, null, 'denied'); dms_denied_watch($u['id']); dms_not_found(); }
+};
+$requireProjectManager = static function (string $projectId) use ($u, $action) {
+    if (!$u['is_super'] && !dms_is_project_admin($u, $projectId)) { dms_audit('admin_' . $action, 'project', $projectId, null, 'denied'); dms_denied_watch($u['id']); dms_not_found(); }
+};
+/* Tells the project's Project Admins and every Dept Admin of its workspaces about a role grant made by an IT
+   Super Admin, so a grant to a second identity of the admin cannot happen unseen. */
+$notifyProjectStaff = static function (string $projectId, string $msg, array $skip = []) use ($conn): void {
+    $st = $conn->prepare("SELECT DISTINCT r.user_id FROM dms_role_assignments r LEFT JOIN dms_workspaces w ON w.id = r.workspace_id
+                          WHERE (r.role = 'project_admin' AND r.project_id = ?) OR (r.role = 'dept_admin' AND w.project_id = ?)");
+    $st->bind_param('ss', $projectId, $projectId);
+    $st->execute();
+    foreach ($st->get_result()->fetch_all() as $r) {
+        if (!in_array((int) $r[0], $skip, true)) dms_notify((int) $r[0], 'access', $msg);
+    }
+};
+$project = static function (string $id) use ($conn): ?array {
+    if (!dms_is_uuid($id)) return null;
+    $st = $conn->prepare('SELECT * FROM dms_projects WHERE id = ?');
+    $st->bind_param('s', $id);
+    $st->execute();
+    return $st->get_result()->fetch_assoc() ?: null;
+};
+
+try {
+    switch ($action) {
+
+    case 'overview': {
+        $managed = dms_managed_project_ids($u);
+        $isAud = dms_is_auditor($u);
+        if ($managed === [] && !$isAud) dms_not_found();
+        $projects = $conn->query('SELECT * FROM dms_projects ORDER BY code')->fetch_all(MYSQLI_ASSOC);
+        $wsRows = $conn->query('SELECT id, project_id, department, quota_bytes, used_bytes, reserved_bytes, status,
+                                       (SELECT COUNT(*) FROM dms_documents d WHERE d.workspace_id = w.id) AS files,
+                                       (SELECT COUNT(*) FROM dms_role_assignments r WHERE r.workspace_id = w.id) AS members
+                                FROM dms_workspaces w ORDER BY department')->fetch_all(MYSQLI_ASSOC);
+        $byProject = [];
+        foreach ($wsRows as $w) $byProject[$w['project_id']][] = $w;
+        $out = [];
+        foreach ($projects as $p) {
+            if ($managed !== null && !in_array($p['id'], $managed, true)) continue;
+            $ws = $byProject[$p['id']] ?? [];
+            $admins = $conn->query("SELECT r.id, u.name, u.employee_id FROM dms_role_assignments r JOIN users u ON u.id = r.user_id
+                                    WHERE r.role = 'project_admin' AND r.project_id = '" . $conn->real_escape_string($p['id']) . "'")->fetch_all(MYSQLI_ASSOC);
+            foreach ($ws as &$w) {
+                $w['dept_admins'] = $conn->query("SELECT r.id, u.name, u.employee_id FROM dms_role_assignments r JOIN users u ON u.id = r.user_id
+                                                  WHERE r.role = 'dept_admin' AND r.workspace_id = '" . $conn->real_escape_string($w['id']) . "'")->fetch_all(MYSQLI_ASSOC);
+            }
+            unset($w);
+            $out[] = $p + ['workspaces' => $ws, 'project_admins' => $admins,
+                           'allocated_bytes' => array_sum(array_map('intval', array_column($ws, 'quota_bytes'))),
+                           'used_bytes' => array_sum(array_map('intval', array_column($ws, 'used_bytes')))];
+        }
+        $resp = ['projects' => $out, 'is_super' => $u['is_super'], 'is_auditor' => $isAud,
+                 'departments' => ['HR', 'Finance', 'Commercial', 'PM', 'PO', 'ESS', 'Civil', 'Electrical', 'Mechanical', 'Contracts', 'Environment', 'Safety']];
+        if ($u['is_super']) {
+            $resp['org'] = ['quota' => dms_org_quota(), 'allocated' => dms_org_allocated()];
+            $resp['auditors'] = $conn->query("SELECT r.id, r.project_id, u.name, u.employee_id FROM dms_role_assignments r JOIN users u ON u.id = r.user_id WHERE r.role = 'auditor'")->fetch_all(MYSQLI_ASSOC);
+        }
+        if ($managed === []) $resp['projects'] = [];
+        dms_json($resp);
+    }
+
+    case 'roles': {
+        // the caller's own DMS roles (for the UI to decide which screens to show)
+        dms_json(['is_super' => $u['is_super'], 'assignments' => $u['assignments'], 'is_auditor' => dms_is_auditor($u),
+                  'managed_projects' => dms_managed_project_ids($u)]);
+    }
+
+    case 'users_lookup': {
+        if (!$u['is_super'] && !dms_managed_project_ids($u) && !array_filter($u['assignments'], fn($a) => $a['role'] === 'dept_admin')) dms_not_found();
+        $q = mb_substr($str('q'), 0, 60);
+        if (mb_strlen($q) < 2) dms_json(['users' => []]);
+        $like = '%' . addcslashes($q, '%_\\') . '%';
+        $st = $conn->prepare('SELECT id, name, employee_id, department FROM users WHERE name LIKE ? OR employee_id LIKE ? OR email LIKE ? ORDER BY name LIMIT 15');
+        $st->bind_param('sss', $like, $like, $like);
+        $st->execute();
+        dms_json(['users' => $st->get_result()->fetch_all(MYSQLI_ASSOC)]);
+    }
+
+    case 'set_org_quota': {
+        $requireSuper();
+        $q = $gb($in['quota_gb'] ?? 0);
+        if ($q < dms_org_allocated()) dms_json(['error' => 'The org pool cannot be smaller than what is already given to projects (' . dms_bytes(dms_org_allocated()) . ').'], 422);
+        $st = $conn->prepare("REPLACE INTO dms_settings (k, v) VALUES ('org_quota_bytes', ?)");
+        $v = (string) $q;
+        $st->bind_param('s', $v);
+        $st->execute();
+        dms_audit('quota_change', 'org', null, null, 'success', 'org=' . $q);
+        dms_json(['ok' => true]);
+    }
+
+    case 'create_project': {
+        $requireSuper();
+        $code = strtoupper($str('code'));
+        $name = mb_substr($str('name'), 0, 150);
+        $q = $gb($in['quota_gb'] ?? 0);
+        if (!preg_match('/^[A-Z0-9][A-Z0-9-]{1,29}$/', $code) || $name === '') dms_json(['error' => 'Give a project code (letters, digits, dashes) and a name.'], 422);
+        if (dms_org_allocated() + $q > dms_org_quota()) dms_json(['error' => 'Not enough space left in the org pool (' . dms_bytes(dms_org_quota() - dms_org_allocated()) . ' free).'], 422);
+        $id = dms_uuid4();
+        try {
+            $st = $conn->prepare('INSERT INTO dms_projects (id, code, name, quota_bytes, created_by) VALUES (?,?,?,?,?)');
+            $st->bind_param('sssii', $id, $code, $name, $q, $u['id']);
+            $st->execute();
+        } catch (mysqli_sql_exception $e) {
+            if ($e->getCode() === 1062) dms_json(['error' => "Project code $code is already used."], 409);
+            throw $e;
+        }
+        dms_audit('create_project', 'project', $id, null, 'success', "$code quota=$q");
+        dms_json(['ok' => true, 'id' => $id]);
+    }
+
+    case 'update_project': {
+        $p = $project($str('id'));
+        if (!$p) dms_not_found();
+        $requireSuper();
+        $name = mb_substr($str('name'), 0, 150) ?: $p['name'];
+        $q = isset($in['quota_gb']) ? $gb($in['quota_gb']) : (int) $p['quota_bytes'];
+        if ($q < dms_project_allocated($p['id'])) dms_json(['error' => 'The project quota cannot be smaller than what its departments already have (' . dms_bytes(dms_project_allocated($p['id'])) . ').'], 422);
+        if (dms_org_allocated($p['id']) + $q > dms_org_quota()) dms_json(['error' => 'Not enough space left in the org pool.'], 422);
+        $policy = isset($in['project_admin_reads_content']) ? (int) (bool) $in['project_admin_reads_content'] : (int) $p['project_admin_reads_content'];
+        $status = in_array($str('status'), ['active', 'closed'], true) ? $str('status') : $p['status'];
+        $st = $conn->prepare('UPDATE dms_projects SET name = ?, quota_bytes = ?, project_admin_reads_content = ?, status = ? WHERE id = ?');
+        $st->bind_param('siiss', $name, $q, $policy, $status, $p['id']);
+        $st->execute();
+        $changes = [];
+        if ($q !== (int) $p['quota_bytes']) $changes[] = "quota {$p['quota_bytes']}→$q";
+        if ($policy !== (int) $p['project_admin_reads_content']) $changes[] = "project_admin_reads_content=$policy";
+        if ($status !== $p['status']) $changes[] = "status=$status";
+        dms_audit('update_project', 'project', $p['id'], null, 'success', implode('; ', $changes) ?: 'name');
+        if ($policy !== (int) $p['project_admin_reads_content']) {
+            $st = $conn->prepare("SELECT DISTINCT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND project_id = ?");
+            $st->bind_param('s', $p['id']);
+            $st->execute();
+            foreach ($st->get_result()->fetch_all() as $r) {
+                dms_notify((int) $r[0], 'access', $policy ? "Project Admins of {$p['code']} can now read your department's documents (policy changed by {$u['name']})."
+                                                          : "Project Admins of {$p['code']} can no longer read your department's documents.");
+            }
+        }
+        dms_json(['ok' => true]);
+    }
+
+    case 'create_workspace': {
+        $p = $project($str('project_id'));
+        if (!$p) dms_not_found();
+        $requireProjectManager($p['id']);
+        if ($p['status'] !== 'active') dms_json(['error' => 'The project is closed. Reopen it first.'], 409);
+        $dept = dms_clean_name($str('department'), 100);
+        $q = $gb($in['quota_gb'] ?? 0);
+        if ($dept === null) dms_json(['error' => 'Give the department a name.'], 422);
+        if (dms_project_allocated($p['id']) + $q > (int) $p['quota_bytes']) {
+            dms_json(['error' => 'Not enough space left in this project (' . dms_bytes((int) $p['quota_bytes'] - dms_project_allocated($p['id'])) . ' free).'], 422);
+        }
+        try {
+            $id = dms_create_workspace($u, $p['id'], $dept, $q);
+        } catch (mysqli_sql_exception $e) {
+            if ($e->getCode() === 1062) dms_json(['error' => "$dept already exists in this project."], 409);
+            throw $e;
+        }
+        dms_audit('create_workspace', 'workspace', $id, $id, 'success', "{$p['code']}/$dept quota=$q");
+        dms_json(['ok' => true, 'id' => $id]);
+    }
+
+    case 'update_workspace': {
+        $ws = dms_is_uuid($str('id')) ? dms_workspace($str('id')) : null;
+        if (!$ws) dms_not_found();
+        $requireProjectManager($ws['project_id']);
+        $p = $project($ws['project_id']);
+        $q = isset($in['quota_gb']) ? $gb($in['quota_gb']) : (int) $ws['quota_bytes'];
+        if ($q < (int) $ws['used_bytes'] + (int) $ws['reserved_bytes']) dms_json(['error' => 'The quota cannot be below what is already used (' . dms_bytes((int) $ws['used_bytes']) . ').'], 422);
+        if (dms_project_allocated($p['id'], $ws['id']) + $q > (int) $p['quota_bytes']) dms_json(['error' => 'Not enough space left in this project.'], 422);
+        $status = in_array($str('status'), ['active', 'archived'], true) ? $str('status') : $ws['status'];
+        $st = $conn->prepare('UPDATE dms_workspaces SET quota_bytes = ?, status = ? WHERE id = ?');
+        $st->bind_param('iss', $q, $status, $ws['id']);
+        $st->execute();
+        dms_audit('quota_change', 'workspace', $ws['id'], $ws['id'], 'success', "quota {$ws['quota_bytes']}→$q status=$status");
+        dms_json(['ok' => true]);
+    }
+
+    case 'assign_role': {
+        $role = $str('role');
+        $userId = (int) ($in['user_id'] ?? 0);
+        $st = $conn->prepare('SELECT id, name FROM users WHERE id = ?');
+        $st->bind_param('i', $userId);
+        $st->execute();
+        $target = $st->get_result()->fetch_assoc();
+        if (!$target) dms_json(['error' => 'Choose a person.'], 422);
+        $projectId = null; $wsId = null;
+        if ($userId === $u['id']) dms_json(['error' => 'You cannot give yourself a DMS role. Another Super Admin has to do it.'], 403);
+        if ($role === 'project_admin') {
+            $requireSuper();
+            $p = $project($str('project_id'));
+            if (!$p) dms_not_found();
+            // same rules as a workspace grant: never an IT Super Admin, never an account the granter created or promoted
+            if ($why = dms_grant_refusal($u, $userId, 'project_admin')) {
+                dms_audit('role_grant', 'user', (string) $userId, null, 'denied', 'project_admin: ' . $why);
+                dms_json(['error' => $why], 403);
+            }
+            $projectId = $p['id'];
+        } elseif ($role === 'auditor') {
+            $requireSuper();
+            $pid = $str('project_id');
+            if ($pid !== '') { $p = $project($pid); if (!$p) dms_not_found(); $projectId = $p['id']; }
+            // the audit log is evidence: never let an administrator appoint an auditor from their own account lineage
+            if ($why = dms_grant_refusal($u, $userId, 'auditor')) {
+                dms_audit('role_grant', 'user', (string) $userId, null, 'denied', 'auditor: ' . $why);
+                dms_json(['error' => $why], 403);
+            }
+        } elseif ($role === 'dept_admin') {
+            $ws = dms_is_uuid($str('workspace_id')) ? dms_workspace($str('workspace_id')) : null;
+            if (!$ws) dms_not_found();
+            $requireProjectManager($ws['project_id']);
+            // Dept Admins are appointed by a real Project Admin of this project. Being an IT Super Admin is not enough:
+            // otherwise a Super Admin could hand a second account full content access without break-glass.
+            if (!dms_is_project_admin($u, $ws['project_id'])) {
+                dms_audit('role_grant', 'user', (string) $userId, $ws['id'], 'denied', 'dept_admin: granter is not a Project Admin of this project');
+                dms_denied_watch($u['id']);
+                dms_json(['error' => 'Only a Project Admin of this project can appoint a Dept Admin.'], 403);
+            }
+            if ($why = dms_grant_refusal($u, $userId, 'dept_admin')) {
+                dms_audit('role_grant', 'user', (string) $userId, $ws['id'], 'denied', $why);
+                dms_json(['error' => $why], 403);
+            }
+            if (dms_ws_read_only($ws)) dms_json(['error' => 'This workspace is read-only (archived or project closed).'], 409);
+            $projectId = $ws['project_id'];
+            $wsId = $ws['id'];
+            $st = $conn->prepare("DELETE FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ? AND role IN ('contributor','viewer')");
+            $st->bind_param('is', $userId, $wsId);
+            $st->execute();
+        } else {
+            dms_json(['error' => 'Unknown role.'], 422);
+        }
+        $scope = ($projectId ?? '-') . ':' . ($wsId ?? '-');
+        $st = $conn->prepare('INSERT IGNORE INTO dms_role_assignments (user_id, role, project_id, workspace_id, scope_key, granted_by) VALUES (?,?,?,?,?,?)');
+        $st->bind_param('issssi', $userId, $role, $projectId, $wsId, $scope, $u['id']);
+        $st->execute();
+        if ($st->affected_rows === 0) dms_json(['ok' => true, 'note' => 'This person already has that role.']);
+        dms_notify($userId, 'access', 'You were given the DMS role: ' . str_replace('_', ' ', $role) . '.');
+        if ($u['is_super'] && $projectId !== null && $role !== 'auditor') {
+            $notifyProjectStaff($projectId, "IT Super Admin {$u['name']} gave {$target['name']} the " . str_replace('_', ' ', $role) . ' role'
+                                . ($wsId !== null ? ' in ' . $ws['project_code'] . ' / ' . $ws['department'] : ' for project ' . $p['code']) . '.',
+                                [$u['id'], $userId]);
+        }
+        dms_audit('role_grant', 'user', (string) $userId, $wsId, 'success', $role . ' ' . $scope);
+        dms_json(['ok' => true]);
+    }
+
+    case 'revoke_role': {
+        $id = (int) ($in['id'] ?? 0);
+        $st = $conn->prepare('SELECT * FROM dms_role_assignments WHERE id = ?');
+        $st->bind_param('i', $id);
+        $st->execute();
+        $a = $st->get_result()->fetch_assoc();
+        if (!$a) dms_not_found();
+        if (in_array($a['role'], ['project_admin', 'auditor'], true)) $requireSuper();
+        else $requireProjectManager((string) $a['project_id']);
+        $st = $conn->prepare('DELETE FROM dms_role_assignments WHERE id = ?');
+        $st->bind_param('i', $id);
+        $st->execute();
+        if ($a['workspace_id']) {
+            $st = $conn->prepare('UPDATE dms_documents SET locked_by = NULL, locked_at = NULL WHERE workspace_id = ? AND locked_by = ?');
+            $st->bind_param('si', $a['workspace_id'], $a['user_id']);
+            $st->execute();
+            $st = $conn->prepare('SELECT 1 FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ? LIMIT 1');
+            $st->bind_param('is', $a['user_id'], $a['workspace_id']);
+            $st->execute();
+            if (!$st->get_result()->fetch_row()) {
+                $st = $conn->prepare("DELETE FROM dms_acl WHERE workspace_id = ? AND principal_type = 'user' AND principal = ?");
+                $pid = (string) $a['user_id'];
+                $st->bind_param('ss', $a['workspace_id'], $pid);
+                $st->execute();
+            }
+        }
+        dms_notify((int) $a['user_id'], 'access', 'A DMS role of yours was removed: ' . str_replace('_', ' ', $a['role']) . '.');
+        dms_audit('role_revoke', 'user', (string) $a['user_id'], $a['workspace_id'], 'success', $a['role'] . ' ' . $a['scope_key']);
+        dms_json(['ok' => true]);
+    }
+
+    /* ── break-glass: Super Admin content access, two-person rule, time-bound ── */
+    case 'bg_request': {
+        $requireSuper();
+        $ws = dms_is_uuid($str('workspace_id')) ? dms_workspace($str('workspace_id')) : null;
+        if (!$ws) dms_not_found();
+        $reason = mb_substr($str('reason'), 0, 2000);
+        if (mb_strlen($reason) < 30) dms_json(['error' => 'Write the reason in full (at least 30 characters): the case, incident or order number, and what you need to see.'], 422);
+        // a freshly created or promoted admin account cannot ask either (blocks "create an admin, then approve it")
+        if (dms_admin_too_new($u['id'])) {
+            dms_audit('BREAK_GLASS_REQUEST', 'workspace', $ws['id'], $ws['id'], 'denied', 'requester admin for under 7 days');
+            dms_json(['error' => 'Your admin account is less than 7 days old. A longer-standing Super Admin must make this request.'], 403);
+        }
+        $st = $conn->prepare("SELECT 1 FROM dms_break_glass WHERE requester_id = ? AND workspace_id = ? AND (status = 'pending' OR (status = 'approved' AND expires_at > NOW())) LIMIT 1");
+        $st->bind_param('is', $u['id'], $ws['id']);
+        $st->execute();
+        if ($st->get_result()->fetch_row()) dms_json(['error' => 'You already have an open or active request for this department.'], 409);
+        $id = dms_uuid4();
+        $st = $conn->prepare('INSERT INTO dms_break_glass (id, requester_id, workspace_id, reason) VALUES (?,?,?,?)');
+        $st->bind_param('siss', $id, $u['id'], $ws['id'], $reason);
+        $st->execute();
+        foreach ($conn->query("SELECT id FROM users WHERE role = 'admin' AND id <> " . (int) $u['id'])->fetch_all() as $a) {
+            dms_notify((int) $a[0], 'break_glass', "{$u['name']} asks for break-glass access to {$ws['project_code']} / {$ws['department']}. A second Super Admin must approve.");
+        }
+        dms_audit('BREAK_GLASS_REQUEST', 'workspace', $ws['id'], $ws['id'], 'success', $reason);
+        dms_json(['ok' => true, 'id' => $id]);
+    }
+
+    case 'bg_list': {
+        $requireSuper();
+        $rows = $conn->query("SELECT b.id, b.workspace_id, b.reason, b.status, b.created_at, b.decided_at, b.expires_at, b.requester_id,
+                                     r.name AS requester, a.name AS approver, p.code AS project_code, w.department,
+                                     (b.status = 'approved' AND b.expires_at > NOW()) AS active
+                              FROM dms_break_glass b JOIN users r ON r.id = b.requester_id LEFT JOIN users a ON a.id = b.approver_id
+                              JOIN dms_workspaces w ON w.id = b.workspace_id JOIN dms_projects p ON p.id = w.project_id
+                              ORDER BY b.created_at DESC LIMIT 100")->fetch_all(MYSQLI_ASSOC);
+        foreach ($rows as &$r) { $r['mine'] = (int) $r['requester_id'] === $u['id']; unset($r['requester_id']); }
+        unset($r);
+        dms_json(['requests' => $rows, 'hours' => $DMS_CFG['break_glass_hours']]);
+    }
+
+    case 'bg_decide': {
+        $requireSuper();
+        $id = $str('id');
+        $approve = $str('decision') === 'approve';
+        $st = $conn->prepare("SELECT * FROM dms_break_glass WHERE id = ? AND status = 'pending'");
+        $st->bind_param('s', $id);
+        $st->execute();
+        $b = $st->get_result()->fetch_assoc();
+        if (!$b) dms_not_found();
+        if ((int) $b['requester_id'] === $u['id']) dms_json(['error' => 'A second Super Admin must decide. You cannot approve your own request.'], 403);
+        // approver and requester must be independent in both directions (and through chains of accounts)
+        if ($approve && ($why = dms_bg_approver_refusal($u['id'], (int) $b['requester_id']))) {
+            dms_audit('BREAK_GLASS_APPROVE_REFUSED', 'break_glass', $id, $b['workspace_id'], 'denied', 'approver and requester accounts are linked');
+            dms_json(['error' => $why], 403);
+        }
+        if ($approve && dms_admin_too_new($u['id'])) {
+            dms_audit('BREAK_GLASS_APPROVE_REFUSED', 'break_glass', $id, $b['workspace_id'], 'denied', 'approver admin for under 7 days');
+            dms_json(['error' => 'Your admin account is less than 7 days old. A longer-standing Super Admin must approve.'], 403);
+        }
+        if ($approve && dms_admin_too_new((int) $b['requester_id'])) {
+            dms_audit('BREAK_GLASS_APPROVE_REFUSED', 'break_glass', $id, $b['workspace_id'], 'denied', 'requester admin for under 7 days');
+            dms_json(['error' => 'The requester\'s admin account is less than 7 days old. This request cannot be approved.'], 403);
+        }
+        $hours = (int) $DMS_CFG['break_glass_hours'];
+        $status = $approve ? 'approved' : 'rejected';
+        $st = $conn->prepare("UPDATE dms_break_glass SET status = ?, approver_id = ?, decided_at = NOW(), expires_at = IF(? = 'approved', NOW() + INTERVAL ? HOUR, NULL) WHERE id = ? AND status = 'pending'");
+        $st->bind_param('sisis', $status, $u['id'], $status, $hours, $id);
+        $st->execute();
+        $ws = dms_workspace($b['workspace_id']);
+        dms_notify((int) $b['requester_id'], 'break_glass', "Your break-glass request for {$ws['project_code']} / {$ws['department']} was $status" . ($approve ? " for $hours hours." : '.'));
+        if ($approve) {
+            $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");
+            $st->bind_param('s', $b['workspace_id']);
+            $st->execute();
+            foreach ($st->get_result()->fetch_all() as $r) {
+                dms_notify((int) $r[0], 'break_glass', "IT was given emergency read access to your department's documents for $hours hours. Reason: " . mb_substr($b['reason'], 0, 300));
+            }
+        }
+        dms_audit($approve ? 'BREAK_GLASS_APPROVED' : 'BREAK_GLASS_REJECTED', 'workspace', $b['workspace_id'], $b['workspace_id'], 'success', 'request ' . $id . ' by user ' . $b['requester_id']);
+        dms_json(['ok' => true]);
+    }
+
+    case 'bg_end': {
+        $requireSuper();
+        $id = $str('id');
+        $st = $conn->prepare("UPDATE dms_break_glass SET expires_at = NOW() WHERE id = ? AND status = 'approved' AND expires_at > NOW()");
+        $st->bind_param('s', $id);
+        $st->execute();
+        if ($st->affected_rows !== 1) dms_json(['error' => 'That access is not active.'], 409);
+        $st = $conn->prepare('SELECT workspace_id FROM dms_break_glass WHERE id = ?');
+        $st->bind_param('s', $id);
+        $st->execute();
+        dms_audit('BREAK_GLASS_ENDED', 'break_glass', $id, $st->get_result()->fetch_row()[0] ?? null);
+        dms_json(['ok' => true]);
+    }
+
+    /* ── audit (Auditor only; org auditors see all, project auditors their project) ── */
+    case 'audit':
+    case 'audit_export': {
+        if (!dms_is_auditor($u)) { dms_audit('audit_read', null, null, null, 'denied'); dms_denied_watch($u['id']); dms_not_found(); }
+        $orgWide = false; $projects = [];
+        foreach ($u['assignments'] as $a) {
+            if ($a['role'] !== 'auditor') continue;
+            if ($a['project_id'] === null) $orgWide = true; else $projects[] = $a['project_id'];
+        }
+        $where = []; $types = ''; $args = [];
+        if (!$orgWide) {
+            $ph = implode(',', array_fill(0, count($projects), '?'));
+            $where[] = "a.workspace_id IN (SELECT id FROM dms_workspaces WHERE project_id IN ($ph))";
+            $types .= str_repeat('s', count($projects)); $args = array_merge($args, $projects);
+        }
+        if (($v = $str('user')) !== '') { $where[] = '(u.employee_id = ? OR u.email = ? OR u.name LIKE ?)'; $types .= 'sss'; array_push($args, $v, $v, '%' . addcslashes($v, '%_\\') . '%'); }
+        if (($v = $str('act')) !== '') { $where[] = 'a.action = ?'; $types .= 's'; $args[] = $v; }
+        if (($v = $str('result')) !== '' && in_array($v, ['success', 'denied', 'error'], true)) { $where[] = 'a.result = ?'; $types .= 's'; $args[] = $v; }
+        if (dms_is_uuid($v = $str('workspace_id'))) { $where[] = 'a.workspace_id = ?'; $types .= 's'; $args[] = $v; }
+        if (($v = $str('object_id')) !== '') { $where[] = 'a.object_id = ?'; $types .= 's'; $args[] = mb_substr($v, 0, 64); }
+        // the dates are calendar days in India time; rows are stored in UTC, so compare against the UTC bounds of those days
+        $ist = new DateTimeZone('Asia/Kolkata');
+        $utc = new DateTimeZone('UTC');
+        $istDay = static function (string $v) use ($ist): ?DateTimeImmutable {
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) || !checkdate((int) substr($v, 5, 2), (int) substr($v, 8, 2), (int) substr($v, 0, 4))) return null;
+            $d = DateTimeImmutable::createFromFormat('!Y-m-d', $v, $ist);
+            return $d ?: null;
+        };
+        if ($d = $istDay($str('from'))) { $where[] = 'a.ts >= ?'; $types .= 's'; $args[] = $d->setTimezone($utc)->format('Y-m-d H:i:s'); }
+        if ($d = $istDay($str('to')))   { $where[] = 'a.ts < ?';  $types .= 's'; $args[] = $d->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s'); }
+        $w = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+        $limit = $action === 'audit_export' ? 50000 : 100;
+        $page = max(1, (int) ($in['page'] ?? 1));
+        $off = $action === 'audit_export' ? 0 : ($page - 1) * $limit;
+        $sql = "SELECT a.id, a.ts, a.user_id, u.name, u.employee_id, a.user_role, a.action, a.object_type, a.object_id, a.workspace_id,
+                       CONCAT(p.code, ' / ', ws.department) AS workspace, a.ip, a.user_agent, a.result, a.detail, a.hash
+                FROM dms_audit_log a LEFT JOIN users u ON u.id = a.user_id
+                LEFT JOIN dms_workspaces ws ON ws.id = a.workspace_id LEFT JOIN dms_projects p ON p.id = ws.project_id
+                $w ORDER BY a.id DESC LIMIT $limit OFFSET $off";
+        $st = $conn->prepare($sql);
+        if ($types !== '') $st->bind_param($types, ...$args);
+        $st->execute();
+        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+        foreach ($rows as &$r) {
+            $t = is_string($r['ts']) ? new DateTimeImmutable($r['ts'], $utc) : null;
+            if ($action === 'audit_export') {
+                // the CSV says in its header that the time is UTC, and keeps the microseconds
+                $r = ['id' => $r['id'], 'ts_utc' => $t ? $t->format('Y-m-d H:i:s.u') : null] + array_diff_key($r, ['id' => 1, 'ts' => 1]);
+            } else {
+                $r['ts'] = $t ? $t->format('Y-m-d\TH:i:s.v\Z') : null;
+            }
+        }
+        unset($r);
+        dms_audit($action === 'audit_export' ? 'audit_export' : 'audit_read', null, null, null, 'success', count($rows) . ' rows');
+        if ($action === 'audit_export') {
+            while (ob_get_level()) ob_end_clean();
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="dms-audit-' . date('Ymd-His') . '.csv"');
+            $out = fopen('php://output', 'w');
+            fputcsv($out, array_keys($rows[0] ?? ['id' => 0, 'ts_utc' => null]), ',', '"', '\\');
+            foreach ($rows as $r) {
+                // neutralise spreadsheet formulas in exported cells (CSV injection)
+                $r = array_map(static fn($c) => is_string($c) && preg_match('/^[=+\-@\t\r]/', $c) ? "'" . $c : $c, $r);
+                fputcsv($out, $r, ',', '"', '\\');
+            }
+            fclose($out);
+            exit;
+        }
+        $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log a LEFT JOIN users u ON u.id = a.user_id $w");
+        if ($types !== '') $st->bind_param($types, ...$args);
+        $st->execute();
+        $total = (int) $st->get_result()->fetch_row()[0];
+        $scopeW = $orgWide ? '' : "WHERE a.workspace_id IN (SELECT id FROM dms_workspaces WHERE project_id IN (" . implode(',', array_fill(0, count($projects), '?')) . "))";
+        $st = $conn->prepare("SELECT DISTINCT a.action FROM dms_audit_log a $scopeW ORDER BY a.action");
+        if (!$orgWide) $st->bind_param(str_repeat('s', count($projects)), ...$projects);
+        $st->execute();
+        $actions = $st->get_result()->fetch_all();
+        dms_json(['rows' => $rows, 'page' => $page, 'total' => $total, 'pages' => max(1, (int) ceil($total / $limit)),
+                  'actions' => array_column($actions, 0), 'org_wide' => $orgWide]);
+    }
+
+    case 'audit_verify': {
+        if (!dms_is_auditor($u) && !$u['is_super']) { dms_audit('audit_verify', null, null, null, 'denied'); dms_denied_watch($u['id']); dms_not_found(); }
+        $r = dms_audit_verify();
+        dms_audit('audit_verify', null, null, null, 'success', json_encode($r));
+        dms_json($r);
+    }
+    }
+} catch (Throwable $e) {
+    // an open transaction would swallow the error audit row below (rolled back when the connection closes)
+    try { $conn->rollback(); } catch (Throwable $x) {}
+    error_log('[dms-admin] ' . $action . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    try { dms_audit('admin_' . $action, null, null, null, 'error', mb_substr($e->getMessage(), 0, 200)); } catch (Throwable $x) {}
+    dms_json(['error' => 'Something went wrong on the server. Nothing was changed.'], 500);
+}

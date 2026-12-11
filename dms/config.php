@@ -1,0 +1,59 @@
+<?php
+/* DMS configuration. Every value can be set by an environment variable; nothing secret lives in this file.
+   Optional overrides for one machine go in dms/config.local.php (returns an array, merged over these). */
+if (!defined('DMS')) { http_response_code(404); exit; }
+
+$env = static function (string $k, $default) {
+    $v = getenv($k);
+    return ($v === false || $v === '') ? $default : $v;
+};
+
+$cfg = [
+    // Encrypted file blobs and the key file live OUTSIDE the web root.
+    'storage_dir'      => $env('DMS_STORAGE_DIR', dirname(__DIR__, 2) . '/sjvn_dms_storage'),
+    // Key-encryption key: base64 of 32 random bytes in DMS_MASTER_KEY, or a file holding it (DMS_KEY_FILE).
+    // In production this comes from the KMS/HSM; see docs/dms-design.md.
+    'master_key_b64'   => $env('DMS_MASTER_KEY', ''),
+    'key_file'         => $env('DMS_KEY_FILE', dirname(__DIR__, 2) . '/sjvn_dms_keys/master.key'),   // NOT inside storage_dir: back them up separately
+
+    'max_upload_bytes' => (int) $env('DMS_MAX_UPLOAD_MB', 50) * 1024 * 1024,
+    'max_folder_depth' => (int) $env('DMS_MAX_FOLDER_DEPTH', 8),
+    'recycle_days'     => (int) $env('DMS_RECYCLE_DAYS', 30),
+    'idle_timeout_s'   => (int) $env('DMS_IDLE_TIMEOUT_MIN', 15) * 60,
+    'page_size'        => 100,
+    'zip_uncompressed_cap' => 300 * 1024 * 1024,   // zip-bomb guard for Office files
+
+    // Antivirus: 'clamd' (clamdscan), 'clamscan', or 'none'. With av_required=true a file that could not be
+    // scanned stays "scanning" and can never be opened. Only switch av_required off on a developer machine.
+    'av_engine'        => $env('DMS_AV_ENGINE', 'clamd'),
+    'av_required'      => filter_var($env('DMS_AV_REQUIRED', 'true'), FILTER_VALIDATE_BOOLEAN),
+
+    // Rate limit and anomaly alert: more downloads than this in the window → blocked and logged.
+    'dl_limit'         => (int) $env('DMS_DOWNLOAD_LIMIT', 60),
+    'dl_window_s'      => (int) $env('DMS_DOWNLOAD_WINDOW_S', 600),
+    'denied_alert'     => 10,                       // this many denied attempts in the window → alert row
+
+    'break_glass_hours'=> 2,
+    'folder_template'  => ['Contracts', 'Drawings', 'Approvals', 'Correspondence', 'MoMs'],
+
+    // Allowlist: extension => acceptable sniffed MIME types.
+    'allowed_types'    => [
+        'pdf'  => ['application/pdf'],
+        'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip', 'application/octet-stream'],
+        'xlsx' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip', 'application/octet-stream'],
+        'pptx' => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip', 'application/octet-stream'],
+        'dwg'  => ['image/vnd.dwg', 'application/acad', 'application/octet-stream', 'image/x-dwg'],
+        'jpg'  => ['image/jpeg'],
+        'jpeg' => ['image/jpeg'],
+        'png'  => ['image/png'],
+        'txt'  => ['text/plain'],
+        'csv'  => ['text/plain', 'text/csv', 'application/csv'],
+    ],
+    'previewable'      => ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'],
+];
+
+if (is_file(__DIR__ . '/config.local.php')) {
+    $local = require __DIR__ . '/config.local.php';
+    if (is_array($local)) { $cfg = array_replace($cfg, $local); }
+}
+return $cfg;

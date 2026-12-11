@@ -1,0 +1,117 @@
+/* a11y.css: the Accessibility Controls dialog (DBIM 8, Fig 44) and the display modes it switches on <html>.
+   a11y.js toggles the classes and html.style.fontSize, and keeps them in localStorage "sjvn-a11y" for a year
+   (DBIM 7.6.3.1); partials/head.php applies them before the first paint.
+     .a11y-dark    Dark contrast: black ground, white text, Mustard Yellow links (12.6:1), Grey 02 rules (6.4:1)
+     .a11y-invert  Invert colours: the page inverted with hue kept; photographs, video and frames inverted back
+     .a11y-sat     Saturation: greyscale
+     .a11y-links   Highlight links: every link on Mustard Yellow with Deep Earthy Brown text and an outline
+     .a11y-noimg   Hide images: pictures, video and CSS background images hidden (their space is kept)
+     .a11y-cursor  Big cursor: a 48px arrow (key colour over links and buttons)
+   Text size: A- / A / A+ step html font-size 100-200% (25% steps); the DBIM type scale is in rem (GIGW 5.2.15). */
+
+/* ------------------------------------------------------------------ 1. the dialog */
+.a11y-panel {
+  position: fixed; inset: 56px max(var(--gut), calc((100vw - var(--container)) / 2)) auto auto; margin: 0;
+  width: min(100vw - 32px, 400px); max-width: none; max-height: calc(100svh - 72px); overflow: auto; padding: 0;
+  background: var(--white); color: var(--earth); border: 1px solid var(--grey-1); border-radius: var(--r-lg);
+  box-shadow: 0 24px 48px -16px rgb(0 0 0 / .35); font-family: var(--font-text);
+}
+.a11y-panel:not([open]) { display: none; }
+.a11y-panel::backdrop { background: rgb(0 0 0 / .4); }
+.a11y-panel .ic { width: 1.5rem; height: 1.5rem; flex: none; }
+.a11y-panel__head {
+  display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-3) var(--s-3) var(--s-5);
+  border-bottom: 1px solid var(--linen); color: var(--brand-v1);
+}
+.a11y-panel__title { margin: 0; font: 600 var(--t-h3)/1.3 var(--font-display); color: var(--brand-v1); }
+.a11y-panel__close { margin-left: auto; }
+.a11y-panel__body { display: grid; gap: var(--s-4); padding: var(--s-5); }
+
+/* the tiles: outlined in Grey 03 (UI boundary 6.29:1), icon above a short uppercase label, 8px radius (Fig 44) */
+.a11y-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); }
+.a11y-tile {
+  position: relative; display: grid; justify-items: center; align-content: center; gap: var(--s-2);
+  min-height: 88px; padding: var(--s-3) var(--s-2); margin: 0;
+  border: 1px solid var(--grey-3); border-radius: var(--r-lg); background: var(--white); color: var(--brand-v1);
+  font: 600 var(--t-label)/1.3 var(--font-text); letter-spacing: .04em; text-transform: uppercase; text-align: center;
+  cursor: pointer; transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.a11y-tile:hover { background: var(--brand-v5); border-color: var(--brand-v1); }
+.a11y-tile:active { transform: translateY(1px); }
+/* on: a V5 fill, a 2px key-colour border and a check mark in the corner (state is never colour alone) */
+.a11y-tile[aria-pressed="true"] { background: var(--brand-v5); border-color: var(--brand-v1); box-shadow: inset 0 0 0 1px var(--brand-v1); }
+.a11y-tile[aria-pressed="true"]::after {
+  content: ""; position: absolute; top: 6px; right: 6px; width: 16px; height: 16px; background: var(--brand-v1);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.a11y-tile[aria-disabled="true"] { background: var(--linen); border-color: var(--grey-2); color: var(--grey-3); cursor: not-allowed; }
+.a11y-tile[aria-disabled="true"]:hover { background: var(--linen); border-color: var(--grey-2); }
+
+/* text size: A- / A / A+ in one row under a label that reads the current size */
+.a11y-size { display: grid; gap: var(--s-2); }
+.a11y-size__h { display: flex; align-items: center; gap: var(--s-2); margin: 0; color: var(--brand-v1); font: 600 var(--t-small)/1.3 var(--font-text); }
+.a11y-size__val { margin-left: auto; color: var(--earth); font-weight: 600; font-variant-numeric: tabular-nums; }
+.a11y-size__btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+.a11y-tile--size { min-height: 56px; text-transform: none; letter-spacing: 0; font-weight: 700; line-height: 1; }
+.a11y-tile--size:nth-child(1) { font-size: 1rem; }
+.a11y-tile--size:nth-child(2) { font-size: 1.25rem; }
+.a11y-tile--size:nth-child(3) { font-size: 1.5rem; }
+
+.a11y-reset { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); width: 100%; }
+.a11y-panel__note { margin: 0; color: var(--grey-3); font-size: var(--t-label); line-height: 1.4; }
+
+@media (max-width: 639px) {
+  .a11y-panel { inset: auto 0 0 0; width: 100%; max-height: 88svh; border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  .a11y-panel__body { padding: var(--s-4); }
+  .a11y-tile { min-height: 76px; }
+}
+
+/* ------------------------------------------------------------------ 2. Dark contrast */
+html.a11y-dark { color-scheme: dark; background: #000; }
+html.a11y-dark body,
+html.a11y-dark body *:not(svg, svg *, img, video, picture, canvas, iframe) {
+  background-color: #000 !important; color: #fff !important; border-color: #8E8E8E !important;
+  box-shadow: none !important; text-shadow: none !important;
+}
+/* the rules below carry "body" so they outrank the blanket rule above (its :not() counts as two type selectors) */
+html.a11y-dark body :is(a, a *) { color: #FFC107 !important; }
+html.a11y-dark body svg { color: inherit !important; }
+html.a11y-dark body :is(.btn, .gov-iconbtn, .a11y-tile, .gov-search, .gov-search__go) { border-color: currentColor !important; }
+html.a11y-dark body .gov-nav .nav__link[aria-current="page"]::after,
+html.a11y-dark body .gov-nav .nav__link::before { background: #FFC107 !important; }
+html.a11y-dark body .gov-nav, html.a11y-dark body .gov-id { border-bottom-color: #fff !important; }
+html.a11y-dark body .a11y-tile[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #FFC107 !important; border-color: #FFC107 !important; }
+html.a11y-dark body .a11y-tile[aria-pressed="true"]::after { background: #FFC107; }
+html.a11y-dark body .a11y-tile[aria-disabled="true"] { color: #C6C6C6 !important; }
+html.a11y-dark body :focus-visible, html.a11y-dark body .gov-search:focus-within { outline-color: #FFC107 !important; }
+html.a11y-dark body ::placeholder { color: #C6C6C6 !important; }
+html.a11y-dark body .lockup__logo { background: #fff !important; border-radius: var(--r-sm); padding: 2px; }
+
+/* ------------------------------------------------------------------ 3. Invert colours and Saturation (one filter on <html>) */
+html.a11y-invert { filter: invert(1) hue-rotate(180deg); }
+html.a11y-sat { filter: grayscale(1); }
+html.a11y-invert.a11y-sat { filter: invert(1) hue-rotate(180deg) grayscale(1); }
+/* photographs, video and frames turned back the right way round */
+html.a11y-invert :is(img, video, iframe, canvas) { filter: invert(1) hue-rotate(180deg); }
+
+/* ------------------------------------------------------------------ 4. Highlight links */
+html.a11y-links :is(a[href], [role="link"]) {
+  background-color: #FFC107 !important; color: #150202 !important;
+  outline: 2px solid #150202 !important; outline-offset: 1px;
+  text-decoration: underline !important; text-decoration-thickness: 2px !important; text-underline-offset: .2em;
+}
+html.a11y-links :is(a[href], [role="link"]) * { color: #150202 !important; }
+
+/* ------------------------------------------------------------------ 5. Hide images */
+html.a11y-noimg :is(img, picture, video, canvas, iframe, svg[role="img"]) { visibility: hidden !important; }
+html.a11y-noimg body * { background-image: none !important; }
+
+/* ------------------------------------------------------------------ 6. Big cursor (48px; hotspot at the arrow's tip) */
+html.a11y-cursor, html.a11y-cursor * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 24 24'%3E%3Cpath d='M4 2l15 11.2-6.6.9 3.9 7.3-3.1 1.6-3.8-7.4L4 20.4z' fill='%23150202' stroke='%23fff' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E") 8 4, auto !important;
+}
+html.a11y-cursor :is(a[href], button, summary, label, select, [role="button"], [role="link"]),
+html.a11y-cursor :is(a[href], button, summary, label, [role="button"], [role="link"]) * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 24 24'%3E%3Cpath d='M4 2l15 11.2-6.6.9 3.9 7.3-3.1 1.6-3.8-7.4L4 20.4z' fill='%23162F6A' stroke='%23fff' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E") 8 4, pointer !important;
+}
