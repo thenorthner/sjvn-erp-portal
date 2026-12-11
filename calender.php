@@ -78,6 +78,7 @@ function cal_month(int $year, int $m, array $holidays, string $todayKey): string
           <span class="t-label muted">Next holiday</span>
           <span class="hol-next__name"><?= htmlspecialchars($next[1]) ?></span>
           <span class="hol-next__when"><time datetime="<?= $next[0] ?>"><?= fmt_date($nt, 'l, d.m.Y') ?></time> · <b><?= $inDays($nextDays) ?></b></span>
+          <a class="hol-next__add" href="holidays_ics.php?d=<?= $next[0] ?>" download><?= icon('calendar-plus') ?>Add <?= htmlspecialchars($next[1]) ?> to my calendar<span class="sr-only"> (.ics file)</span></a>
           <?php else: ?>
           <span class="t-label muted">Next holiday</span>
           <span class="hol-next__name">All <?= $HOLIDAY_YEAR ?> holidays have passed</span>
@@ -85,10 +86,10 @@ function cal_month(int $year, int $m, array $holidays, string $todayKey): string
         </div>
         <div class="btn-row">
           <a class="btn btn--primary" href="https://portal.sjvn.co.in:44300/irj/portal" target="_blank" rel="noopener">Apply for leave in ESS<span class="sr-only"> (opens in a new window)</span><svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
-          <a class="btn btn--secondary" href="#year">See the year by month</a>
+          <a class="btn btn--secondary" href="holidays_ics.php" download><?= icon('calendar-plus') ?>Add all to my calendar<span class="sr-only"> (.ics file for Outlook, Google Calendar or your phone)</span></a>
         </div>
         <div class="photo hol-photo">
-          <img src="assets/img/khab-800.jpg" srcset="assets/img/khab-800.jpg 800w, assets/img/khab-1600.webp 1600w" sizes="(max-width: 1023px) 100vw, 520px" width="1600" height="900" alt="A bridge over the gorge at Khab, where the Spiti river meets the Satluj" data-source="stand-in" data-subject="Satluj and Spiti confluence at Khab">
+          <img src="assets/img/sjvn-thermal-800.jpg" srcset="assets/img/sjvn-thermal-800.jpg 800w, assets/img/sjvn-thermal.webp 1200w" sizes="(max-width: 1023px) 100vw, 520px" width="1200" height="800" alt="A thermal power station lit up at dusk" data-source="sjvn.nic.in" data-subject="SJVN thermal power">
         </div>
       </div>
       <div class="hol-side span-6 start-7">
@@ -96,7 +97,7 @@ function cal_month(int $year, int $m, array $holidays, string $todayKey): string
         <table class="hol-table">
           <caption>SJVN holidays in <?= $HOLIDAY_YEAR ?></caption>
           <thead>
-            <tr><th scope="col">Date</th><th scope="col">Day</th><th scope="col">Holiday</th></tr>
+            <tr><th scope="col">Date</th><th scope="col">Day</th><th scope="col">Holiday</th><th scope="col"><span class="sr-only">Add to calendar</span></th></tr>
           </thead>
           <tbody>
           <?php foreach ($HOLIDAYS as $d => $name):
@@ -108,6 +109,7 @@ function cal_month(int $year, int $m, array $holidays, string $todayKey): string
               <td class="hol-table__date"><time datetime="<?= $d ?>"><?= fmt_date($t) ?></time></td>
               <td class="hol-table__day"><?= $t->format('l') ?></td>
               <td class="hol-table__name"><?= htmlspecialchars($name) ?><?php if ($past): ?><span class="sr-only">, passed</span><?php endif; ?><?php if ($isNext): ?> <b class="hol-table__soon"><?= $inDays($nextDays) ?></b><?php endif; ?></td>
+              <td class="hol-table__add"><?php if (!$past): ?><a href="holidays_ics.php?d=<?= $d ?>" download title="Add <?= htmlspecialchars($name) ?> to my calendar"><?= icon('calendar-plus') ?><span class="sr-only">Add <?= htmlspecialchars($name) ?> to my calendar (.ics file)</span></a><?php endif; ?></td>
             </tr>
           <?php endforeach; ?>
           </tbody>
@@ -120,7 +122,7 @@ function cal_month(int $year, int $m, array $holidays, string $todayKey): string
     <div class="wrap">
       <div class="group">
         <div class="section-head section-head--split">
-          <div><h2 id="year-h">The <?= $HOLIDAY_YEAR ?> calendar, month by month</h2><p class="cal-aid">A visual aid: every holiday and its date is in the table above.</p></div>
+          <div><h2 id="year-h">The <?= $HOLIDAY_YEAR ?> calendar, month by month</h2><p class="cal-aid">A visual aid: every holiday and its date is in the table above. <a class="link" href="holidays_ics.php" download>Download the year as a calendar file (.ics)</a> to add it to Outlook, Google Calendar or your phone.</p></div>
           <ul class="cal-legend" aria-hidden="true" data-edge-free>
             <li><i class="k-hol" aria-hidden="true">26</i>Holiday</li>
             <li><i class="k-sun" aria-hidden="true">4</i>Sunday</li>

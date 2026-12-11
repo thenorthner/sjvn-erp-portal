@@ -30,7 +30,7 @@ if ($isPost && $signedIn && portal_csrf_ok()) {
 </head>
 <body>
 <p>You are signed out. <a href="index.php">Go to the home page</a>.</p>
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 try { localStorage.removeItem("activePage"); } catch (e) {}
 window.location.replace("index.php");
 </script>
@@ -67,7 +67,7 @@ require_once __DIR__ . '/partials/signout.php';
 
 <main id="main-content" tabindex="-1" class="auth">
   <div class="auth__photo">
-    <img src="assets/img/luhri-800.jpg" srcset="assets/img/luhri-800.jpg 800w, assets/img/luhri-1600.webp 1600w" sizes="(max-width: 1023px) 1px, 50vw" width="1600" height="1200" alt="The diversion tunnel inlet of SJVN’s Luhri hydro project on the Satluj near Rampur" data-source="stand-in" data-subject="Luhri hydro project">
+    <img src="assets/img/sjvn-wind-800.jpg" srcset="assets/img/sjvn-wind-800.jpg 800w, assets/img/sjvn-wind-1800.webp 1800w" sizes="(max-width: 1023px) 1px, 50vw" width="1800" height="1197" alt="Wind turbines standing against the setting sun" data-source="sjvn.nic.in" data-subject="SJVN wind power">
   </div>
 
   <section class="auth__panel" aria-labelledby="auth-h">

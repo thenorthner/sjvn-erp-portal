@@ -23,11 +23,11 @@ $deleted = 0;
 try {
     mysqli_begin_transaction($conn);
 
-    $res = mysqli_query($conn, "SELECT id FROM users WHERE role = 'admin' FOR UPDATE");
-    $adminIds = [];
-    while ($r = mysqli_fetch_row($res)) $adminIds[] = (int) $r[0];
+    $res = mysqli_query($conn, "SELECT id, status FROM users WHERE role = 'admin' FOR UPDATE");
+    $adminIds = [];   // active admins only: a deactivated admin cannot sign in, so it does not keep the portal managed
+    while ($r = mysqli_fetch_row($res)) if ($r[1] === 'active') $adminIds[] = (int) $r[0];
 
-    $st = mysqli_prepare($conn, "SELECT role FROM users WHERE id = ? FOR UPDATE");
+    $st = mysqli_prepare($conn, "SELECT role, status FROM users WHERE id = ? FOR UPDATE");
     mysqli_stmt_bind_param($st, 'i', $id);
     mysqli_stmt_execute($st);
     $old = mysqli_fetch_assoc(mysqli_stmt_get_result($st));
@@ -36,6 +36,8 @@ try {
         $err = "Your account is no longer an admin.";
     } elseif (!$old) {
         $err = "User not found";
+    } elseif ($old['status'] === 'active') {
+        $err = "Deactivate this account first. Deleting removes it for good, so only a deactivated account can be deleted.";
     } elseif ($old['role'] === 'admin' && count(array_diff($adminIds, [$id])) < 1) {
         $err = "This is the last admin account. Make another user an admin first.";
     }

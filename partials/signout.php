@@ -16,7 +16,7 @@ if (!function_exists('portal_signout_button')) {
         $token = htmlspecialchars(portal_csrf_token(), ENT_QUOTES, 'UTF-8');
         $onSubmit = '';
         if ($confirm !== '') {
-            $onSubmit = ' onsubmit="return confirm(' . htmlspecialchars(json_encode($confirm), ENT_QUOTES, 'UTF-8') . ')"';
+            $onSubmit = ' data-confirm="' . htmlspecialchars($confirm, ENT_QUOTES, 'UTF-8') . '"';   // assets/portal-actions.js asks
         }
         return '<form class="signout-form" method="post" action="logout.php"' . $onSubmit . '>'
              . '<input type="hidden" name="_csrf" value="' . $token . '">'

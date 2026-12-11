@@ -150,11 +150,9 @@ $gpSections = [
 
         <section class="gp-sec" id="credits" aria-labelledby="credits-h">
           <h2 id="credits-h"><?= htmlspecialchars($gpSections['credits']) ?></h2>
-          <p>इस पोर्टल पर उपयोग की गई सतलुज घाटी की तस्वीरें क्रिएटिव कॉमन्स लाइसेंस के अंतर्गत प्रकाशित हैं। उनके स्रोत और लाइसेंस नीचे अंग्रेज़ी में दिए गए हैं:</p>
-          <ul lang="en">
-            <li>Luhri Hydro Electric Project on Satluj River, Rampur Bsr. (HP), by Vishesh luck, <a href="https://creativecommons.org/licenses/by-sa/4.0" target="_blank" rel="noopener">CC BY-SA 4.0<?= $gpNew ?></a>, via <a href="https://commons.wikimedia.org/wiki/File:Luhri_Hydro_Electric_Project_on_Satluj_River,_Rampur_Bsr._(HP).jpg" target="_blank" rel="noopener">Wikimedia Commons<?= $gpNew ?></a>.</li>
-            <li>Karcham, DSC 0769, by Supriya joon, <a href="https://creativecommons.org/licenses/by-sa/4.0" target="_blank" rel="noopener">CC BY-SA 4.0<?= $gpNew ?></a>, via <a href="https://commons.wikimedia.org/wiki/File:Karcham_-_DSC_0769.jpg" target="_blank" rel="noopener">Wikimedia Commons<?= $gpNew ?></a>.</li>
-            <li>NH505 Khab Sangam, by Timothy Gonsalves, <a href="https://creativecommons.org/licenses/by-sa/4.0" target="_blank" rel="noopener">CC BY-SA 4.0<?= $gpNew ?></a>, via <a href="https://commons.wikimedia.org/wiki/File:NH505_Khab_Sangam_Jun18_D72_6744.jpg" target="_blank" rel="noopener">Wikimedia Commons<?= $gpNew ?></a>.</li>
+          <p>इस पोर्टल की जल, सौर, पवन और ताप विद्युत की तस्वीरें एसजेवीएन लिमिटेड की आधिकारिक वेबसाइट से ली गई हैं:</p>
+          <ul>
+            <li><a href="https://sjvn.nic.in/" target="_blank" rel="noopener"><span lang="en">sjvn.nic.in</span><?= $gpNew ?></a>, एसजेवीएन लिमिटेड</li>
           </ul>
           <p>आइकन <span lang="en">Lucide</span> आइकन सेट से लिए गए हैं। एसजेवीएन लोगो एसजेवीएन लिमिटेड की संपत्ति है।</p>
         </section>
@@ -248,7 +246,7 @@ $gpSections = [
           <h3>How do I sign in?</h3>
           <p>Choose <strong>Sign in</strong>, then enter your SJVN email and password. You then confirm with a 6-digit code from the Google Authenticator app on your phone (two-factor authentication). On your first sign-in the portal shows a QR code to set the app up.</p>
           <h3>I have changed or lost my phone. How do I sign in?</h3>
-          <p>The codes are tied to the authenticator app on your old phone. Contact the ERP &amp; IT Applications Division at <a href="mailto:cs.sjvn@sjvn.nic.in">cs.sjvn@sjvn.nic.in</a> to have two-factor authentication set up again on your new phone.</p>
+          <p>The codes are tied to the authenticator app on your old phone. Contact the ERP &amp; IT Applications Division at <a href="mailto:cs.sjvn@sjvn.nic.in">cs.sjvn@sjvn.nic.in</a> to have two-factor authentication reset. After an admin resets it, sign in with your email and password and scan the new QR code with your new phone.</p>
           <h3>Why does a portal not open?</h3>
           <p>Some of the <a href="portal.php">Web Portals</a>, such as the BI dashboard, work only on the SJVN office network. They are marked on the Web Portals page. Try again from an office computer, or contact the ERP team.</p>
           <h3>Where do I report a mistake on the portal?</h3>
@@ -259,11 +257,9 @@ $gpSections = [
 
         <section class="gp-sec" id="credits" aria-labelledby="credits-h">
           <h2 id="credits-h"><?= htmlspecialchars($gpSections['credits']) ?></h2>
-          <p>The photographs of the Satluj valley used on this portal are published under a Creative Commons licence. Their sources and licences are:</p>
+          <p>The hydro, solar, wind and thermal power photographs on this portal are from the official website of SJVN Limited:</p>
           <ul>
-            <li>Luhri Hydro Electric Project on Satluj River, Rampur Bsr. (HP), by Vishesh luck, <a href="https://creativecommons.org/licenses/by-sa/4.0" target="_blank" rel="noopener">CC BY-SA 4.0<?= $gpNew ?></a>, via <a href="https://commons.wikimedia.org/wiki/File:Luhri_Hydro_Electric_Project_on_Satluj_River,_Rampur_Bsr._(HP).jpg" target="_blank" rel="noopener">Wikimedia Commons<?= $gpNew ?></a>.</li>
-            <li>Karcham, DSC 0769, by Supriya joon, <a href="https://creativecommons.org/licenses/by-sa/4.0" target="_blank" rel="noopener">CC BY-SA 4.0<?= $gpNew ?></a>, via <a href="https://commons.wikimedia.org/wiki/File:Karcham_-_DSC_0769.jpg" target="_blank" rel="noopener">Wikimedia Commons<?= $gpNew ?></a>.</li>
-            <li>NH505 Khab Sangam, by Timothy Gonsalves, <a href="https://creativecommons.org/licenses/by-sa/4.0" target="_blank" rel="noopener">CC BY-SA 4.0<?= $gpNew ?></a>, via <a href="https://commons.wikimedia.org/wiki/File:NH505_Khab_Sangam_Jun18_D72_6744.jpg" target="_blank" rel="noopener">Wikimedia Commons<?= $gpNew ?></a>.</li>
+            <li><a href="https://sjvn.nic.in/" target="_blank" rel="noopener">sjvn.nic.in<?= $gpNew ?></a>, SJVN Limited</li>
           </ul>
           <p>Icons are from the Lucide icon set. The SJVN logo is the property of SJVN Limited.</p>
         </section>

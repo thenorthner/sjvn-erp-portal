@@ -66,10 +66,10 @@ $newTab  = '<span class="sr-only"> ' . $tt('nav.new_tab', '(opens in a new windo
         </span>
       </a>
 
-      <form class="gov-search" id="gov-search" role="search" action="pdf.php" method="get">
-        <label class="sr-only" for="site-q"><?= $tt('search.label', 'Search manuals') ?></label>
+      <form class="gov-search" id="gov-search" role="search" action="search.php" method="get">
+        <label class="sr-only" for="site-q"><?= $tt('search.label', 'Search the portal') ?></label>
         <span class="gov-search__ic" aria-hidden="true"><?= icon('search') ?></span>
-        <input id="site-q" name="q" type="search" placeholder="<?= $tt('search.placeholder', 'Search manuals...') ?>" autocomplete="off" spellcheck="false">
+        <input id="site-q" name="q" type="search" placeholder="<?= $tt('search.placeholder', 'Search the portal...') ?>" autocomplete="off" spellcheck="false">
         <?php if ($curLang !== 'en'): ?><input type="hidden" name="lang" value="<?= $curLang ?>"><?php endif; ?>
         <button class="gov-search__go" type="submit"><?= $tt('search.submit', 'Search') ?></button>
       </form>
@@ -115,7 +115,7 @@ $newTab  = '<span class="sr-only"> ' . $tt('nav.new_tab', '(opens in a new windo
                 <a href="pdf.php?m=rehab"><?= $tt('mega.rehab', 'Resettlement') ?><span><?= $tt('mega.rehab_line', 'R&R data entry and module') ?></span></a>
               </div>
               <a class="menu-card span-3 start-10" href="pdf.php">
-                <div class="panel"><img class="frame__img" src="assets/img/karcham-800.jpg" alt="<?= $tt('mega.photo_alt', 'The Satluj river running through the Karcham gorge in Kinnaur') ?>" width="800" height="532" loading="lazy" data-source="stand-in" data-subject="Satluj valley"></div>
+                <div class="panel"><img class="frame__img" src="assets/img/sjvn-thermal-800.jpg" alt="<?= $tt('mega.photo_alt', 'A thermal power station lit up at dusk') ?>" width="800" height="533" loading="lazy" data-source="sjvn.nic.in" data-subject="SJVN thermal power"></div>
                 <span class="t-card"><?= $tt('mega.all', 'All 20 modules') ?></span>
                 <span class="t-small muted"><?= $tt('mega.all_line', 'Search every manual by name') ?></span>
               </a>

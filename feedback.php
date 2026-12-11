@@ -103,7 +103,7 @@ $fbToHtml = t_en($fbTo);
   </section>
 </main>
 
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 /* feedback: check the fields in words next to each one (GIGW 5.2.44-5.2.46), then open the email program
    with the message laid out; without script the form's own mailto: action and the browser's checks work */
 (function () {

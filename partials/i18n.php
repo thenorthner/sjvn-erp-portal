@@ -21,7 +21,15 @@ if (!function_exists('t')) {
     /** The pages whose content has a Hindi version. Every other page shows the translation-pending notice. */
     function i18n_translated_pages(): array
     {
-        return ['index.php', 'login.php', 'help.php', 'sitemap.php', 'website-policies.php', 'feedback.php'];
+        return array_merge(['index.php', 'login.php', 'help.php', 'sitemap.php', 'website-policies.php', 'feedback.php'], i18n_filtered_pages());
+    }
+
+    /** Pages whose Hindi comes from the output filter in partials/i18n_html.php and lang/hi_pages.php. */
+    function i18n_filtered_pages(): array
+    {
+        return ['about.php', 'portal.php', 'calender.php', 'contact.php', 'notices.php', 'search.php', 'pdf.php', 'related-links.php',
+                'archives.php', '404.php', 'cookie-settings.php', 'forgot_password.php', 'reset_password.php', 'user_dashboard.php',
+                'profile.php', 'security.php'];
     }
 
     function i18n_detect(): string
@@ -140,5 +148,9 @@ if (!function_exists('t')) {
     }
     if ($lang === 'hi' && !i18n_is_translated() && PHP_SAPI !== 'cli') {
         ob_start('i18n_mark_main');
+    } elseif ($lang === 'hi' && PHP_SAPI !== 'cli'
+              && in_array(basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')), i18n_filtered_pages(), true)) {
+        require_once __DIR__ . '/i18n_html.php';
+        ob_start('i18n_html_filter');
     }
 }

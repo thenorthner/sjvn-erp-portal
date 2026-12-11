@@ -318,6 +318,9 @@ try {
     $r = page('delete.php', $adminSess, 'POST', ['id' => $ghost, '_csrf' => $adminSess['dms_csrf']]);
     check('deleting an unknown user id is refused and audited as denied', str_contains($r['body'], 'User not found')
         && (int) (row("SELECT COUNT(*) AS n FROM dms_audit_log WHERE action = 'user_delete' AND object_id = ? AND result = 'denied'", [(string) $ghost])['n'] ?? 0) === 1, trim($r['body']));
+    $r = page('delete.php', $adminSess, 'POST', ['id' => $D1, '_csrf' => $adminSess['dms_csrf']]);
+    check('an active account cannot be deleted (deactivate first)', str_contains($r['body'], 'Deactivate this account first') && row('SELECT id FROM users WHERE id = ?', [$D1]) !== null, trim($r['body']));
+    exec_sql("UPDATE users SET status = 'inactive' WHERE id IN (?, ?)", [$D1, $D2]);
     $r = page('delete.php', $adminSess, 'POST', ['id' => $D2, '_csrf' => $adminSess['dms_csrf']]);
     check('deleting another admin works while others remain', str_contains($r['body'], 'deleted successfully') && row('SELECT id FROM users WHERE id = ?', [$D2]) === null, trim($r['body']));
     $r = page('delete.php', $adminSess, 'POST', ['id' => $D1, '_csrf' => $adminSess['dms_csrf']]);

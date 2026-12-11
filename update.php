@@ -33,9 +33,9 @@ $err = null;
 try {
     mysqli_begin_transaction($conn);
 
-    $res = mysqli_query($conn, "SELECT id FROM users WHERE role = 'admin' FOR UPDATE");
-    $adminIds = [];
-    while ($r = mysqli_fetch_row($res)) $adminIds[] = (int) $r[0];
+    $res = mysqli_query($conn, "SELECT id, status FROM users WHERE role = 'admin' FOR UPDATE");
+    $adminIds = [];   // active admins only: a deactivated admin cannot sign in, so it does not keep the portal managed
+    while ($r = mysqli_fetch_row($res)) if ($r[1] === 'active') $adminIds[] = (int) $r[0];
 
     $st = mysqli_prepare($conn, "SELECT role FROM users WHERE id = ? FOR UPDATE");
     mysqli_stmt_bind_param($st, 'i', $id);
@@ -67,7 +67,7 @@ try {
         $args[] = $adminId;
     }
     if ($pwChanged) {
-        $sets .= ", password=?";
+        $sets .= ", password=?, pw_changed_at=NOW(6)";   // signs out the user's other sessions (db.php)
         $types .= 's';
         $args[] = password_hash((string) $_POST['password'], PASSWORD_DEFAULT);
     }

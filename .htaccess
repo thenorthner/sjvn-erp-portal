@@ -1,0 +1,23 @@
+# SJVN ERP Portal: Apache 2.4 settings (see docs/deploy-web-server.md; Nginx has the same rules there)
+
+# our own error pages instead of the server's (no server version or paths shown)
+ErrorDocument 404 /404.php
+ErrorDocument 403 /404.php
+ErrorDocument 500 /500.html
+ErrorDocument 502 /500.html
+ErrorDocument 503 /500.html
+ServerSignature Off
+Options -Indexes
+
+# internal folders and files are never served: code included by pages, settings, tests, docs, SQL, the dev-only login
+RedirectMatch 404 ^/(partials|lang|dms|docs|shots|\.taste-skill|\.git|\.claude)(/|$)
+RedirectMatch 404 \.(sql|md|lock|log|ini|sh|bak|dist|env)$
+RedirectMatch 404 ^/(db|hash|totp|header|footer|demo_login)\.php$
+RedirectMatch 404 ^/\.(htaccess|gitignore|env)
+
+<IfModule mod_php.c>
+  php_flag display_errors Off
+  php_flag display_startup_errors Off
+  php_flag log_errors On
+  php_flag expose_php Off
+</IfModule>

@@ -121,7 +121,7 @@ $arrow = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path clas
         </nav>
       </div>
       <div class="hero__media span-6 start-7">
-        <img src="assets/img/luhri-800.jpg" srcset="assets/img/luhri-800.jpg 800w, assets/img/luhri-1600.webp 1600w" sizes="(max-width: 1023px) 100vw, 628px" width="1600" height="1200" alt="The diversion tunnel inlet of SJVN’s Luhri hydro project on the Satluj near Rampur, with site cabins and a road above the river" fetchpriority="high" data-source="stand-in" data-subject="Luhri hydro project">
+        <img src="assets/img/sjvn-hydro-800.jpg" srcset="assets/img/sjvn-hydro-800.jpg 800w, assets/img/sjvn-hydro.webp 866w" sizes="(max-width: 1023px) 100vw, 628px" width="866" height="649" alt="Water rushing through the open spillway gates of a hydro power dam" fetchpriority="high" data-source="sjvn.nic.in" data-subject="SJVN hydro power">
       </div>
     </div></div>
   </section>
@@ -173,7 +173,7 @@ $arrow = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path clas
         <a class="link" href="#automation">See the 15 automated processes</a>
       </div>
       <div class="span-5 start-8 photo photo--tall">
-        <img class="about-erp__img" src="assets/img/khab-800.jpg" srcset="assets/img/khab-800.jpg 800w, assets/img/khab-1600.webp 1600w" sizes="(max-width: 1023px) 100vw, 520px" width="1600" height="900" alt="The Satluj and Spiti rivers meeting in the rock gorge at Khab, with a steel truss bridge across" loading="lazy" data-source="stand-in" data-subject="Satluj valley at Khab">
+        <img class="about-erp__img" src="assets/img/sjvn-solar-800.jpg" srcset="assets/img/sjvn-solar-800.jpg 800w, assets/img/sjvn-solar.webp 1200w" sizes="(max-width: 1023px) 100vw, 520px" width="1200" height="813" alt="Rows of solar panels at a solar power plant" loading="lazy" data-source="sjvn.nic.in" data-subject="SJVN solar power">
       </div>
     </div>
   </section>

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/security_headers.php';   // CSP, framing, HSTS (sent before any output)
 /* The one place a session is started, for every portal page and the DMS.
    Cookie: HttpOnly, SameSite=Lax, Secure under HTTPS; strict mode so an unknown session id is never adopted. */
 if (session_status() === PHP_SESSION_NONE) {

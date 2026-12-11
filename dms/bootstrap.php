@@ -50,7 +50,7 @@ function dms_current_user(): ?array
     }
     $_SESSION['dms_last_seen'] = $now;
 
-    $st = $conn->prepare('SELECT id, name, email, employee_id, department, role FROM users WHERE id = ?');
+    $st = $conn->prepare('SELECT id, name, email, employee_id, department, role FROM users WHERE id = ? AND status = \'active\'');
     $st->bind_param('i', $uid);
     $st->execute();
     $row = $st->get_result()->fetch_assoc();

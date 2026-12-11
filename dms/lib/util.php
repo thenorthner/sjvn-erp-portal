@@ -89,15 +89,13 @@ function dms_notify(int $userId, string $kind, string $msg): void
 }
 
 /** The <head> lines every DMS screen shares: the three typefaces and the DMS theme (assets/dms-theme.css).
-    Fonts come from Google Fonts with a system fallback in the font stacks, so the pages still work if the
-    request is blocked. To self-host, put the woff2 files in assets/fonts and point DMS_FONT_CSS at a local file. */
+    The fonts are served from this server (assets/fonts/fonts.css); DMS_FONT_CSS may point at another local file. */
 function dms_theme_head(): string
 {
-    $fonts = getenv('DMS_FONT_CSS') ?: 'https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap';
+    $fonts = getenv('DMS_FONT_CSS');   // partials/head.php already links assets/fonts/fonts.css
     $out = '';
-    if (str_starts_with($fonts, 'https://fonts.googleapis.com/')) {
-        $out .= '<link rel="preconnect" href="https://fonts.googleapis.com">' . "\n"
-              . '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' . "\n";
+    if (!$fonts) {
+        return '<link rel="stylesheet" href="assets/dms-theme.css">' . "\n";
     }
     $out .= '<link rel="stylesheet" href="' . dms_h($fonts) . '">' . "\n"
           . '<link rel="stylesheet" href="assets/dms-theme.css">' . "\n";

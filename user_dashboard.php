@@ -28,6 +28,22 @@ if ($fullName === '' && isset($_SESSION['user_id'])) {
 }
 $firstName = $fullName !== '' ? explode(' ', $fullName)[0] : '';
 
+/* overview data: notices, recent documents, account security, the sign-in before this one */
+require __DIR__ . '/dms/bootstrap.php';   // $DMS_CFG and the DMS permission checks (db.php is already loaded)
+require_once __DIR__ . '/partials/dashboard_data.php';
+$uid       = (int) ($_SESSION['user_id'] ?? 0);
+[$dashNotices, $dashNoticeTotal] = notices_live($conn, notices_staff($conn), 3);
+$dashDocs  = dash_documents();
+$dashCodes = twofa_backup_remaining($conn, $uid);
+$dash2fa   = (function () use ($conn, $uid): bool {
+    $st = mysqli_prepare($conn, "SELECT totp_secret IS NOT NULL AND totp_secret <> '' FROM users WHERE id = ?");
+    mysqli_stmt_bind_param($st, 'i', $uid);
+    mysqli_stmt_execute($st);
+    return (bool) (mysqli_fetch_row(mysqli_stmt_get_result($st))[0] ?? false);
+})();
+$dashPrev  = dash_prev_signin($uid);
+$dashFails = dash_failed_since($uid, $dashPrev['ts'] ?? null);
+
 $pageTitle    = 'My Dashboard | SJVN ERP Portal | SJVN Limited';
 $pageDesc     = 'Your department documents, user manuals, Employee Self Service and the holiday calendar on the SJVN ERP Portal.';
 $pageKeywords = 'SJVN ERP dashboard, department documents, user manuals, Employee Self Service, holiday calendar';
@@ -77,15 +93,17 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
       <b><?= $fullName !== '' ? $h($fullName) : 'Signed in' ?></b>
       <span><?= $department === '' ? 'No department assigned' : ($allDepts ? 'All departments' : $h($department) . ' department') ?></span>
     </div>
-    <button class="app-nav" type="button" data-view="overview" aria-current="page" onclick="dashboard(this)"><?= icon('layout-dashboard') ?>Overview</button>
+    <button class="app-nav" type="button" data-view="overview" aria-current="page" data-act="overview"><?= icon('layout-dashboard') ?>Overview</button>
     <?php if ($department !== ''): ?>
     <?php if ($allDepts): ?>
-    <button class="app-nav" type="button" data-view="dept" onclick="dashboard()"><?= icon('building-2') ?>Departments</button>
+    <button class="app-nav" type="button" data-view="dept" data-act="dashboard"><?= icon('building-2') ?>Departments</button>
     <?php else: ?>
-    <button class="app-nav" type="button" data-view="dept" onclick="openDepartment(userDept, this)"><?= icon($deptIcon) ?>My department</button>
+    <button class="app-nav" type="button" data-view="dept" data-act="myDept"><?= icon($deptIcon) ?>My department</button>
     <?php endif; ?>
     <?php endif; ?>
     <a class="app-nav" href="dms.php"><?= icon('folder-open') ?>Documents</a>
+    <a class="app-nav" href="profile.php"><?= icon('circle-user') ?>My profile</a>
+    <a class="app-nav" href="security.php"><?= icon('shield-check') ?>Account security</a>
     <a class="app-nav" href="pdf.php"><?= icon('book-open') ?>User Manuals</a>
     <a class="app-nav" href="portal.php"><?= icon('grid-2x2') ?>Web Portals</a>
     <?php require_once __DIR__ . '/partials/signout.php'; ?>
@@ -106,6 +124,7 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
             <span>Your account has no department yet. Ask the <a class="link" href="contact.php"><?= with_abbr('ERP') ?> team</a> to set one.</span>
           <?php endif; ?>
           <?php if ($email !== ''): ?><span>Signed in as <?= $h($email) ?></span><?php endif; ?>
+          <?php if ($dashPrev): ?><span>Last sign-in <?= $h(dash_ago(dash_utc_ts($dashPrev['ts']))) ?>, <?= $h(dash_device($dashPrev['user_agent'])) ?></span><?php endif; ?>
         </p>
       </div>
     </div>
@@ -113,6 +132,80 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
     <div id="content">
       <!-- view 1: overview -->
       <div id="view-overview" class="view-stack">
+        <?php if ($dashFails > 0): ?>
+        <p class="dash-alert" role="status"><?= icon('shield-check') ?><span><b><?= $dashFails ?> failed sign-in <?= $dashFails === 1 ? 'attempt' : 'attempts' ?></b> on your account since your last sign-in. If this was not you, <a href="security.php">change your password</a> and tell the ERP team. <a href="profile.php#act-h">See the activity</a></span></p>
+        <?php endif; ?>
+
+        <div class="dash-stats">
+          <a class="dash-stat" href="dms.php">
+            <span class="dash-stat__label">Document workspaces</span>
+            <span class="dash-stat__fig num"><?= $dashDocs['state'] === 'ok' ? (int) $dashDocs['workspaces'] : '–' ?></span>
+            <span class="dash-stat__sub"><?= $dashDocs['state'] === 'expired' ? 'Open Documents to sign back in' : ($dashDocs['state'] === 'none' ? 'None given to you yet' : 'Open Documents') ?></span>
+          </a>
+          <a class="dash-stat" href="notices.php">
+            <span class="dash-stat__label">Live notices</span>
+            <span class="dash-stat__fig num"><?= (int) $dashNoticeTotal ?></span>
+            <span class="dash-stat__sub"><?= $dashNoticeTotal ? 'Circulars, downtime, manuals' : 'Nothing new' ?></span>
+          </a>
+          <?php if ($dash2fa): ?>
+          <a class="dash-stat<?= $dashCodes <= 2 ? ' is-warn' : '' ?>" href="security.php">
+            <span class="dash-stat__label">Backup codes left</span>
+            <span class="dash-stat__fig num"><?= $dashCodes ?><span class="dash-stat__of"> of <?= TWOFA_BACKUP_COUNT ?></span></span>
+            <span class="dash-stat__sub"><?= $dashCodes <= 2 ? 'Make new codes before you run out' : 'Two-factor sign-in is on' ?></span>
+          </a>
+          <?php else: ?>
+          <a class="dash-stat is-warn" href="security.php">
+            <span class="dash-stat__label">Two-factor sign-in</span>
+            <span class="dash-stat__fig">Off</span>
+            <span class="dash-stat__sub">You set it up with Google Authenticator at your next sign-in</span>
+          </a>
+          <?php endif; ?>
+        </div>
+
+        <div class="dash-two">
+          <section class="panel-box" aria-labelledby="dn-h">
+            <div class="panel-head">
+              <div><h2 id="dn-h">Notices</h2><p>From the ERP &amp; IT Applications Division.</p></div>
+              <a class="link" href="notices.php">All notices</a>
+            </div>
+            <?php if (!$dashNotices): ?>
+            <p class="dash-empty">No notices right now.</p>
+            <?php else: ?>
+            <ul class="dash-list">
+              <?php foreach ($dashNotices as $n): ?>
+              <li><a href="notices.php#n-<?= (int) $n['id'] ?>">
+                <span class="dash-list__t"><?php if ($n['pinned']): ?><?= icon('pin', 'dash-list__pin') ?><?php endif; ?><?= $h($n['title']) ?></span>
+                <span class="dash-list__m"><?= $h(NOTICE_CATEGORIES[$n['category']] ?? '') ?> · <?= $h(notices_date($n['publish_at'])) ?><?php if (notices_is_new($n['publish_at'])): ?> · <b class="dash-new">New</b><?php endif; ?></span>
+              </a></li>
+              <?php endforeach; ?>
+            </ul>
+            <?php endif; ?>
+          </section>
+
+          <section class="panel-box" aria-labelledby="dd-h">
+            <div class="panel-head">
+              <div><h2 id="dd-h">Recent documents</h2><p>The latest changes in your department’s files.</p></div>
+              <a class="link" href="dms.php">Documents</a>
+            </div>
+            <?php if ($dashDocs['state'] === 'expired'): ?>
+            <p class="dash-empty">Your Documents session has timed out. <a class="link" href="dms.php">Open Documents</a> to see recent files.</p>
+            <?php elseif ($dashDocs['state'] === 'none'): ?>
+            <p class="dash-empty">You have no document workspace yet. Your department admin adds you to one.</p>
+            <?php elseif (!$dashDocs['docs']): ?>
+            <p class="dash-empty">No documents yet. Uploads in your department show here.</p>
+            <?php else: ?>
+            <ul class="dash-list">
+              <?php foreach ($dashDocs['docs'] as $d): $ext = strtoupper(pathinfo($d['name'], PATHINFO_EXTENSION) ?: 'FILE'); ?>
+              <li><a href="dms.php#ws=<?= $h($d['workspace_id']) ?>&amp;f=<?= $h($d['folder_id']) ?>&amp;d=<?= $h($d['id']) ?>">
+                <span class="dash-list__t"><span class="dash-ext" aria-hidden="true"><?= $h(mb_substr($ext, 0, 4)) ?></span><?= $h($d['title'] ?: $d['name']) ?></span>
+                <span class="dash-list__m"><?= $h($d['workspace']) ?> · <?= $h($d['folder_name']) ?> · <?= $h(dash_ago(notices_ts($d['updated_at']))) ?></span>
+              </a></li>
+              <?php endforeach; ?>
+            </ul>
+            <?php endif; ?>
+          </section>
+        </div>
+
         <?php if ($allDepts): ?>
         <section class="panel-box" aria-labelledby="dept-h">
           <div class="panel-head">
@@ -123,7 +216,7 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
           </div>
           <div class="dept-grid">
             <?php foreach ($deptIcons as $d => $ic): ?>
-            <button class="dept" type="button" data-dept="<?= $h($d) ?>" onclick="openDepartment(this.dataset.dept)">
+            <button class="dept" type="button" data-dept="<?= $h($d) ?>" data-act="dept">
               <span class="ic-tile"><?= icon($ic) ?></span>
               <b><?= $h($d) ?></b>
               <span>Technical and functional documents</span>
@@ -139,7 +232,7 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
               <p>Technical and functional documents for your team.</p>
             </div>
           </div>
-          <button class="dept dept--wide" type="button" onclick="openDepartment(userDept)">
+          <button class="dept dept--wide" type="button" data-act="myDeptWide">
             <span class="ic-tile"><?= icon($deptIcon) ?></span>
             <b><?= $h($department) ?> department</b>
             <span>Technical documents and functional documents</span>
@@ -188,15 +281,15 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
             <h2 id="deptview-h" tabindex="-1"><span data-slot="dept"></span> department</h2>
             <p>Choose the kind of document you need.</p>
           </div>
-          <button class="btn btn--secondary btn--sm btn--back" type="button" onclick="dashboard()"><?= icon('arrow-left') ?>Back to overview</button>
+          <button class="btn btn--secondary btn--sm btn--back" type="button" data-act="dashboard"><?= icon('arrow-left') ?>Back to overview</button>
         </div>
         <div class="dept-grid dept-grid--two">
-          <button class="dept" type="button" data-type="technical" onclick="openDocs(this.dataset.dept, 'technical')">
+          <button class="dept" type="button" data-type="technical" data-act="docs">
             <span class="ic-tile"><?= icon('drafting-compass') ?></span>
             <b>Technical documents</b>
             <span>System and configuration documents</span>
           </button>
-          <button class="dept" type="button" data-type="functional" onclick="openDocs(this.dataset.dept, 'functional')">
+          <button class="dept" type="button" data-type="functional" data-act="docs">
             <span class="ic-tile"><?= icon('file-text') ?></span>
             <b>Functional documents</b>
             <span>Process and user documents</span>
@@ -211,7 +304,7 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
             <h2 id="docs-h" tabindex="-1"><span data-slot="type"></span> documents</h2>
             <p><span data-slot="dept"></span> department</p>
           </div>
-          <button class="btn btn--secondary btn--sm btn--back" type="button" data-back-dept onclick="openDepartment(this.dataset.dept)"><?= icon('arrow-left') ?>Back to <span data-slot="dept"></span></button>
+          <button class="btn btn--secondary btn--sm btn--back" type="button" data-back-dept data-act="dept"><?= icon('arrow-left') ?>Back to <span data-slot="dept"></span></button>
         </div>
         <div id="docs-body" aria-live="polite"></div>
       </section>
@@ -229,7 +322,7 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
 
 <?php $footerMode = 'app'; include 'footer.php'; ?>
 
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 const userDept = <?= json_encode($department, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 const manualFor = <?= json_encode($manualFor, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 let docsRequest = 0;
@@ -311,6 +404,14 @@ function openDocs(dept, type){
 
 /* AUTO LOAD */
 show('overview');
+portalActions.register({
+  overview: function(el){ dashboard(el); },
+  dashboard: function(){ dashboard(); },
+  myDept: function(el){ openDepartment(userDept, el); },
+  myDeptWide: function(){ openDepartment(userDept); },
+  dept: function(el){ openDepartment(el.dataset.dept); },
+  docs: function(el){ openDocs(el.dataset.dept, el.dataset.type); }
+});
 </script>
 </body>
 </html>

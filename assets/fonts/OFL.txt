@@ -1,0 +1,6 @@
+These fonts are licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org):
+- Instrument Serif, Copyright 2022 The Instrument Serif Project Authors
+- Inter, Copyright 2020 The Inter Project Authors
+- IBM Plex Mono, Copyright 2017 IBM Corp.
+- Noto Sans, Noto Sans Devanagari, Noto Serif Devanagari, Copyright 2022 The Noto Project Authors
+The fonts may be used, bundled and redistributed freely, including in commercial software; they may not be sold on their own.

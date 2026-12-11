@@ -889,7 +889,7 @@ try {
         if (!isset(DMS_WS_ROLE_BASE[$role])) dms_json(['error' => 'Unknown role.'], 422);
         if (!$isPA && !($isDA && $role !== 'dept_admin')) dms_deny('member_add', 'workspace', $wsId, $wsId);
         $who = trim($str('who'));   // employee ID or email
-        $st = $conn->prepare('SELECT id, name FROM users WHERE employee_id = ? OR email = ? LIMIT 2');
+        $st = $conn->prepare('SELECT id, name FROM users WHERE status = \'active\' AND (employee_id = ? OR email = ?) LIMIT 2');
         $st->bind_param('ss', $who, $who);
         $st->execute();
         $found = $st->get_result()->fetch_all(MYSQLI_ASSOC);

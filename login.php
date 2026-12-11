@@ -3,40 +3,63 @@ require_once __DIR__ . '/partials/session.php';
 include "db.php";
 include "totp.php";
 require_once __DIR__ . '/dms/portal_audit.php';
+require_once __DIR__ . '/partials/twofa.php';   // TOTP check, attempt limit, backup codes
 
-/* Second-factor limits: 5 wrong codes lock the account's sign-in for 15 minutes; after every wrong code the password
-   must be entered again; a code (time step) that was already used is never accepted again (no replay). */
-const LOGIN_OTP_MAX_FAILURES = 5;
-const LOGIN_OTP_LOCK_MINUTES = 15;
+/* Second-factor limits (partials/twofa.php): 5 wrong codes lock the account's sign-in for 15 minutes; after every wrong
+   code the password must be entered again; a code (time step) that was already used is never accepted again (no replay). */
 const LOGIN_STEP_TTL_S       = 300;   // how long a correct password stays good for the code step
 /* bcrypt of a random string nobody knows: checked for unknown emails so the response time does not reveal them */
 const LOGIN_DUMMY_HASH       = '$2y$12$115yilIiw2h1YvfMeoI32.4EwVsdiltnZv.oY2FN01qHGMQPSz3Zi';
 $LOCK_MSG = "Sign-in for this account is paused after too many attempts. Try again in 15 minutes.";
+/* Password limits: 5 wrong passwords in a row pause password sign-in for that account for 15 minutes; 40 wrong
+   passwords from one network address in 15 minutes (any accounts, known or not) pause sign-in from that address.
+   While an account is paused its password is not checked at all, and the answer is the same as for a wrong password,
+   so the pause can never tell a guesser that a password is right, and never tells an outsider that an account exists. */
+const LOGIN_PW_MAX_FAILURES = 5;
+const LOGIN_PW_LOCK_MINUTES = 15;
+const LOGIN_IP_MAX_FAILURES = 40;
+$IP_MSG = "Too many sign-in attempts from your network. Try again in 15 minutes.";
 
-/** The TOTP time step (30 s) that $otp matches within ±1 step of now, or null. Same algorithm as TOTP::getCode. */
-function login_totp_step(string $secret, string $otp, ?int $now = null): ?int
+function login_ip_blocked($conn, string $ip): bool
 {
-    if (!preg_match('/^\d{6}$/', $otp)) return null;
-    $map = array_flip(str_split('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'));
-    $buf = 0; $bits = 0; $key = '';
-    foreach (str_split(strtoupper($secret)) as $c) {
-        if (!isset($map[$c])) continue;
-        $buf = (($buf << 5) | $map[$c]) & 0xFFFFFF;
-        $bits += 5;
-        if ($bits >= 8) { $bits -= 8; $key .= chr(($buf >> $bits) & 0xFF); }
-    }
-    if ($key === '') return null;
-    $base = intdiv($now ?? time(), 30);
-    $found = null;
-    foreach ([-1, 0, 1] as $w) {   // every window is checked (no early exit)
-        $step = $base + $w;
-        $h = hash_hmac('sha1', pack('N', 0) . pack('N', $step), $key, true);
-        $o = ord($h[19]) & 0x0F;
-        $code = (((ord($h[$o]) & 0x7F) << 24) | (ord($h[$o + 1]) << 16) | (ord($h[$o + 2]) << 8) | ord($h[$o + 3])) % 1000000;
-        if (hash_equals(str_pad((string) $code, 6, '0', STR_PAD_LEFT), $otp)) $found = $step;
-    }
-    return $found;
+    $st = mysqli_prepare($conn, "SELECT COUNT(*) FROM login_ip_failures WHERE ip = ? AND ts > NOW() - INTERVAL " . LOGIN_PW_LOCK_MINUTES . " MINUTE");
+    mysqli_stmt_bind_param($st, 's', $ip);
+    mysqli_stmt_execute($st);
+    return (int) mysqli_fetch_row(mysqli_stmt_get_result($st))[0] >= LOGIN_IP_MAX_FAILURES;
 }
+
+/** Records a wrong password: one row for the address, and the account's counter (pausing it at the limit). */
+function login_pw_failed($conn, string $ip, ?int $uid): void
+{
+    try {
+        $st = mysqli_prepare($conn, "INSERT INTO login_ip_failures (ip) VALUES (?)");
+        mysqli_stmt_bind_param($st, 's', $ip);
+        mysqli_stmt_execute($st);
+        if (random_int(1, 50) === 1) mysqli_query($conn, "DELETE FROM login_ip_failures WHERE ts < NOW() - INTERVAL 1 DAY");
+        if ($uid === null) return;
+        mysqli_begin_transaction($conn);
+        $st = mysqli_prepare($conn, "SELECT pw_failures FROM users WHERE id = ? FOR UPDATE");
+        mysqli_stmt_bind_param($st, 'i', $uid);
+        mysqli_stmt_execute($st);
+        $fails = (int) (mysqli_fetch_row(mysqli_stmt_get_result($st))[0] ?? 0) + 1;
+        if ($fails >= LOGIN_PW_MAX_FAILURES) {
+            $st = mysqli_prepare($conn, "UPDATE users SET pw_failures = 0, pw_locked_until = NOW() + INTERVAL " . LOGIN_PW_LOCK_MINUTES . " MINUTE WHERE id = ?");
+            mysqli_stmt_bind_param($st, 'i', $uid);
+        } else {
+            $st = mysqli_prepare($conn, "UPDATE users SET pw_failures = ? WHERE id = ?");
+            mysqli_stmt_bind_param($st, 'ii', $fails, $uid);
+        }
+        mysqli_stmt_execute($st);
+        mysqli_commit($conn);
+        if ($fails >= LOGIN_PW_MAX_FAILURES) {
+            portal_audit('login_pw_locked', $uid, (string) $uid, 'denied', LOGIN_PW_MAX_FAILURES . ' wrong passwords; paused ' . LOGIN_PW_LOCK_MINUTES . ' min');
+        }
+    } catch (Throwable $e) {
+        try { mysqli_rollback($conn); } catch (Throwable $x) {}
+        error_log('[login] pw limit: ' . $e->getMessage());
+    }
+}
+
 
 /** A POST field as a string; an array or other non-string value counts as empty. */
 function login_post_str(string $key): string
@@ -59,106 +82,21 @@ function login_clear_setup(bool $dropSecret = false): void
     if ($dropSecret) unset($_SESSION['2fa_setup_secret'], $_SESSION['2fa_setup_secret_for']);
 }
 
-/**
- * Checks a code for user $uid under a row lock and records the result. Returns
- * ['ok' => bool, 'locked' => bool, 'user' => row|null, 'reason' => string].
- * On success with $newSecret the secret is saved (only if the account still has none).
- */
-function login_check_code($conn, int $uid, string $otp, ?string $newSecret): array
-{
-    $audits = [];
-    $out = ['ok' => false, 'locked' => false, 'user' => null, 'reason' => 'expired'];
-    try {
-        mysqli_begin_transaction($conn);
-        $st = mysqli_prepare($conn, "SELECT id, email, role, department, totp_secret, otp_failures, otp_last_step,
-                                            (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS locked
-                                     FROM users WHERE id = ? FOR UPDATE");
-        mysqli_stmt_bind_param($st, 'i', $uid);
-        mysqli_stmt_execute($st);
-        $row = mysqli_fetch_assoc(mysqli_stmt_get_result($st));
-        $hasSecret = $row && (string) $row['totp_secret'] !== '';
-
-        if (!$row) {
-            mysqli_rollback($conn);
-            return $out;
-        }
-        if ((int) $row['locked'] === 1) {
-            mysqli_rollback($conn);
-            portal_audit('login_locked', $uid, (string) $uid, 'denied', $newSecret === null ? 'otp' : 'setup');
-            return ['ok' => false, 'locked' => true, 'user' => null, 'reason' => 'locked'];
-        }
-        if ($newSecret === null && !$hasSecret) {
-            mysqli_rollback($conn);
-            return ['ok' => false, 'locked' => false, 'user' => null, 'reason' => 'no_2fa'];
-        }
-        if ($newSecret !== null && $hasSecret) {   // enrolled meanwhile (another session): never overwrite
-            mysqli_rollback($conn);
-            return ['ok' => false, 'locked' => false, 'user' => null, 'reason' => 'enrolled'];
-        }
-
-        $secret = $newSecret ?? (string) $row['totp_secret'];
-        $step = login_totp_step($secret, $otp);
-        $last = $row['otp_last_step'] === null ? null : (int) $row['otp_last_step'];
-        $replay = $step !== null && $last !== null && $step <= $last;
-
-        if ($step !== null && !$replay) {
-            if ($newSecret !== null) {
-                $st = mysqli_prepare($conn, "UPDATE users SET totp_secret = ?, otp_failures = 0, otp_locked_until = NULL,
-                                             otp_last_step = ? WHERE id = ? AND (totp_secret IS NULL OR totp_secret = '')");
-                mysqli_stmt_bind_param($st, 'sii', $newSecret, $step, $uid);
-            } else {
-                $st = mysqli_prepare($conn, "UPDATE users SET otp_failures = 0, otp_locked_until = NULL, otp_last_step = ? WHERE id = ?");
-                mysqli_stmt_bind_param($st, 'ii', $step, $uid);
-            }
-            mysqli_stmt_execute($st);
-            if (mysqli_stmt_affected_rows($st) !== 1) {
-                mysqli_rollback($conn);
-                return ['ok' => false, 'locked' => false, 'user' => null, 'reason' => 'enrolled'];
-            }
-            mysqli_commit($conn);
-            return ['ok' => true, 'locked' => false, 'user' => $row, 'reason' => 'ok'];
-        }
-
-        $fails = (int) $row['otp_failures'] + 1;
-        $lockNow = $fails >= LOGIN_OTP_MAX_FAILURES;
-        if ($lockNow) {
-            $st = mysqli_prepare($conn, "UPDATE users SET otp_failures = 0,
-                                         otp_locked_until = NOW() + INTERVAL " . LOGIN_OTP_LOCK_MINUTES . " MINUTE WHERE id = ?");
-            mysqli_stmt_bind_param($st, 'i', $uid);
-        } else {
-            $st = mysqli_prepare($conn, "UPDATE users SET otp_failures = ? WHERE id = ?");
-            mysqli_stmt_bind_param($st, 'ii', $fails, $uid);
-        }
-        mysqli_stmt_execute($st);
-        mysqli_commit($conn);
-
-        $what = ($newSecret === null ? 'otp' : 'setup') . ($replay ? '; code already used' : '');
-        portal_audit($newSecret === null ? 'login_otp_failed' : 'login_setup_failed', $uid, (string) $uid, 'denied', $what);
-        if ($lockNow) {
-            portal_audit('login_otp_locked', $uid, (string) $uid, 'denied',
-                LOGIN_OTP_MAX_FAILURES . ' wrong codes; locked ' . LOGIN_OTP_LOCK_MINUTES . ' min');
-        }
-        return ['ok' => false, 'locked' => $lockNow, 'user' => null, 'reason' => $lockNow ? 'locked' : 'bad_code'];
-    } catch (Throwable $e) {
-        try { mysqli_rollback($conn); } catch (Throwable $x) {}
-        error_log('[login] ' . $e->getMessage());
-        return ['ok' => false, 'locked' => false, 'user' => null, 'reason' => 'error'];
-    }
-}
 
 /** Completes the sign-in for a user row returned by login_check_code. */
-function login_finish(array $user): void
+function login_finish(array $user, ?string $next = null): void
 {
     login_clear_pending();
     login_clear_setup(true);
     session_regenerate_id(true);   // new session id after sign-in (session fixation)
     $_SESSION['dms_last_seen'] = time();   // starts the DMS idle-timeout clock
     $_SESSION['user_id']    = (int) $user['id'];
+    $_SESSION['auth_at']    = microtime(true);   // sessions older than a password change are signed out (db.php)
     $_SESSION['email']      = $user['email'];
     $_SESSION['role']       = $user['role'];
     $_SESSION['department'] = $user['department'];
     portal_audit('login', (int) $user['id'], (string) $user['id']);
-    header('Location: ' . ($user['role'] === 'admin' ? 'admin_dashboard.php' : 'user_dashboard.php'));
+    header('Location: ' . ($next ?? ($user['role'] === 'admin' ? 'admin_dashboard.php' : 'user_dashboard.php')));
     exit;
 }
 
@@ -183,24 +121,47 @@ if (isset($_POST['login'])) {
     $email = trim(login_post_str('email'));
     $pass  = login_post_str('password');
 
-    $stmt = mysqli_prepare($conn, "SELECT id, email, password, role, department,
+    $ip = substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+    $ipBlocked = login_ip_blocked($conn, $ip);
+
+    $stmt = mysqli_prepare($conn, "SELECT id, email, password, role, department, status,
                                           (totp_secret IS NOT NULL AND totp_secret <> '') AS has_2fa,
-                                          (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS locked
+                                          (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS locked,
+                                          (pw_locked_until IS NOT NULL AND pw_locked_until > NOW()) AS pw_locked
                                    FROM users WHERE email = ? LIMIT 1");
     mysqli_stmt_bind_param($stmt, 's', $email);
     mysqli_stmt_execute($stmt);
     $user = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt)) ?: null;
+    $pwLocked = $user !== null && (int) $user['pw_locked'] === 1;
 
-    // the password is always checked (a dummy hash for unknown emails), and the lock is looked at only after a
-    // correct password, so neither the answer nor its timing tells an outsider whether an account exists or is locked
-    $pwOk = password_verify($pass, $user ? (string) $user['password'] : LOGIN_DUMMY_HASH) && $user !== null;
+    // the password is always run through bcrypt (a dummy hash for unknown emails or a paused account), so the timing
+    // is the same in every case; a paused account's real hash is never checked; the OTP lock is looked at only after
+    // a correct password, so neither the answer nor its timing tells an outsider whether an account exists or is locked
+    $usable = $user !== null && !$pwLocked && !$ipBlocked;
+    $pwOk = password_verify($pass, $usable ? (string) $user['password'] : LOGIN_DUMMY_HASH) && $usable;
 
     login_clear_pending();
     login_clear_setup();
 
-    if (!$pwOk) {
+    if ($pwOk) {   // correct password: the wrong-password count starts again
+        $st = mysqli_prepare($conn, "UPDATE users SET pw_failures = 0 WHERE id = ? AND pw_failures <> 0");
+        $okId = (int) $user['id'];
+        mysqli_stmt_bind_param($st, 'i', $okId);
+        mysqli_stmt_execute($st);
+    }
+
+    if ($ipBlocked) {
+        $error = $IP_MSG;
+        portal_audit('login_ip_throttled', 0, null, 'denied', 'email=' . mb_substr($email, 0, 150));
+
+    } elseif (!$pwOk) {
         $error = "Invalid Email or Password";
-        portal_audit('login_failed', 0, null, 'denied', 'email=' . mb_substr($email, 0, 150));
+        portal_audit('login_failed', 0, null, 'denied', 'email=' . mb_substr($email, 0, 150) . ($pwLocked ? '; account paused' : ''));
+        if (!$pwLocked) login_pw_failed($conn, $ip, $user !== null ? (int) $user['id'] : null);
+
+    } elseif ($user['status'] !== 'active') {   // told only after a correct password, so it reveals nothing to an outsider
+        $error = "This account has been deactivated. If you still work at SJVN, contact the ERP & IT Applications Division.";
+        portal_audit('login_inactive', (int) $user['id'], (string) $user['id'], 'denied', 'password step');
 
     } elseif ((int) $user['locked'] === 1) {
         $error = $LOCK_MSG;
@@ -242,10 +203,16 @@ if (isset($_POST['verify_otp'])) {
         login_clear_pending();
         $error = "Your sign-in has expired. Enter your email and password again.";
     } else {
-        $r = login_check_code($conn, $pid, trim(login_post_str('otp_code')), null);
-        if ($r['ok']) login_finish($r['user']);
+        $backupCode = trim(login_post_str('backup_code'));
+        $r = $backupCode !== ''
+            ? login_check_code($conn, $pid, $backupCode, null, true)    // lost phone: one-time backup code
+            : login_check_code($conn, $pid, trim(login_post_str('otp_code')), null);
+        if ($r['ok']) login_finish($r['user'], $backupCode !== '' ? 'security.php?used=1' : null);
         login_clear_pending();   // any failure: the password has to be entered again
         $error = login_code_message($r, $LOCK_MSG);
+        if ($backupCode !== '' && $r['reason'] === 'bad_code') {
+            $error = "The code was not accepted. Sign in again and enter the current code from your app, or an unused backup code.";
+        }
     }
 }
 
@@ -263,7 +230,12 @@ if (isset($_POST['confirm_setup'])) {
         $error = "Your sign-in has expired. Enter your email and password again.";
     } else {
         $r = login_check_code($conn, $sid, trim(login_post_str('otp_code')), $secret);
-        if ($r['ok']) login_finish($r['user']);
+        if ($r['ok']) {
+            // 2FA is on: make the backup codes now and show them once on the account security page
+            try { $_SESSION['twofa_show_codes'] = twofa_backup_generate($conn, $sid); }
+            catch (Throwable $e) { error_log('[login] backup codes: ' . $e->getMessage()); }
+            login_finish($r['user'], 'security.php?new=1');
+        }
         login_clear_setup($r['reason'] === 'enrolled');   // any failure: the password has to be entered again
         $error = login_code_message($r, $LOCK_MSG);
         if ($r['reason'] === 'bad_code') {
@@ -289,25 +261,38 @@ $panel = !empty($show2FA) ? 'verify' : (!empty($showSetup) ? 'setup' : 'login');
 /* the messages set by the sign-in logic above, shown in the page language (matched on their English text) */
 $loginMsgKeys = [
     'Invalid Email or Password' => 'login.err.invalid',
+    'Too many sign-in attempts from your network. Try again in 15 minutes.' => 'login.err.ip',
     'Sign-in for this account is paused after too many attempts. Try again in 15 minutes.' => 'login.err.locked',
     'Two-factor authentication is not set up for this account. Contact your admin.' => 'login.err.no_2fa',
     'Two-factor authentication is already set up for this account. Sign in again.' => 'login.err.enrolled',
     'Sign-in could not be completed. Try again.' => 'login.err.error',
     'The code was not accepted. Sign in again and enter the current code from your app.' => 'login.err.bad_code',
+    'The code was not accepted. Sign in again and enter the current code from your app, or an unused backup code.' => 'login.err.bad_code_backup',
     'Your sign-in has expired. Enter your email and password again.' => 'login.err.expired',
     "The code was not accepted. Sign in again, then enter the current code from your app. Check that your phone's clock is set automatically." => 'login.err.bad_setup_code',
 ];
 $loginMsg = static fn(string $m): string => htmlspecialchars(isset($loginMsgKeys[$m]) ? t($loginMsgKeys[$m], $m) : $m, ENT_QUOTES, 'UTF-8');
 $reqMark = '<abbr class="req" title="' . $lx('form.required', 'required') . '">*</abbr>';
 ?>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="assets/vendor/qrcode.min.js"></script><!-- qrcodejs 1.0.0 (MIT), served from this site; sha256 c541ef06…4f36 -->
 </head>
 <body class="page-login">
 <?php include 'header.php'; ?>
 
 <main id="main-content" tabindex="-1" class="auth">
   <div class="auth__photo">
-    <img src="assets/img/luhri-800.jpg" srcset="assets/img/luhri-800.jpg 800w, assets/img/luhri-1600.webp 1600w" sizes="(max-width: 1023px) 1px, 50vw" width="1600" height="1200" alt="<?= $lx('photo.luhri_alt', 'The diversion tunnel inlet of SJVN’s Luhri hydro project on the Satluj near Rampur') ?>" fetchpriority="high" data-source="stand-in" data-subject="Luhri hydro project">
+    <img src="assets/img/sjvn-wind-800.jpg" srcset="assets/img/sjvn-wind-800.jpg 800w, assets/img/sjvn-wind-1800.webp 1800w" sizes="100vw" width="1800" height="1197" alt="<?= $lx('photo.wind_alt', 'Wind turbines standing against the setting sun') ?>" fetchpriority="high" data-source="sjvn.nic.in" data-subject="SJVN wind power">
+  </div>
+
+  <div class="auth__intro">
+    <p class="auth__eyebrow"><?= $lx('login.intro.eyebrow', 'SJVN Limited') ?></p>
+    <p class="auth__display"><?= $lx('login.intro.title', 'Powering India’s clean energy future') ?></p>
+    <p class="auth__sub"><?= $lx('login.intro.sub', 'Hydro, solar, wind and thermal power, run on one SAP system for every office and project site.') ?></p>
+    <ul class="auth__values">
+      <li><?= icon('leaf') ?><span><?= $lx('login.intro.v1', 'Green energy') ?></span></li>
+      <li><?= icon('zap') ?><span><?= $lx('login.intro.v2', 'Reliable power') ?></span></li>
+      <li><?= icon('users') ?><span><?= $lx('login.intro.v3', 'One ERP for all staff') ?></span></li>
+    </ul>
   </div>
 
   <section class="auth__panel" aria-labelledby="auth-h">
@@ -330,19 +315,20 @@ $reqMark = '<abbr class="req" title="' . $lx('form.required', 'required') . '">*
         <p class="form__note"><?= $lx('login.req_a', 'All fields marked with an asterisk') ?> (<?= $reqMark ?>) <?= $lx('login.req_b', 'are required.') ?></p>
         <div class="field">
           <label for="email"><?= $lx('login.email', 'Email') ?> <?= $reqMark ?></label>
-          <input type="email" id="email" name="email" autocomplete="email" required<?= isset($error) ? ' aria-describedby="auth-error"' : '' ?>>
+          <div class="auth__input"><?= icon('mail') ?><input type="email" id="email" name="email" autocomplete="email" placeholder="<?= $lx('login.email_ph', 'name@sjvn.nic.in') ?>" required<?= isset($error) ? ' aria-describedby="auth-error"' : '' ?>></div>
         </div>
         <div class="field">
           <label for="password"><?= $lx('login.password', 'Password') ?> <?= $reqMark ?></label>
-          <input type="password" id="password" name="password" autocomplete="current-password" required>
+          <div class="auth__input"><?= icon('lock') ?><input type="password" id="password" name="password" autocomplete="current-password" required><button class="auth__reveal" type="button" aria-controls="password" aria-pressed="false" data-show="<?= $lx('login.pw_show', 'Show password') ?>" data-hide="<?= $lx('login.pw_hide', 'Hide password') ?>" title="<?= $lx('login.pw_show', 'Show password') ?>" hidden><?= icon('eye', 'auth__eye') ?><?= icon('eye-off', 'auth__eye-off') ?><span class="sr-only"><?= $lx('login.pw_show', 'Show password') ?></span></button></div>
+          <a class="auth__forgot" href="forgot_password.php"><?= $lx('login.forgot', 'Forgot password?') ?></a>
         </div>
         <?php if (isset($error)): ?>
-          <p class="auth__error" id="auth-error" role="alert"><?= $loginMsg((string) $error) ?></p>
+          <p class="auth__error" id="auth-error" role="alert"><?= $loginMsg((string) $error) ?><?php if ($error === 'Invalid Email or Password'): ?><span class="auth__error-hint"><?= $lx('login.err.invalid_hint', 'After 5 wrong passwords in a row, sign-in for the account stops for 15 minutes.') ?></span><?php endif; ?></p>
         <?php endif; ?>
-        <button class="btn btn--primary" type="submit" name="login"><?= $lx('login.submit', 'Sign in to ERP') ?></button>
+        <button class="btn btn--primary" type="submit" name="login"><?= icon('arrow-right') ?><span><?= $lx('login.submit', 'Sign in to ERP') ?></span></button>
       </form>
 
-      <p class="auth__help"><?= $lx('login.help_a', 'Trouble signing in?') ?> <a href="contact.php"><?= $lx('nav.contact', 'Contact Us') ?></a> <?= $lx('login.help_b', 'or read the') ?> <a href="help.php"><?= $lx('footer.help', 'Help') ?></a> <?= $lx('login.help_c', 'page.') ?></p>
+      <p class="auth__help"><?= icon('circle-question-mark') ?><span><?= $lx('login.help_a', 'Trouble signing in?') ?> <a href="contact.php"><?= $lx('nav.contact', 'Contact Us') ?></a> <?= $lx('login.help_b', 'or read the') ?> <a href="help.php"><?= $lx('footer.help', 'Help') ?></a> <?= $lx('login.help_c', 'page.') ?></span></p>
 
 <?php elseif ($panel === 'verify'): ?>
       <!-- Panel B: 6-digit code for an account that already has 2FA -->
@@ -379,6 +365,19 @@ $reqMark = '<abbr class="req" title="' . $lx('form.required', 'required') . '">*
 
         <button class="btn btn--primary" type="submit" name="verify_otp" id="verifyBtn" disabled><?= $lx('login.v.submit', 'Verify') ?></button>
       </form>
+
+      <details class="auth__alt">
+        <summary><?= icon('key-round') ?><?= $lx('login.b.summary', 'Lost your phone? Use a backup code') ?></summary>
+        <form class="auth__form" method="POST" action="login.php" id="backupForm">
+          <div class="field">
+            <label for="backup_code"><?= $lx('login.b.label', 'Backup code') ?></label>
+            <p class="field__hint" id="backup-hint"><?= $lx('login.b.hint', 'One of the 10 codes you saved when you turned on 2FA, for example ABCDE-12345. Each code works once.') ?></p>
+            <input type="text" id="backup_code" name="backup_code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" aria-describedby="backup-hint" required>
+          </div>
+          <button class="btn btn--secondary" type="submit" name="verify_otp"><?= $lx('login.b.submit', 'Sign in with backup code') ?></button>
+        </form>
+        <p class="auth__alt-note"><?= $lx('login.b.none', 'No backup codes? Ask an ERP admin to reset your two-factor authentication.') ?></p>
+      </details>
 
       <a class="auth__back" href="login.php"><?= icon('arrow-left') ?><?= $lx('login.back', 'Back to sign-in') ?></a>
 
@@ -449,8 +448,9 @@ $reqMark = '<abbr class="req" title="' . $lx('form.required', 'required') . '">*
     </div>
   </section>
 </main>
+<script src="assets/login-ui.js" defer></script>
 
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 /* Digit boxes (both code panels): digits only, move on as you type, Backspace steps back,
    a pasted or autofilled 6-digit code fills every box. The button stays off until all 6 are in. */
 (function () {

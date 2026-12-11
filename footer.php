@@ -31,6 +31,7 @@ $ftExt = '<svg class="gov-footer__ext" viewBox="0 0 24 24" aria-hidden="true" fo
     <section class="gov-footer__links" aria-labelledby="ft-links">
       <h3 id="ft-links" class="gov-footer__h"><?= $ftT('footer.useful_links', 'USEFUL LINKS') ?></h3>
       <ul class="gov-footer__list" role="list">
+        <li><a href="notices.php"><?= $ftT('footer.notices', 'Notice board') ?></a></li>
         <li><a href="archives.php"><?= $ftT('footer.archives', 'Archives') ?></a></li>
         <li><a href="sitemap.php"><?= $ftT('footer.sitemap', 'Sitemap') ?></a></li>
         <li><a href="help.php"><?= $ftT('footer.help', 'Help') ?></a></li>

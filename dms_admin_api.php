@@ -99,7 +99,7 @@ try {
         $q = mb_substr($str('q'), 0, 60);
         if (mb_strlen($q) < 2) dms_json(['users' => []]);
         $like = '%' . addcslashes($q, '%_\\') . '%';
-        $st = $conn->prepare('SELECT id, name, employee_id, department FROM users WHERE name LIKE ? OR employee_id LIKE ? OR email LIKE ? ORDER BY name LIMIT 15');
+        $st = $conn->prepare('SELECT id, name, employee_id, department FROM users WHERE status = \'active\' AND (name LIKE ? OR employee_id LIKE ? OR email LIKE ?) ORDER BY name LIMIT 15');
         $st->bind_param('sss', $like, $like, $like);
         $st->execute();
         dms_json(['users' => $st->get_result()->fetch_all(MYSQLI_ASSOC)]);

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/security_headers.php';
 /* Shared <head> for every page (DBIM v3 + GIGW 3.0).
    Set before including: $pageTitle, $pageDesc; optional $pageKey (nav highlight), $moments (array of dealt moment ids),
    $pageKeywords (meta keywords), $headExtra (raw HTML printed at the end of <head>, e.g. <meta name="csrf-token">),
@@ -19,7 +20,7 @@ $docTitle     = (stripos($pageTitle, 'SJVN') === false) ? $pageTitle . ' | SJVN 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title><?= htmlspecialchars($docTitle) ?></title>
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 /* saved accessibility preferences (the header's Accessibility Controls write localStorage "sjvn-a11y"), applied before first paint */
 (function () {
   try {
@@ -46,9 +47,9 @@ $docTitle     = (stripos($pageTitle, 'SJVN') === false) ? $pageTitle . ' | SJVN 
 <!-- <link rel="canonical" href="https://[the portal's own domain]/"> -->
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;500&display=swap" rel="stylesheet">
+<link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/fonts/fonts.css">
 <link rel="stylesheet" href="assets/system.css">
 <link rel="stylesheet" href="assets/ui/cards.css">
 <link rel="stylesheet" href="assets/motion/motion.css">
@@ -62,12 +63,13 @@ $docTitle     = (stripos($pageTitle, 'SJVN') === false) ? $pageTitle . ' | SJVN 
 <link rel="stylesheet" href="assets/a11y.css">
 <link rel="stylesheet" href="assets/pages.css">
 <link rel="stylesheet" href="assets/portal-theme.css"><!-- calm portal theme (DMS look); remove this line for the plain DBIM look -->
+<script src="assets/portal-actions.js"></script>
 <script src="assets/portal-motion.js" defer></script>
 <link rel="stylesheet" href="assets/print.css" media="print">
-<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script nonce="<?= portal_csp_nonce() ?>">document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/backgrounds/backgrounds.js"></script>
 <?php if ($moments): ?>
-<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<script nonce="<?= portal_csp_nonce() ?>">document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
 <?php foreach ($moments as $m): ?>

@@ -12,14 +12,7 @@ include 'partials/head.php';
 include 'partials/icons.php';
 include 'partials/format.php';
 
-/* name, host as shown, URL, icon ('sap' prints the SAP logo), what it is for, office network only */
-$portals = [
-    ['Employee Self Service', 'portal.sjvn.co.in:44300', 'https://portal.sjvn.co.in:44300/irj/portal', 'sap', 'Leave, payslips, claims and your own records.', false],
-    ['Management SAC dashboard', 'sjvn.ap10.hcs.cloud.sap', 'https://sjvn.ap10.hcs.cloud.sap', 'sap', 'SAP Analytics Cloud dashboards for the management team.', false],
-    ['BI dashboard', '10.10.237.79:8080', 'http://10.10.237.79:8080/BOE/BI', 'sap', 'SAP BusinessObjects reports, served on the SJVN intranet.', true],
-    ['Gate pass', 'gatepass.sjvn.co.in', 'https://gatepass.sjvn.co.in', 'door-open', 'Visitor and material passes for offices and project sites.', false],
-    ['Ex-employee app', 'connect.sjvn.co.in', 'https://connect.sjvn.co.in', 'id-card', 'Pension and service records for retired employees.', false],
-];
+require __DIR__ . '/partials/portals_data.php';   /* $portals */
 ?>
 </head>
 <body class="page-portals">
@@ -43,7 +36,7 @@ $portals = [
         </dl>
       </div>
       <div class="hero__media span-6 start-7">
-        <img class="portals-hero__img" src="assets/img/khab-800.jpg" srcset="assets/img/khab-800.jpg 800w, assets/img/khab-1600.webp 1600w" sizes="(max-width: 1023px) 100vw, 640px" width="1600" height="900" alt="A bridge over the Satluj gorge at Khab, where the Spiti river joins it" data-source="stand-in" data-subject="Satluj and Spiti confluence at Khab" fetchpriority="high">
+        <img class="portals-hero__img" src="assets/img/sjvn-solar-800.jpg" srcset="assets/img/sjvn-solar-800.jpg 800w, assets/img/sjvn-solar.webp 1200w" sizes="(max-width: 1023px) 100vw, 640px" width="1200" height="813" alt="Rows of solar panels at a solar power plant" data-source="sjvn.nic.in" data-subject="SJVN solar power" fetchpriority="high">
       </div>
     </div></div>
   </section>

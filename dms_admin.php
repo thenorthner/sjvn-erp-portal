@@ -327,7 +327,7 @@ include 'partials/icons.php';
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?></script>
 <script src="assets/dms-admin.js" defer></script>
 <?php else: ?>
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 document.querySelectorAll('[data-confirm]').forEach(function (a) {
   a.addEventListener('click', function (e) { if (!confirm(a.getAttribute('data-confirm'))) e.preventDefault(); });
 });

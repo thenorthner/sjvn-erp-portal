@@ -32,12 +32,12 @@ $countOf = function (string $sql) use ($conn): int {
   $row = mysqli_fetch_row($r);
   return (int) ($row[0] ?? 0);
 };
-$totalUsers = $countOf("SELECT COUNT(*) FROM users");
-$adminUsers = $countOf("SELECT COUNT(*) FROM users WHERE role = 'admin'");
-$plainUsers = $countOf("SELECT COUNT(*) FROM users WHERE role = 'user'");
-$twoFaUsers = $countOf("SELECT COUNT(*) FROM users WHERE totp_secret IS NOT NULL AND totp_secret <> ''");
+$totalUsers = $countOf("SELECT COUNT(*) FROM users WHERE status = 'active'");
+$adminUsers = $countOf("SELECT COUNT(*) FROM users WHERE status = 'active' AND role = 'admin'");
+$plainUsers = $countOf("SELECT COUNT(*) FROM users WHERE status = 'active' AND role = 'user'");
+$twoFaUsers = $countOf("SELECT COUNT(*) FROM users WHERE status = 'active' AND totp_secret IS NOT NULL AND totp_secret <> ''");
 $deptCounts = [];
-$dq = mysqli_query($conn, "SELECT department, COUNT(*) AS n FROM users GROUP BY department");
+$dq = mysqli_query($conn, "SELECT department, COUNT(*) AS n FROM users WHERE status = 'active' GROUP BY department");
 if ($dq) { while ($d = mysqli_fetch_assoc($dq)) { $deptCounts[(string) $d['department']] = (int) $d['n']; } }
 $allDeptUsers = $deptCounts['ALL'] ?? 0;
 
@@ -76,12 +76,16 @@ include 'partials/format.php';
       <?php if ($whoEmail !== ''): ?><span><?= htmlspecialchars($whoEmail) ?></span><?php endif; ?>
       <span><?= $isAdmin ? 'Admin' : 'User' ?> · <?= htmlspecialchars($deptLabel($department)) ?></span>
     </div>
-    <button class="app-nav" type="button" data-view="overview" aria-current="page" onclick="dashboard()"><?= icon('layout-dashboard') ?>Overview</button>
+    <button class="app-nav" type="button" data-view="overview" aria-current="page" data-act="dashboard"><?= icon('layout-dashboard') ?>Overview</button>
     <?php if ($isAdmin): ?>
-    <button class="app-nav" type="button" data-view="users" onclick="viewUsers()"><?= icon('users') ?>Users</button>
-    <button class="app-nav" type="button" data-view="create" onclick="createUser()"><?= icon('user-plus') ?>Create user</button>
+    <button class="app-nav" type="button" data-view="users" data-act="viewUsers"><?= icon('users') ?>Users</button>
+    <button class="app-nav" type="button" data-view="create" data-act="createUser"><?= icon('user-plus') ?>Create user</button>
     <?php endif; ?>
     <a class="app-nav" href="dms.php"><?= icon('folder-open') ?>Documents</a>
+    <a class="app-nav" href="notices_admin.php"><?= icon('megaphone') ?>Notices</a>
+    <a class="app-nav" href="manuals_feedback.php"><?= icon('thumbs-up') ?>Manual feedback</a>
+    <a class="app-nav" href="profile.php"><?= icon('circle-user') ?>My profile</a>
+    <a class="app-nav" href="security.php"><?= icon('shield-check') ?>Account security</a>
     <a class="app-nav" href="index.php"><?= icon('house') ?>Home</a>
     <?php require_once __DIR__ . '/partials/signout.php'; ?>
     <?= portal_signout_button('app-nav app-nav--end', icon('log-out') . 'Sign out', 'Sign out of SJVN ERP?') ?>
@@ -95,7 +99,7 @@ include 'partials/format.php';
         <p id="view-line"><?= $isAdmin ? 'Every ERP user account, by role and by department.' : 'Your department on the SJVN ERP portal.' ?></p>
       </div>
       <?php if ($isAdmin): ?>
-      <button class="btn btn--primary" type="button" id="head-action" onclick="createUser()">Create user</button>
+      <button class="btn btn--primary" type="button" id="head-action" data-act="createUser">Create user</button>
       <?php endif; ?>
     </div>
 
@@ -194,7 +198,7 @@ include 'partials/format.php';
 
 <?php include 'footer.php'; ?>
 
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 const allDepartments = ["HR","Finance","Commercial","PM","PO","ESS"];
 const userRole = <?= json_encode($role) ?>;
 const userDept = <?= json_encode($department) ?>;
@@ -262,8 +266,8 @@ function createUser(){
   focusHead();
 }
 
-function deleteUser(id){
-  if(!confirm("Delete this user?")) return;
+function deleteUser(id, name){
+  if(!confirm("Delete " + (name || "this user") + " for good?\n\nThis removes the account and cannot be undone. Their audit history stays. To only stop them signing in, keep the account deactivated instead.")) return;
   const fd = new FormData();
   fd.append("id", id);
   fd.append("_csrf", <?= json_encode(portal_csrf_token()) ?>);
@@ -271,6 +275,48 @@ function deleteUser(id){
     .then(r=>r.text())
     .then(msg=>{
       const ok = /deleted successfully/i.test(msg);
+      if(ok) countsStale = true;
+      flash(msg.trim(), ok);
+      viewUsers(true);
+    })
+    .catch(failed);
+}
+
+function setStatus(id, act, name){
+  let reason = "";
+  if(act === "deactivate"){
+    reason = prompt("Deactivate " + (name || "this user") + "?\n\nThey are signed out everywhere and cannot sign in. The account, its history and its documents stay, and you can reactivate it later.\n\nWrite the reason (5 to 300 characters), for example \"Retired on 30.11.2026\". It goes into the audit log.");
+    if(reason === null) return;
+  } else if(!confirm("Reactivate " + (name || "this user") + "? They can sign in again with their password and two-factor code.")) {
+    return;
+  }
+  const fd = new FormData();
+  fd.append("id", id);
+  fd.append("act", act);
+  fd.append("reason", reason);
+  fd.append("_csrf", <?= json_encode(portal_csrf_token()) ?>);
+  fetch("user_status.php", { method: "POST", body: fd })
+    .then(r=>r.text())
+    .then(msg=>{
+      const ok = /was (de|re)activated/i.test(msg);
+      if(ok) countsStale = true;
+      flash(msg.trim(), ok);
+      viewUsers(true);
+    })
+    .catch(failed);
+}
+
+function reset2fa(id){
+  const reason = prompt("Reset two-factor authentication for this user?\n\nOnly do this after you have confirmed who is asking (for example by phone or in person). Write the reason (10 to 300 characters). It goes into the audit log.");
+  if(reason === null) return;
+  const fd = new FormData();
+  fd.append("id", id);
+  fd.append("reason", reason);
+  fd.append("_csrf", <?= json_encode(portal_csrf_token()) ?>);
+  fetch("reset_2fa.php", { method: "POST", body: fd })
+    .then(r=>r.text())
+    .then(msg=>{
+      const ok = /was reset/i.test(msg);
       if(ok) countsStale = true;
       flash(msg.trim(), ok);
       viewUsers(true);
@@ -356,6 +402,16 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 dashboard();
+portalActions.register({
+  dashboard: function(){ dashboard(); },
+  viewUsers: function(){ viewUsers(); },
+  createUser: function(){ createUser(); },
+  editUser: function(el){ editUser(Number(el.dataset.id)); },
+  reset2fa: function(el){ reset2fa(Number(el.dataset.id)); },
+  deactivateUser: function(el){ setStatus(Number(el.dataset.id), "deactivate", el.dataset.name); },
+  reactivateUser: function(el){ setStatus(Number(el.dataset.id), "reactivate", el.dataset.name); },
+  deleteUser: function(el){ deleteUser(Number(el.dataset.id), el.dataset.name); }
+});
 </script>
 </body>
 </html>

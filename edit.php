@@ -82,13 +82,13 @@ $e = fn($v) => htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8');
 
     <div class="btn-row">
       <button type="submit" class="btn btn--primary">Update user</button>
-      <button type="button" class="btn btn--secondary" onclick="viewUsers()">Back to users</button>
+      <button type="button" class="btn btn--secondary" data-act="viewUsers">Back to users</button>
     </div>
 
   </form>
 </section>
 
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 /* runs only when edit.php is opened on its own; inside the dashboard the form arrives by fetch and
    admin_dashboard.php handles its submit (scripts set through innerHTML never run) */
 document.getElementById("editForm").onsubmit = function(e){

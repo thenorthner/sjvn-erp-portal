@@ -91,7 +91,7 @@ $emails = ['cs.sjvn@sjvn.nic.in', 'info@sjvn.nic.in'];
 </main>
 
 <?php include 'footer.php'; ?>
-<script>
+<script nonce="<?= portal_csp_nonce() ?>">
 /* the map behind functional-cookie consent (DBIM 7.6.3.2; gap report 7.2c). "Show the map" records the consent
    through the site's consent script when it is on the page (window.sjvnConsent), then loads the map here. */
 (function () {

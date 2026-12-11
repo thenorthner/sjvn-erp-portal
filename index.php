@@ -18,6 +18,7 @@ include 'partials/head.php';
 include 'partials/icons.php';
 include 'partials/holidays.php';
 include 'partials/format.php';
+require_once __DIR__ . '/partials/notices.php';
 
 date_default_timezone_set('Asia/Kolkata');
 $today = new DateTimeImmutable('today');
@@ -96,6 +97,33 @@ $portals = [
     </div></div>
   </section>
 
+<?php
+  $nbConn = notices_conn();
+  $nbStaff = notices_staff($nbConn);
+  [$nbRows, $nbTotal] = notices_live($nbConn, $nbStaff, 4);
+  $nbIcon = ['circular' => 'file-text', 'downtime' => 'wrench', 'manual' => 'book-open', 'general' => 'megaphone'];
+  if ($nbRows): ?>
+  <section class="section nb-home" id="notices" aria-labelledby="notices-h">
+    <div class="wrap">
+      <div class="section-head section-head--split">
+        <div><h2 id="notices-h"><?= $tx('home.nb_h', 'Notices') ?> <span class="muted"><?= $tx('home.nb_h2', 'From the ERP & IT Applications Division.') ?></span></h2></div>
+        <a class="link" href="notices.php"><?= $tx('home.nb_all', 'All notices') ?><?= $nbTotal > 4 ? ' (' . $nbTotal . ')' : '' ?></a>
+      </div>
+      <ul class="nb-home__grid">
+        <?php foreach ($nbRows as $n): ?>
+        <li>
+          <a class="nb-card<?= $n['pinned'] ? ' is-pinned' : '' ?>" href="notices.php#n-<?= (int) $n['id'] ?>">
+            <span class="nb-card__meta"><span class="nb-card__ic" aria-hidden="true"><?= icon($nbIcon[$n['category']] ?? 'megaphone') ?></span><?= $tx('nb.cat.' . $n['category'], NOTICE_CATEGORIES[$n['category']] ?? '') ?><span aria-hidden="true">·</span><time datetime="<?= htmlspecialchars(notices_fmt($n['publish_at'], 'c')) ?>"><?= htmlspecialchars(notices_date($n['publish_at'])) ?></time><?php if ($n['pinned']): ?><span class="nb-card__flag"><?= icon('pin') ?><span class="sr-only"><?= $tx('nb.pinned', 'Pinned') ?></span></span><?php elseif (notices_is_new($n['publish_at'])): ?><span class="nb-card__flag nb-card__flag--new"><?= $tx('nb.new', 'New') ?></span><?php endif; ?></span>
+            <span class="nb-card__t"><?= htmlspecialchars($n['title']) ?></span>
+            <span class="nb-card__x"><?= htmlspecialchars(mb_strimwidth(preg_replace('/\s+/u', ' ', $n['body']), 0, 150, '…', 'UTF-8')) ?></span>
+          </a>
+        </li>
+        <?php endforeach; ?>
+      </ul>
+    </div>
+  </section>
+<?php endif; ?>
+
   <section class="section" id="modules" aria-labelledby="modules-h">
     <div class="wrap">
       <div class="section-head section-head--split">
@@ -130,7 +158,7 @@ $portals = [
         </div>
       </div>
       <div class="span-5 photo photo--tall">
-        <img src="assets/img/luhri-800.jpg" srcset="assets/img/luhri-800.jpg 800w, assets/img/luhri-1600.webp 1600w" sizes="(max-width: 1023px) 100vw, 520px" width="1600" height="1200" alt="<?= $tx('photo.luhri_alt', 'The diversion tunnel inlet of SJVN’s Luhri hydro project on the Satluj near Rampur') ?>" loading="lazy" data-source="stand-in" data-subject="Luhri hydro project" class="home-portals__img">
+        <img src="assets/img/sjvn-hydro-800.jpg" srcset="assets/img/sjvn-hydro-800.jpg 800w, assets/img/sjvn-hydro.webp 866w" sizes="(max-width: 1023px) 100vw, 520px" width="866" height="649" alt="<?= $tx('photo.luhri_alt', 'Water rushing through the open spillway gates of a hydro power dam') ?>" loading="lazy" data-source="sjvn.nic.in" data-subject="SJVN hydro power" class="home-portals__img">
       </div>
     </div>
   </section>
