@@ -1,0 +1,319 @@
+/* Portal theme: the calm "record room" look of the DMS, carried across the whole ERP portal.
+   Loaded last (partials/head.php, after pages.css), so it only re-maps tokens and softens components;
+   no page markup or PHP logic depends on it. Remove the one <link> in head.php to get the DBIM look back.
+
+   Direction (same as assets/dms-theme.css):
+   - Neutrals: one warm-grey ramp, paper and graphite. Surfaces stay quiet; content carries the colour.
+   - Accent: SJVN navy #1d3a7c, used for the primary action, the selection and the one figure that matters.
+   - Type: Instrument Serif for page and section titles (weight 400), Inter for the interface,
+     IBM Plex Mono for references and dates. Devanagari falls back to Noto Sans / Noto Serif Devanagari.
+   - Motion: one easing curve, short colour transitions, one fade-and-rise as sections enter the screen
+     (assets/portal-motion.js), all off under prefers-reduced-motion and the accessibility panel's motion switch.
+   Note: this replaces the DBIM v3 fonts and palette by the user's choice (11.12.2026). Accessibility stays
+   WCAG 2.1 AA: every text role is 4.5:1 or more on its ground, focus rings stay visible. */
+
+/* ------------------------------------------------------------------ 1. tokens */
+:root {
+  --pt-bg: #faf9f7;
+  --pt-panel: #ffffff;
+  --pt-sunk: #f3f2ee;
+  --pt-ink: #18191c;
+  --pt-ink-2: #45474e;
+  --pt-ink-3: #64676f;            /* 5.5:1 on #faf9f7 */
+  --pt-line: rgb(24 25 28 / .08);
+  --pt-line-2: rgb(24 25 28 / .14);
+  --pt-line-3: rgb(24 25 28 / .34);   /* input boundaries: 3:1 or more */
+  --pt-hover: rgb(24 25 28 / .04);
+  --pt-accent: #1d3a7c;
+  --pt-accent-hover: #162d61;
+  --pt-accent-soft: #eef1f7;
+  --pt-accent-tint: #dfe5f1;
+  --pt-graphite: #17181b;
+  --pt-serif: "Instrument Serif", "Noto Serif Devanagari", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --pt-sans: "Inter", "Noto Sans", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --pt-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --pt-ease: cubic-bezier(.2, .7, .2, 1);
+  --pt-shadow: 0 1px 2px rgb(24 25 28 / .04), 0 1px 1px rgb(24 25 28 / .02);
+  --pt-shadow-lift: 0 18px 40px -22px rgb(24 25 28 / .28), 0 2px 6px rgb(24 25 28 / .05);
+
+  /* the DBIM token names the portal CSS reads, mapped onto the ramp */
+  --brand-v1: var(--pt-accent);
+  --brand-v2: var(--pt-accent-hover);
+  --brand-v3: #8596bd;
+  --brand-v4: #c7d0e4;
+  --brand-v5: var(--pt-accent-soft);
+  --linen: var(--pt-sunk);
+  --white: var(--pt-panel);
+  --earth: var(--pt-ink);
+  --grey-1: var(--pt-line-2);
+  --grey-2: #9a9ca2;
+  --grey-3: var(--pt-ink-3);
+  --ok: #2c6a4c;
+  --err: #a3302b;
+  --info: var(--pt-accent);
+
+  --p-bg: var(--pt-bg);
+  --p-surface: var(--pt-sunk);
+  --p-ink: var(--pt-ink);
+  --p-muted: var(--pt-ink-3);
+  --p-accent: var(--pt-accent);
+  --p-action: var(--pt-accent);
+  --p-inv-bg: var(--pt-graphite);
+  --p-inv-surface: #222327;
+  --p-inv-muted: #b4b2ac;
+  --p-inv-action-ink: var(--pt-graphite);
+  --p-inv-accent-ink: var(--pt-graphite);
+  --ground-bg: var(--pt-sunk); --ground-surface: var(--pt-panel); --ground-ink: var(--pt-ink); --ground-muted: var(--pt-ink-2); --ground-accent: var(--pt-accent);
+
+  --font-display: var(--pt-serif);
+  --font-text: var(--pt-sans);
+  --font-mono: var(--pt-mono);
+  --display-weight: 400;
+  --display-tracking: -0.01em;
+  --display-tracking-xl: -0.015em;
+
+  /* type scale: serif titles sit larger than the old sans ones; body stays 16 */
+  --t-h1: clamp(2.5rem, 2.1vw + 1.6rem, 3.75rem);
+  --t-h2: clamp(1.875rem, 1.1vw + 1.4rem, 2.625rem);
+  --t-h3: 1.25rem;
+  --t-h4: 1.0625rem;
+  --t-body: 1rem;
+  --t-small: .875rem;
+  --t-label: .8125rem;
+  --t-stat: clamp(2.25rem, 1.4vw + 1.6rem, 3rem);
+  --ly-h1: var(--t-h1); --ly-h1-xl: var(--t-h1); --ly-h1-col: var(--t-h1); --ly-h1-mega: var(--t-h1);
+  --ly-h1-word: var(--t-h1); --ly-h1-quiet: var(--t-h1); --ly-h1-side: var(--t-h1);
+  --ly-lead: 1.125rem;
+
+  --ease: var(--pt-ease);
+  --dur: 180ms;
+}
+@media (max-width: 639px) {
+  :root {
+    --t-h1: 2.25rem;
+    --t-h2: 1.75rem;
+    --t-h3: 1.125rem;
+    --t-h4: 1rem;
+    --t-body: .9375rem;
+    --t-small: .8125rem;
+    --t-label: .75rem;
+    --ly-lead: 1rem;
+  }
+}
+/* softer corners than the DBIM "sharp" set (system.css keys them off html[data-radius]) */
+html[data-radius] { --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-btn: 8px; }
+html[data-ground] { --ground-bg: var(--pt-sunk); --ground-surface: var(--pt-panel); --ground-ink: var(--pt-ink); --ground-muted: var(--pt-ink-2); --ground-accent: var(--pt-accent); }
+:root, .ground-base, .ground-surface {
+  --link: var(--pt-accent);
+  --link-visited: #3b4f86;
+  --link-hover: var(--pt-accent-hover);
+  --focus: var(--pt-accent);
+  --heading: var(--pt-ink);
+  --action-hover: var(--pt-accent-hover);
+  --secondary-hover: var(--pt-hover);
+  --line: var(--pt-line);
+  --line-strong: var(--pt-line-3);
+}
+
+/* ------------------------------------------------------------------ 2. base */
+html { background: var(--pt-bg); }
+body {
+  background: var(--pt-bg); color: var(--pt-ink);
+  font-family: var(--pt-sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+::selection { background: var(--pt-accent-tint); color: var(--pt-ink); }
+strong, b { font-weight: 600; }
+
+/* titles: serif, weight 400, ink (not navy); :where keeps them easy to override (the DMS screens do) */
+:where(h1, h2) { font-family: var(--pt-serif); font-weight: 400; letter-spacing: -0.01em; color: var(--pt-ink); }
+:where(h1) { line-height: 1.1; }
+:where(h2) { line-height: 1.1; }
+:where(h3, h4, h5, h6) { font-family: var(--pt-sans); font-weight: 500; letter-spacing: -0.005em; color: var(--pt-ink); }
+/* the portal sets many titles with the font shorthand: re-point those to the serif */
+main :is(h1, h2):not(.sr-only), .gp-banner h1, .gp-main h2, .card h2 {
+  font-family: var(--pt-serif) !important; font-weight: 400 !important; letter-spacing: -0.01em; color: var(--pt-ink);
+}
+main h1:not(.sr-only) { font-size: var(--t-h1); line-height: 1.1; padding-bottom: .04em; }
+main h2:not(.sr-only) { line-height: 1.1; }
+main :is(h3, h4) { font-weight: 500; }
+main h1 em, main h2 em { font-style: italic; }
+p, li, dd { color: inherit; }
+main p { color: var(--pt-ink-2); }
+main :is(.lead, .hero__lead, .gp-lead, .section-head p) { color: var(--pt-ink-2); font-size: var(--ly-lead); line-height: 1.6; }
+
+/* links: underline drawn quieter, thicker on hover */
+a:not([class]):where(:not(header *, .nav *)), .link, .t-link {
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: .22em;
+  transition: color var(--dur) var(--pt-ease), text-decoration-color var(--dur) var(--pt-ease);
+}
+a:not([class]):where(:not(header *, .nav *)):hover, .link:hover, .t-link:hover { text-decoration-color: currentColor; text-decoration-thickness: 1px; }
+.link { font-weight: 500; }
+
+:focus-visible { outline: 2px solid var(--pt-accent); outline-offset: 3px; border-radius: 6px; }
+
+/* ------------------------------------------------------------------ 3. buttons */
+.btn {
+  border-width: 1px; border-radius: var(--r-btn); font: 500 var(--t-body)/1.25 var(--pt-sans); letter-spacing: -0.005em;
+  transition: background-color var(--dur) var(--pt-ease), border-color var(--dur) var(--pt-ease), color var(--dur) var(--pt-ease), box-shadow var(--dur) var(--pt-ease), transform 120ms var(--pt-ease);
+}
+.btn:active:not(:disabled, [aria-disabled="true"]) { transform: translateY(1px); }
+.btn--primary { background: var(--pt-accent); border-color: var(--pt-accent); color: #fff; box-shadow: 0 1px 2px rgb(29 58 124 / .25), inset 0 1px 0 rgb(255 255 255 / .08); }
+.btn--primary:hover { background: var(--pt-accent-hover); border-color: var(--pt-accent-hover); color: #fff; }
+.btn--secondary { background: var(--pt-panel); color: var(--pt-ink); border-color: var(--pt-line-2); box-shadow: var(--pt-shadow); }
+.btn--secondary:hover, .btn--secondary:focus-visible { background: var(--pt-panel); color: var(--pt-ink); border-color: var(--pt-line-3); }
+.btn--secondary[aria-current] { background: var(--pt-sunk); }
+.btn--danger { color: var(--err); }
+.btn--xl, .btn--xl.btn--wide { font: 500 1.0625rem/1.25 var(--pt-sans); }
+.btn svg, .btn .ic { transition: transform var(--dur) var(--pt-ease); }
+.btn:hover svg:last-child:not(:first-child) { transform: translateX(2px); }
+
+/* fields */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea) {
+  border-color: var(--pt-line-3); border-radius: 8px; background: var(--pt-panel); color: var(--pt-ink); font-family: var(--pt-sans);
+  transition: border-color var(--dur) var(--pt-ease), box-shadow var(--dur) var(--pt-ease);
+}
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):hover { border-color: rgb(24 25 28 / .5); }
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):focus-visible {
+  outline: none; border-color: var(--pt-accent); box-shadow: 0 0 0 3px rgb(29 58 124 / .16);
+}
+
+/* ------------------------------------------------------------------ 4. cards, panels, tables */
+.card {
+  --c-border: var(--pt-line); --c-text: var(--pt-ink-2); --c-r: 14px;
+  background: var(--pt-panel); border-color: var(--pt-line); box-shadow: var(--pt-shadow);
+  transition: border-color 220ms var(--pt-ease), box-shadow 220ms var(--pt-ease), transform 220ms var(--pt-ease);
+}
+a.card:hover, .card:has(> a:first-child:hover), .card.is-link:hover, .card:is(:hover):has(a.card__link, .stretched) {
+  border-color: var(--pt-line-2); box-shadow: var(--pt-shadow-lift); transform: translateY(-2px);
+}
+.card h3, .card .card__title { font: 500 1.0625rem/1.35 var(--pt-sans); color: var(--pt-ink); letter-spacing: -0.01em; }
+.card :is(svg.ic, .card__icon svg) { color: var(--pt-accent); }
+.card__icon, .card .icon-tile { background: var(--pt-accent-soft); color: var(--pt-accent); border-radius: 10px; }
+.stat__value, .t-stat { font-family: var(--pt-serif); font-weight: 400; letter-spacing: -0.01em; color: var(--pt-ink); }
+.stat__label { color: var(--pt-ink-3); }
+
+table { border-color: var(--pt-line); }
+:is(table) th { font: 500 var(--t-label)/1.3 var(--pt-sans); color: var(--pt-ink-3); letter-spacing: 0; text-transform: none; background: var(--pt-sunk); }
+:is(table) :is(th, td) { border-color: var(--pt-line); }
+:is(table) tbody tr { transition: background-color var(--dur) var(--pt-ease); }
+:is(table) tbody tr:hover { background: var(--pt-hover); }
+.tbl-wrap { border-color: var(--pt-line); border-radius: 12px; background: var(--pt-panel); box-shadow: var(--pt-shadow); }
+
+/* dates and references in mono: the register signature */
+time, .date, .ref, .gov-footer__updated time, kbd, code { font-family: var(--pt-mono); font-feature-settings: "tnum"; letter-spacing: 0; }
+time { font-size: .94em; }
+kbd { padding: .1em .45em; border: 1px solid var(--pt-line-2); border-bottom-width: 2px; border-radius: 6px; background: var(--pt-panel); font-size: .8em; color: var(--pt-ink-2); }
+
+/* ------------------------------------------------------------------ 5. header */
+.gov-header { background: rgb(250 249 247 / .92); }
+@supports (backdrop-filter: blur(8px)) {
+  .gov-header { background: rgb(250 249 247 / .82); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); }
+}
+.gov-strip { background: transparent; border-bottom: 1px solid var(--pt-line); }
+.gov-strip, .gov-strip :is(a, button, span) { font-size: .8125rem; color: var(--pt-ink-2); }
+.gov-sep { background: var(--pt-line-2); }
+.gov-skip:hover, .gov-tool:hover, .gov-lang[open] > .gov-tool { background: var(--pt-hover); color: var(--pt-ink); }
+.gov-tool { color: var(--pt-ink-2); }
+.gov-lang__menu { border-color: var(--pt-line); border-radius: 12px; box-shadow: var(--pt-shadow-lift); }
+.gov-lang__menu a:hover { background: var(--pt-hover); color: var(--pt-ink); }
+.gov-id { background: transparent; }
+.gov-id :is(.gov-lockup__name, .gov-brand__name, [class*="__name"]) { font-family: var(--pt-sans); font-weight: 600; letter-spacing: .01em; color: var(--pt-ink); }
+.gov-id :is(.gov-lockup__tag, .gov-brand__tag, [class*="__tag"]) { font-family: var(--pt-serif); font-size: 1.0625rem; font-weight: 400; color: var(--pt-ink-3); letter-spacing: 0; }
+
+.gov-search { border: 1px solid var(--pt-line-2); border-bottom: 1px solid var(--pt-line-2); border-radius: 10px; background: var(--pt-panel); box-shadow: var(--pt-shadow); overflow: hidden; }
+.gov-search:hover { border-color: var(--pt-line-3); border-bottom-color: var(--pt-line-3); }
+.gov-search:focus-within { border-color: var(--pt-accent); box-shadow: 0 0 0 3px rgb(29 58 124 / .14); }
+.gov-search__ic { background: transparent; color: var(--pt-ink-3); border-radius: 0; }
+.gov-search input { font-family: var(--pt-sans); }
+.gov-search input:focus-visible { box-shadow: none; }
+.gov-search__go { background: var(--pt-graphite); color: #fff; font: 500 var(--t-small)/1 var(--pt-sans); border-radius: 0; }
+.gov-search__go:hover { background: #2a2b30; }
+.gov-iconbtn { border-color: var(--pt-line-2); color: var(--pt-ink); background: var(--pt-panel); border-radius: 10px; }
+.gov-iconbtn:hover, .gov-iconbtn[aria-expanded="true"] { background: var(--pt-sunk); border-color: var(--pt-line-3); }
+.gov-user__btn[aria-current] { background: var(--pt-sunk); }
+
+.gov-nav { background: transparent; border-top: 1px solid var(--pt-line); border-bottom: 1px solid var(--pt-line); }
+.gov-nav .nav__link { color: var(--pt-ink-2); font-weight: 500; transition: color var(--dur) var(--pt-ease); }
+.gov-nav .nav__link:hover { color: var(--pt-ink); }
+.gov-nav .nav__link::before { height: 1px; background: var(--pt-ink); }
+.gov-nav .nav__link[aria-current="page"] { font-weight: 500; color: var(--pt-ink); }
+.gov-nav .nav__link[aria-current="page"]::after { bottom: -1px; height: 2px; border-radius: 2px; background: var(--pt-accent); }
+.gov-nav .nav__menu { border-top: 1px solid var(--pt-line); border-bottom: 1px solid var(--pt-line); border-radius: 0 0 16px 16px; background: var(--pt-panel); box-shadow: var(--pt-shadow-lift); }
+@media (max-width: 1023px) {
+  .gov-header.gh-js .gov-id { border-bottom: 1px solid var(--pt-line); }
+  .gov-header.is-open .nav__item { border-bottom-color: var(--pt-line); }
+  .gov-header.is-open .nav__expand:hover, .gov-header.is-open .nav__expand[aria-expanded="true"] { background: var(--pt-sunk); }
+}
+
+/* ------------------------------------------------------------------ 6. inner-page head and breadcrumb */
+.gp-banner { background: transparent; border-bottom: 0; }
+.gp-banner h1, main > .crumbs + h1, main h1:not(.sr-only) { color: var(--pt-ink); }
+:is(.crumbs, .gp-banner .crumbs) { font: 400 var(--t-small)/1.4 var(--pt-sans); color: var(--pt-ink-3); }
+:is(.crumbs, .gp-banner) .crumbs__link { color: var(--pt-ink-3); font-weight: 400; text-decoration: none; transition: color var(--dur) var(--pt-ease); }
+:is(.crumbs, .gp-banner) .crumbs__link:hover { color: var(--pt-ink); text-decoration: underline; text-underline-offset: .2em; }
+:is(.crumbs, .gp-banner) [aria-current="page"] { color: var(--pt-ink); font-weight: 500; }
+.gp-toc { border: 1px solid var(--pt-line); border-left: 1px solid var(--pt-line); border-radius: 14px; background: var(--pt-panel); box-shadow: var(--pt-shadow); }
+.gp-toc__h { font: 500 var(--t-label)/1.4 var(--pt-sans) !important; color: var(--pt-ink-3) !important; }
+.gp-toc a { color: var(--pt-ink-2); font-weight: 400; }
+.gp-toc a:hover, .gp-toc a[aria-current] { color: var(--pt-ink); }
+.gp-main h3 { font: 500 var(--t-h3)/1.35 var(--pt-sans); color: var(--pt-ink); }
+.gp-main p, .gp-main li, .gp-main dd { color: var(--pt-ink-2); line-height: 1.7; }
+.gp-main li::marker { color: var(--pt-ink-3); }
+.gp-main a:not([class]) { color: var(--pt-accent); }
+.gp-table { border-radius: 12px; }
+
+/* ------------------------------------------------------------------ 7. footer: graphite, warm text */
+.gov-footer { background: var(--pt-graphite); color: #e9e7e2; }
+.gov-footer :is(h2, h3, .gov-footer__h) { font: 400 1.375rem/1.2 var(--pt-serif) !important; color: #fff !important; letter-spacing: 0; text-transform: none; }
+.gov-footer__list a, .gov-footer__small a { color: #d9d7d1; font-weight: 400; text-decoration-color: rgb(255 255 255 / .28); transition: color var(--dur) var(--pt-ease), text-decoration-color var(--dur) var(--pt-ease); }
+.gov-footer__list a:hover, .gov-footer__small a:hover { color: #fff; text-decoration-color: #fff; }
+.gov-footer__list a:visited, .gov-footer__small a:visited { color: #d9d7d1; }
+.gov-footer :is(p, small, .gov-footer__small) { color: #b9b7b1; }
+.gov-footer hr, .gov-footer [class*="__rule"], .gov-footer [class*="__bottom"] { border-color: rgb(255 255 255 / .1); }
+
+/* cookie banner and dialogs */
+.ck-banner { border: 1px solid var(--pt-line); border-radius: 16px; box-shadow: var(--pt-shadow-lift); background: var(--pt-panel); }
+.ck-banner__text p.ck-banner__h { font: 400 1.375rem/1.2 var(--pt-serif) !important; }
+.ck-banner__text a { color: var(--pt-accent); font-weight: 500; }
+.xl-dialog, .a11y-panel, dialog:not(.dms-sheet) { border: 1px solid var(--pt-line); border-radius: 16px; box-shadow: var(--pt-shadow-lift); }
+.xl-dialog::backdrop, dialog::backdrop { background: rgb(24 25 28 / .42); backdrop-filter: blur(2px); }
+.xl-dialog__h { font: 400 1.75rem/1.15 var(--pt-serif); color: var(--pt-ink); }
+
+/* ------------------------------------------------------------------ 8. home statement (word-highlight moment) */
+html .mo-wh .mo-w { color: #b9b8b3; transition: color 400ms var(--pt-ease); }
+html .mo-wh .mo-w.is-on { color: var(--pt-ink); }
+html .mo-wh strong .mo-w.is-on { color: var(--pt-accent); }
+@media (prefers-reduced-motion: reduce) { html .mo-wh .mo-w { color: var(--pt-ink); } }
+html[data-motion="off"] .mo-wh .mo-w { color: var(--pt-ink); }
+
+/* ------------------------------------------------------------------ 9. motion: sections fade and rise in once */
+@media (prefers-reduced-motion: no-preference) {
+  html.pt-reveal-on:not([data-motion="off"]) [data-pt-reveal] {
+    opacity: 0; transform: translateY(14px);
+    transition: opacity 640ms var(--pt-ease), transform 640ms var(--pt-ease);
+    transition-delay: calc(var(--pt-i, 0) * 70ms);
+  }
+  html.pt-reveal-on:not([data-motion="off"]) [data-pt-reveal].is-in { opacity: 1; transform: none; }
+  /* hero copy settles in on first paint */
+  @keyframes pt-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  html:not([data-motion="off"]) main > :first-child :is(h1, .gp-banner h1) { animation: pt-rise 700ms var(--pt-ease) both; }
+  html:not([data-motion="off"]) main > :first-child :is(h1 + p, .hero__lead, .gp-lead) { animation: pt-rise 700ms 90ms var(--pt-ease) both; }
+}
+
+/* ------------------------------------------------------------------ 10. accessibility modes win */
+html:is(.a11y-dark, .a11y-invert) .gov-header { backdrop-filter: none; -webkit-backdrop-filter: none; }
+@media (forced-colors: active) {
+  .gov-header { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  [data-pt-reveal] { opacity: 1 !important; transform: none !important; }
+}
+@media print {
+  [data-pt-reveal] { opacity: 1 !important; transform: none !important; }
+  .gov-footer { background: none; color: #000; }
+}
+
+/* footer labels are typed in capitals (DBIM wording): show them in sentence case in the serif */
+.gov-footer :is(h2, h3, .gov-footer__h) { text-transform: lowercase; }
+.gov-footer :is(h2, h3, .gov-footer__h)::first-letter { text-transform: uppercase; }
+.gov-footer__updated, .gov-footer__updated * { color: #b9b7b1; }
+.card h3 a, .card .card__title a, a.card h3 { color: var(--pt-ink); }
