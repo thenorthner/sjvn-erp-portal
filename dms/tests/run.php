@@ -2249,6 +2249,46 @@ test(38, 'Audit anchors: each verify run anchors the head outside the DB; the ne
     check($c === 2 && str_contains($o, 'unknown option'), 'an unknown option is refused', $o);
 });
 
+/* ══ 39. weekly review for the CISO (dms/cli/weekly_review.php) ═══════════════════════════════════════════ */
+test(39, 'Weekly review: approved break-glass (who, why, what was opened), Super Admin account and role actions; CSV with formula guard; mail only to DMS_CISO_EMAIL; audited', function () use ($RUN, $AUD0, $ROOT, $TMP, $USERS, $WS_FIN, $FIN_ROOT) {
+    global $ENV;
+    $run = static function (array $args, array $env = []) use ($ROOT, &$ENV): array {
+        $p = proc_open(array_merge([PHP_BINARY, "$ROOT/dms/cli/weekly_review.php"], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $env + $ENV);
+        $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        return [proc_close($p), $o];
+    };
+    // a break-glass window, approved by the second Super Admin, used once
+    q("UPDATE dms_break_glass SET expires_at = NOW() WHERE requester_id = ? AND status = 'approved' AND expires_at > NOW()", [$USERS['sa1']]);
+    q('UPDATE users SET created_at = NOW() - INTERVAL 30 DAY, role_changed_at = NULL WHERE id = ?', [$USERS['sa2']]);
+    $r = admin('sa1', 'bg_request', [], ['workspace_id' => $WS_FIN, 'reason' => "=HYPERLINK(\"x\") weekly review case WR-$RUN for the inquiry officer"]);
+    $bg = $r['json']['id'] ?? '';
+    expect(admin('sa2', 'bg_decide', [], ['id' => $bg, 'decision' => 'approve']), 200, 'break-glass approved');
+    api('sa1', 'list', ['folder_id' => $FIN_ROOT]);
+    q("UPDATE dms_break_glass SET expires_at = NOW() WHERE id = ?", [$bg]);
+    // a Super Admin role grant inside the period exists from the fixtures (sa1 gave pa the project admin role)
+
+    @unlink("$TMP/weekly.csv");
+    [$c, $o] = $run(['--days=1', "--csv=$TMP/weekly.csv"], ['DMS_CISO_EMAIL' => '']);
+    check($c === 0 && str_contains($o, 'DMS_CISO_EMAIL is not set') && str_contains($o, "WR-$RUN"), 'no address: printed', $o);
+    $line = array_values(array_filter(explode("\n", $o), static fn($l) => str_contains($l, "WR-$RUN")))[0] ?? '';
+    check(str_contains($line, 'approved emergency read access for') && str_contains($line, 'Used: list 1') && str_contains($line, 'IST'), 'the window: who approved, for whom, what was opened', $line);
+    check(preg_match('/Roles given or taken by Super Admins: [1-9]/', $o) && str_contains($o, 'gave a role to'), 'Super Admin role grants listed', mb_substr($o, 0, 400));
+    check(preg_match('/Account actions by Super Admins: [1-9]/', $o) && str_contains($o, 'made the account of'), 'account actions listed');
+    $csv = (string) @file_get_contents("$TMP/weekly.csv");
+    check((fileperms("$TMP/weekly.csv") & 0777) === 0600 && str_starts_with($csv, 'section,when_utc,by,what,where,detail') && str_contains($csv, 'Break-glass'), 'CSV written, 0600');
+    $rows = array_map('str_getcsv', array_filter(explode("\n", $csv)));
+    $bgRow = array_values(array_filter($rows, static fn($x) => ($x[0] ?? '') === 'Break-glass' && str_contains($x[5] ?? '', "WR-$RUN")))[0] ?? [];
+    check(!preg_match('/^[=+\-@]/', $bgRow[5] ?? '=') , 'no CSV cell starts like a formula', $bgRow[5] ?? null);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'weekly_review' AND result = 'success'", [$AUD0]) >= 1, 'the run is audited');
+
+    [$c, $o] = $run(['--days=1', '--dry-run'], ['DMS_CISO_EMAIL' => 'ciso@sjvn.test, not-an-address']);
+    check($c === 0 && str_contains($o, 'Would send to ciso@sjvn.test:') && !str_contains($o, 'not-an-address'), 'dry run: shows where it would go, bad addresses dropped', mb_substr($o, 0, 200));
+    [$c] = $run(['--csv=' . "$TMP/weekly.csv"], ['DMS_CISO_EMAIL' => '']);
+    check($c === 2, 'an existing CSV file is never overwritten');
+    [$c, $o] = $run(['--days=0']);
+    check($c === 2 && str_contains($o, 'unknown or bad option'), 'bad options refused', $o);
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

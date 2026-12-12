@@ -667,6 +667,16 @@ The hash chain (D12) shows a row edited or removed in the middle, but not rows c
 - **Audit log → Check integrity** also shows whether the log matches the last anchor, or that none has been written yet. The web only reads the anchor file, never writes it.
 - `--no-anchor` skips the anchor (for a restore drill on a copy). Unknown options are refused.
 
+### 6.17 Weekly review for the CISO
+
+`php dms/cli/weekly_review.php` (cron, Monday morning) lists what the most powerful people did in the last `--days` (default 7), for a second pair of eyes:
+
+- **Break-glass:** every window approved: who asked, who approved, the reason, until when, and what the requester opened in that workspace during the window (list, search, view, preview, download, compare, by count). Break-glass times (server local time) are converted to UTC before they are matched with the audit log.
+- **Accounts:** every account made, imported, changed (with the role change), switched off or on, deleted, or 2FA reset (only Super Admins can do these), with a count of accounts made Super Admin.
+- **Roles:** every workspace or project role a Super Admin gave or took away.
+
+It is mailed to `DMS_CISO_EMAIL` (comma separated; invalid addresses dropped) through the portal mailer. Without that setting, or with `--dry-run`, it is printed. `--csv=FILE` writes the same rows to a new 0600 file (never overwrites; cells that a spreadsheet would run as a formula are prefixed with `'`). Each real run is audited `weekly_review` (who it went to, failures). Exit 1 if a mail could not be sent.
+
 ## 7. Upload pipeline
 
 ```mermaid
@@ -931,6 +941,7 @@ Built (CLI only, each refuses a web request and takes a `GET_LOCK` so only one c
 | HR/ERP sync | `php dms/cli/erp_sync.php [--dry-run] <hr_export.csv>` | Nightly | **Stub** reading a CSV (`employee_id,status,department,project_code`). Leavers: all DMS roles, user ACLs and locks removed (`erp_separation`). Movers: workspace roles that no longer match removed (`erp_transfer`); new access never granted automatically, Dept Admins of the new workspace notified |
 | Email and scanner intake | `php dms/cli/intake.php [--quiet]` | Every minute | Reads the intake Maildir and the active scanners' drop folders and stores what arrived through `dms_ingest()` (6.13). Exit 2 if another run is still working |
 | Key check | `php dms/cli/keys.php status` | Daily | Shows the active key and how many files each key wraps, and wraps and unwraps a test key with the active key. Exit 1 if the active key does not work (cron mails on failure), so a Vault outage is seen before uploads fail (6.14) |
+| Weekly review | `php dms/cli/weekly_review.php --quiet [--csv=FILE]` | Weekly (Monday 08:00 IST) | Mails the CISO (`DMS_CISO_EMAIL`) every approved break-glass window with what was opened in it, and every account and role action by a Super Admin (6.17) |
 | Expiry reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]` | Daily (06:30 IST) | Notifies owners and Dept Admins at 30 days, 7 days and on expiry of contracts, bank guarantees and certificates, once per step per date (6.4) |
 | ClamAV signatures | `freshclam` | Hourly | — |
 
@@ -944,13 +955,8 @@ Example crontab for the PHP-FPM user (replace `/srv/sjvn` with the install folde
 0 23 * * *   cd /srv/sjvn && php dms/cli/erp_sync.php /srv/hr-feed/hr_export.csv
 30 6 * * *   cd /srv/sjvn && php dms/cli/expiry_reminders.php --quiet
 * * * * *    cd /srv/sjvn && php dms/cli/intake.php --quiet
+0 8 * * 1    cd /srv/sjvn && php dms/cli/weekly_review.php --quiet
 ```
-
-Not built yet [Phase 2]:
-
-| Job | Frequency | What |
-|---|---|---|
-| Break-glass and admin-grant review | Weekly | Report every approved break-glass window and every `user_create` + `role_grant` by a Super Admin to the CISO |
 
 ### 11.4 Key rotation plan
 
