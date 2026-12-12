@@ -328,6 +328,11 @@ $reqMark = '<abbr class="req" title="' . $lx('form.required', 'required') . '">*
         <button class="btn btn--primary" type="submit" name="login"><?= icon('arrow-right') ?><span><?= $lx('login.submit', 'Sign in to ERP') ?></span></button>
       </form>
 
+      <?php if (PHP_SAPI === 'cli-server' && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) && empty($_SERVER['HTTP_X_FORWARDED_FOR']) && is_file(__DIR__ . '/demo_login.php')): ?>
+      <!-- DEV ONLY: renders only under php -S from this machine; remove with demo_login.php before deploy -->
+      <a class="btn btn--secondary" href="demo_login.php" style="margin-top:12px;width:100%;justify-content:center">Demo login (dev only)</a>
+      <?php endif; ?>
+
       <p class="auth__help"><?= icon('circle-question-mark') ?><span><?= $lx('login.help_a', 'Trouble signing in?') ?> <a href="contact.php"><?= $lx('nav.contact', 'Contact Us') ?></a> <?= $lx('login.help_b', 'or read the') ?> <a href="help.php"><?= $lx('footer.help', 'Help') ?></a> <?= $lx('login.help_c', 'page.') ?></span></p>
 
 <?php elseif ($panel === 'verify'): ?>

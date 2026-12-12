@@ -14,7 +14,7 @@ $pdfs = [
     'flcm' => 'pdf/FLCM',
     'sd' => 'pdf/USER MANUAL VERSION 4',
     'legal' => 'pdf/TCS Tech Proposal_Odisha GRIDCO MBC (2)',
-    'mdcc' => 'pdf/TCS Tech Proposal_Odisha GRIDCO MBC (2)',
+    'mdcc' => '',   /* no MDCC manual yet: this used to point at the Litigation (legal) PDF; shows "File missing" until the real one is added */
     'primavera' => 'pdf/FS_TS template',
     'csi' => 'pdf/customer satisfaction index',
 

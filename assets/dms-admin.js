@@ -320,6 +320,16 @@
       table);
   }
 
+  /* Dept Admins are appointed only by a Project Admin of the project (grant_role enforces it), never by a Super Admin
+     as such, so the UI says who the next step belongs to instead of offering a button that is always refused. */
+  function nextStepAfterDept(p) {
+    if (!p || p.can_appoint) return 'Next, give it a Department Admin.';
+    const pas = p.project_admins || [];
+    return pas.length
+      ? `Next, a Project Admin of ${p.code} (${pas.map(person).join(', ')}) appoints its Department Admin.`
+      : `Next, give ${p.code} a Project Admin: they appoint the Department Admins.`;
+  }
+
   function wsRow(p, w) {
     const archived = w.status !== 'active';
     const das = w.dept_admins || [];
@@ -331,11 +341,11 @@
       el('td', { class: 'num', text: String(num(w.members)) }),
       el('td', null, das.length
         ? el('ul', { class: 'dms-people', role: 'list' }, das.map(a => el('li', null, el('span', { text: person(a) }), revokeBtn(a.id, `${person(a)} as Department Admin of ${label}`))))
-        : el('span', { class: 'dms-muted', text: 'None: add one' })),
+        : el('span', { class: 'dms-muted', text: p.can_appoint ? 'None: add one' : ((p.project_admins || []).length ? 'None yet: a Project Admin adds one' : 'None yet: needs a Project Admin first') })),
       el('td', null, el('span', { class: 'dms-tag' + (archived ? ' dms-tag--muted' : ' dms-tag--ok'), text: archived ? 'Archived' : 'Active' })),
       el('td', null, el('div', { class: 'row-actions' },
         el('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Edit ${label}`, text: 'Edit', onclick: () => go('workspace', 'edit', { id: w.id }) }),
-        el('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Add a Department Admin to ${label}`, text: 'Add Dept Admin', onclick: () => go('roles', null, { role: 'dept_admin', wsId: w.id }) }))));
+        p.can_appoint ? el('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Add a Department Admin to ${label}`, text: 'Add Dept Admin', onclick: () => go('roles', null, { role: 'dept_admin', wsId: w.id }) }) : null)));
   }
 
   function revokeBtn(id, what) {
@@ -374,11 +384,13 @@
     const pOpts = ps.map(p => ({ value: p.id, text: `${p.code}: ${p.name}${p.status !== 'active' ? ' (closed)' : ''}` }));
     fillSelect($('wf-project'), '(Choose a project)', [{ options: pOpts }]);
     fillSelect($('rf-project'), '(Choose a project)', [{ options: pOpts }]);
-    const wsGroups = ps.filter(p => (p.workspaces || []).length).map(p => ({
+    const groupsOf = list => list.filter(p => (p.workspaces || []).length).map(p => ({
       label: `${p.code}: ${p.name}`,
       options: p.workspaces.map(w => ({ value: w.id, text: `${p.code} / ${w.department}${w.status !== 'active' ? ' (archived)' : ''}` }))
     }));
-    fillSelect($('rf-ws'), '(Choose a department)', wsGroups);
+    const wsGroups = groupsOf(ps);
+    // only departments whose Dept Admin this person may appoint (Project Admin of that project)
+    fillSelect($('rf-ws'), '(Choose a department)', groupsOf(ps.filter(p => p.can_appoint)));
     fillSelect($('bf-ws'), '(Choose a department)', wsGroups);
     const dl = $('wf-dept-list');
     if (dl) clear(dl).append(...(state.data.departments || []).map(d => el('option', { value: d })));
@@ -545,7 +557,7 @@
       const p = findProject($('wf-project').value);
       const dept = $('wf-dept').value.trim();
       await api('create_workspace', { project_id: $('wf-project').value, department: dept, quota_gb: num(q.value) });
-      await done(`${p ? p.code + ' / ' : ''}${dept} created with its standard folders. Next, give it a Department Admin.`);
+      await done(`${p ? p.code + ' / ' : ''}${dept} created with its standard folders. ${nextStepAfterDept(p)}`);
       return;
     }
     const f = findWs($('wf-id').value);
@@ -576,6 +588,9 @@
     ps.required = role === 'project_admin';
     const first = ps.options[0];
     if (first) first.textContent = role === 'auditor' ? 'Whole organisation (every project)' : '(Choose a project)';
+    const wsSel = $('rf-ws'), wsFirst = wsSel.options[0];
+    if (wsFirst) wsFirst.textContent = wsSel.options.length > 1 ? '(Choose a department)'
+      : '(None: only a Project Admin of the project can appoint its Department Admin)';
   }
 
   function prepRoles(opts) {

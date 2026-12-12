@@ -74,7 +74,8 @@ try {
                                                   WHERE r.role = 'dept_admin' AND r.workspace_id = '" . $conn->real_escape_string($w['id']) . "'")->fetch_all(MYSQLI_ASSOC);
             }
             unset($w);
-            $out[] = $p + ['workspaces' => $ws, 'project_admins' => $admins,
+            // the same test grant_role applies to dept_admin: only a real Project Admin of this project may appoint one
+            $out[] = $p + ['workspaces' => $ws, 'project_admins' => $admins, 'can_appoint' => dms_is_project_admin($u, $p['id']),
                            'allocated_bytes' => array_sum(array_map('intval', array_column($ws, 'quota_bytes'))),
                            'used_bytes' => array_sum(array_map('intval', array_column($ws, 'used_bytes')))];
         }
