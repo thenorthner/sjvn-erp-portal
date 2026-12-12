@@ -162,6 +162,25 @@
 .page-dms .dms-chip--lock { color: var(--d-accent); background: var(--d-accent-soft); box-shadow: inset 0 0 0 1px rgb(29 58 124 / .12); }
 .page-dms .dms-chip--warn { color: #7a4a00; background: #fff4d6; box-shadow: inset 0 0 0 1px rgb(199 134 28 / .35); }
 /* document numbers (dms/lib/doctypes.php) */
+.page-dms .dms-links { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.page-dms .dms-link { display: grid; grid-template-columns: minmax(96px, auto) 1fr auto; align-items: start; gap: 4px 12px;
+  border: 1px solid var(--d-line); border-radius: var(--d-r-card); padding: 8px 12px; }
+.page-dms .dms-link__kind { font-size: 13px; color: var(--d-ink-2); padding-top: 2px; }
+.page-dms .dms-link__main { min-width: 0; }
+.page-dms .dms-link__name { all: unset; cursor: pointer; color: var(--d-accent); font-weight: 600; overflow-wrap: anywhere; }
+.page-dms button.dms-link__name:hover { text-decoration: underline; }
+.page-dms button.dms-link__name:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; border-radius: 2px; }
+.page-dms .dms-link__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; color: var(--d-ink-2); margin-top: 2px; }
+.page-dms .dms-link__num { font-family: var(--d-mono); font-size: 12px; }
+.page-dms .dms-link__note { margin: 4px 0 0; font-size: 13px; }
+.page-dms .dms-link-results { border: 1px solid var(--d-line); border-radius: var(--d-r-card); padding: 4px 0; margin: 0 0 8px; max-height: 280px; overflow: auto; }
+.page-dms .dms-link-results[hidden] { display: none; }
+.page-dms .dms-link-opt { display: flex; gap: 10px; align-items: flex-start; padding: 6px 12px; }
+.page-dms .dms-link-opt:hover { background: var(--d-hover); }
+.page-dms .dms-link-opt input { margin-top: 4px; accent-color: var(--d-accent); }
+.page-dms .dms-link-opt label { display: grid; cursor: pointer; min-width: 0; }
+.page-dms .dms-link-opt .dms-link__name { color: var(--d-ink); }
+@media (max-width: 560px) { .page-dms .dms-link { grid-template-columns: 1fr auto; } .page-dms .dms-link__kind { grid-column: 1 / -1; } }
 .page-dms .dms-cmts { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 12px; }
 .page-dms .dms-cmt { border: 1px solid var(--d-line); border-radius: var(--d-r-card); padding: 10px 14px; }
 .page-dms .dms-cmt.is-gone { background: var(--d-sunk); }

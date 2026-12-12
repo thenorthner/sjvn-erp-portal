@@ -23,6 +23,24 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* related files (dms/lib/links.php) */
+    'Related files': 'संबंधित फ़ाइलें', 'No related files.': 'कोई संबंधित फ़ाइल नहीं।', 'Link a related file': 'संबंधित फ़ाइल जोड़ें',
+    'Related to': 'संबंधित', 'Replaces': 'इसकी जगह लेती है', 'Replaced by': 'इससे बदली गई', 'Amends': 'संशोधित करती है', 'Amended by': 'इससे संशोधित',
+    'Reply to': 'उत्तर है', 'Replied to by': 'इसका उत्तर', 'Attachment of': 'संलग्नक है', 'Has attachment': 'संलग्नक',
+    'This file': 'यह फ़ाइल', 'is related to': 'संबंधित है', 'replaces': 'की जगह लेती है', 'amends': 'को संशोधित करती है',
+    'is a reply to': 'का उत्तर है', 'is an attachment of': 'का संलग्नक है',
+    'Find the other file': 'दूसरी फ़ाइल खोजें',
+    'Type at least 2 letters of its name, number or title. Only files you can see are listed.': 'उसके नाम, नंबर या शीर्षक के कम से कम 2 अक्षर लिखें। केवल वे फ़ाइलें दिखेंगी जिन्हें आप देख सकते हैं।',
+    'Matching files': 'मिलती फ़ाइलें', 'Note (optional)': 'टिप्पणी (वैकल्पिक)', 'Link': 'जोड़ें', 'No files match.': 'कोई फ़ाइल नहीं मिली।',
+    '1 file found.': '1 फ़ाइल मिली।', 'Choose the other file first.': 'पहले दूसरी फ़ाइल चुनें।',
+    'Remove this link?': 'यह लिंक हटाएँ?', 'Both files stay as they are; only the link between them is removed.': 'दोनों फ़ाइलें जैसी हैं वैसी रहेंगी; केवल उनके बीच का लिंक हटेगा।',
+    'Remove link': 'लिंक हटाएँ', 'Link removed.': 'लिंक हटाया गया।',
+    'These two files are already linked. Remove that link first to change it.': 'ये दोनों फ़ाइलें पहले से जुड़ी हैं। बदलने के लिए पहले वह लिंक हटाएँ।',
+    'A file cannot be linked to itself.': 'फ़ाइल को स्वयं से नहीं जोड़ा जा सकता।', 'The other file was not found.': 'दूसरी फ़ाइल नहीं मिली।',
+    'That link was not found.': 'वह लिंक नहीं मिला।', 'Choose how the files are related.': 'चुनें कि फ़ाइलें कैसे संबंधित हैं।',
+    'You cannot change the details of this file, so you cannot link it.': 'आप इस फ़ाइल का विवरण नहीं बदल सकते, इसलिए इसे जोड़ नहीं सकते।',
+    'You cannot change the details of either file, so you cannot remove this link.': 'आप किसी भी फ़ाइल का विवरण नहीं बदल सकते, इसलिए यह लिंक नहीं हटा सकते।',
+    'The note can be at most 200 characters.': 'टिप्पणी अधिकतम 200 अक्षरों की हो सकती है।',
     /* comments and @mentions (dms/lib/comments.php) */
     'Comments': 'टिप्पणियाँ', 'No comments yet.': 'अभी कोई टिप्पणी नहीं।', 'Add a comment': 'टिप्पणी जोड़ें', 'Add comment': 'टिप्पणी जोड़ें',
     'Type @ and a name to mention someone who can open this file. They get a notification.': 'किसी का उल्लेख करने के लिए @ और नाम लिखें; केवल वे लोग जो यह फ़ाइल खोल सकते हैं। उन्हें सूचना मिलेगी।',
@@ -653,6 +671,11 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* related files */
+    [/^Linked to "(.+)"\.$/, '"$1" से जोड़ा गया।'],
+    [/^(\d+) files found\.$/, '$1 फ़ाइलें मिलीं।'],
+    [/^Remove the link to (.+)$/, '$1 का लिंक हटाएँ'],
+    [/^In ([A-Z0-9][A-Z0-9_-]* \/ .+)$/, '$1 में'],
     /* comments */
     [/^(.+?) mentioned you on "(.+?)": ([\s\S]*)$/, '$1 ने "$2" पर आपका उल्लेख किया: $3'],
     [/^(.+?) commented on your file "(.+?)": ([\s\S]*)$/, '$1 ने आपकी फ़ाइल "$2" पर टिप्पणी की: $3'],

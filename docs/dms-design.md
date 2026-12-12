@@ -34,6 +34,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/017_dms_renditions.sql`, `dms/lib/rendition.php` | Office and text previews: DOCX, XLSX, PPTX, TXT and CSV converted to an encrypted PDF copy with LibreOffice on first preview; also feeds the watermarked viewer (section 6.6) |
 | `dms/lib/bulk.php` | Several files at once: classification per file and ZIP download (section 6.7). Moving and deleting several files reuse `move_doc` / `delete_doc` per file |
 | `sql/018_dms_comments.sql`, `dms/lib/comments.php` | Comments on documents with @mentions; notifications that open the file (section 6.8) |
+| `sql/019_dms_links.sql`, `dms/lib/links.php` | Related files: links between documents and what they mean (section 6.9) |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -413,6 +414,9 @@ Common rules for both endpoints:
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
 | `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `links` | GET | VIEW | `id`: the file's links that the person can see (both files), newest first; `can_add` (6.9) |
+| `link_add` | POST | EDIT_METADATA here, VIEW there | `id`, `target_id`, `kind` (`related`, `supersedes`, `amends`, `replies_to`, `attachment_of`), `note` (≤ 200) |
+| `link_remove` | POST | sees both, EDIT_METADATA on either | `id`, `link_id` |
 | `comments` | GET | open the content | `id`: the file's comments, oldest first; a removed one has no text (6.8) |
 | `comment_people` | GET | open the content | `id`: members who can open this file, for @mentions |
 | `comment_add` | POST | open the content | `id`, `body` (≤ 2,000 characters), `mentions` (≤ 10 user ids): kept only for people who can open the file and are named in the text |
@@ -553,6 +557,16 @@ The file panel has a Comments section: who wrote what, when and on which version
 - **Removal:** by the writer or the Dept Admin. The row stays (`deleted_at`, `deleted_by`) and the text is no longer sent. The section shows "Comment removed by … on …".
 - **Audit:** `comment` (with who was mentioned) and `comment_delete` (success or denied). Comments go with the file when it is purged.
 - Comments are stored in the database in plain text, like file names and details. Unlike file content, they are not encrypted at rest.
+
+### 6.9 Related files
+
+The file panel has a Related files section. Each link says what it means, read from this file: Related to, Replaces / Replaced by, Amends / Amended by, Reply to / Replied to by, Attachment of / Has attachment. It also shows the other file's number, its classification, its workspace when that is another one, and an optional note. Clicking the name opens that file. "Link a related file" opens a small dialog: choose what this file is to the other one, find the other file with the normal search, add a note if needed.
+
+- **Who sees a link:** only someone who can see **both** files. The other file is checked quietly: no "denied" audit rows and no alerts, because the person did not ask for it. A link to a file they cannot see is left out and not counted, so it never reveals that the file exists. A link to a file in the recycle bin is hidden until the file is restored.
+- **Who adds one:** someone who can edit this file's details and can see the other file, in a workspace that is not read-only. The other file may be in another department the person can see. Its own members see the link only if they can also see this file. Trying to link to a file one cannot see gets "not found" and is audited as denied.
+- **One link per pair,** whichever way round (`pair_a`/`pair_b`, the smaller id first). To change what a link means, remove it and add it again. At most 50 links per file. A file cannot be linked to itself.
+- **Who removes one:** someone who sees both files and can edit the details of either. Both files stay as they are.
+- **Audit:** `link` and `unlink`, on both files. Links go with a file when it is purged (`ON DELETE CASCADE`).
 ---
 
 ## 7. Upload pipeline
@@ -706,7 +720,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **28 / 28 tests pass, 627 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **29 / 29 tests pass, 656 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -742,6 +756,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 26 | Office previews: with the converter off a docx is not previewable (`415`); with LibreOffice the first preview converts, the PDF holds the text, the stored copy is encrypted with size and hash recorded, the second preview reuses it, both are audited as a PDF copy; another department `404`; download still gives the original; a Restricted docx: the viewer cannot preview it but gets a page count and a watermarked PNG; a file LibreOffice cannot load → `422`, recorded, not converted again; a new version gets its own copy; purge shreds every copy (27 checks) | 6.6 |
 | 27 | Bulk: classification per file (another department refused without its name and audited; a contributor cannot lower; unchanged reported; a viewer changes nothing; over 100 files, unknown value, missing CSRF refused); ZIP: valid, original contents, repeated names get (2), one audit row per file; a file of another department or a Restricted file for a viewer → nothing sent, the Dept Admin may; GET, missing CSRF, over 50 files, over the size cap and over the rate limit refused with no download rows; a tampered file → clean `500` with no ZIP bytes (29 checks) | 6.7 |
 | 28 | Comments: a viewer reads and writes, another department gets 404; the people to mention leave out oneself, other departments and IT; a mention is kept only for such people named in the text, with a notification carrying the file; the owner is told once; text stored plain and cleaned; empty, over 2,000 characters, over 10 mentions, missing CSRF and GET refused; removal by someone else refused and audited, by the writer or the Dept Admin allowed, the row kept and its text no longer sent; Restricted: readable with the watermarked viewer, `403` and not mentionable with details only (32 checks) | 6.8 |
+| 29 | Related files: a link is seen from both files and the way round; a viewer cannot add or remove; the same pair the other way, a file to itself, an unknown kind, a long note, missing CSRF and GET are refused; another department cannot list; linking to a file one cannot see is 404 and audited; across departments each side sees the link only if it sees both files, with no "denied" rows; the recycle bin hides a link and restoring brings it back; removal by someone who can edit either file; audited on both files; links go with a purged file (29 checks) | 6.9 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 

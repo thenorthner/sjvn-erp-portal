@@ -10,9 +10,9 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
-const DMS_POST_ACTIONS = ['comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+const DMS_POST_ACTIONS = ['link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -133,6 +133,23 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── related documents (dms/lib/links.php) ── */
+    case 'links':
+    case 'link_add':
+    case 'link_remove': {
+        if (!dms_links_available()) dms_json(['error' => 'Related files are not set up yet (run sql/019_dms_links.sql).'], 503);
+        $d = dms_doc_for($u, $action === 'links' ? $str('id') : (string) ($in['id'] ?? ''), DMS_P_VIEW);
+        if ($action === 'links') dms_json(['links' => dms_link_list($u, $d), 'can_add' => (bool) ($d['perms'] & DMS_P_EDIT_METADATA), 'max' => DMS_LINK_MAX]);
+        if ($action === 'link_add') {
+            [$id, $err] = dms_link_add($u, $d, (string) ($in['target_id'] ?? ''), (string) ($in['kind'] ?? 'related'), (string) ($in['note'] ?? ''));
+            if ($err) dms_json(['error' => $err[0]], $err[1]);
+            dms_json(['id' => $id]);
+        }
+        $err = dms_link_remove($u, $d, (int) ($in['link_id'] ?? 0));
+        if ($err) dms_json(['error' => $err[0]], $err[1]);
+        dms_json(['ok' => true]);
     }
 
     /* ── comments and @mentions (dms/lib/comments.php) ── */

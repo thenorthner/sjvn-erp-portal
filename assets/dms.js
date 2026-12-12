@@ -962,6 +962,7 @@
 
     // metadata
     body.appendChild(metaSection(doc, has(p, 'EDIT_METADATA')));
+    body.appendChild(linksSection(doc));
 
     // versions
     var vs = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-ver-h' }, el('h3', { id: 'dms-ver-h', class: 'dms-sub-h', text: 'Versions' }));
@@ -1801,6 +1802,105 @@
       }).catch(function (ex) { if (!(ex && ex.sessionEnded)) status.textContent = ex.message; });
     });
     body.appendChild(form);
+  }
+
+  /* ── related files (dms/lib/links.php) ──────────────────────────── */
+  var LINK_LABEL = {
+    related: ['Related to', 'Related to'], supersedes: ['Replaces', 'Replaced by'], amends: ['Amends', 'Amended by'],
+    replies_to: ['Reply to', 'Replied to by'], attachment_of: ['Attachment of', 'Has attachment']
+  };
+  function openLinked(o) {
+    if (state.ws && o.workspace_id === state.ws.id) { openDoc(o.id); return; }
+    $('dms-doc').close();
+    go({ ws: o.workspace_id, f: o.folder_id, v: 'files', d: o.id });
+  }
+  function linksSection(doc) {
+    var sec = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-link-sh' }, el('h3', { id: 'dms-link-sh', class: 'dms-sub-h', text: 'Related files' }));
+    var list = el('ul', { class: 'dms-links', role: 'list' });
+    var note = el('p', { class: 'form__note', text: 'Loading…' });
+    sec.append(note, list);
+    var addBtn = null;
+    function load() {
+      return api('links', { id: doc.id }).then(function (r) {
+        var ls = r.links || [];
+        clear(list);
+        note.textContent = ls.length ? '' : 'No related files.';
+        note.hidden = ls.length > 0;
+        ls.forEach(function (l) {
+          var o = l.doc, num = o.auto_number || o.doc_number;
+          var li = el('li', { class: 'dms-link' },
+            el('span', { class: 'dms-link__kind', text: LINK_LABEL[l.kind] ? LINK_LABEL[l.kind][l.direction === 'out' ? 0 : 1] : l.kind }),
+            el('div', { class: 'dms-link__main' },
+              el('button', { type: 'button', class: 'dms-link__name', 'data-no-i18n': '', text: o.name, onclick: function () { openLinked(o); } }),
+              el('span', { class: 'dms-link__meta' },
+                num ? el('span', { class: 'dms-link__num', 'data-no-i18n': '', text: num }) : null,
+                o.workspace ? el('span', { text: 'In ' + o.workspace }) : null,
+                classBadge(o.classification)),
+              l.note ? el('p', { class: 'dms-link__note', 'data-no-i18n': '', text: l.note }) : null),
+            l.can_remove ? el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () {
+              confirmBox('Remove this link?', 'Both files stay as they are; only the link between them is removed.', 'Remove link', true).then(function (ok) {
+                if (ok) post('link_remove', { id: doc.id, link_id: l.id }).then(function () { flash('Link removed.'); load(); }).catch(fail);
+              });
+            } }, el('span', { 'aria-hidden': 'true', text: 'Remove' }), el('span', { class: 'sr-only', text: 'Remove the link to ' + o.name })) : null);
+          list.appendChild(li);
+        });
+        if (r.can_add && !(state.ws && state.ws.read_only) && !addBtn) {
+          addBtn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Link a related file', onclick: function () { linkPicker(doc, load); } });
+          sec.appendChild(addBtn);
+        }
+      });
+    }
+    load().catch(function (e) { if (e && e.sessionEnded) return; note.textContent = e.message; });
+    return sec;
+  }
+  var linkSeq = 0;
+  function linkPicker(doc, reload) {
+    var d = $('dms-link-d'), q = $('dms-link-q'), box = $('dms-link-results'), out = $('dms-link-list'), st = $('dms-link-status');
+    var chosen = null, timer = null, seq = ++linkSeq;
+    $('dms-link-kind').value = 'related';
+    $('dms-link-note').value = '';
+    q.value = '';
+    box.hidden = true; clear(out); st.textContent = '';
+    function find() {
+      var text = q.value.trim(), mine = ++linkSeq;
+      seq = mine;
+      chosen = null;
+      if (text.length < 2) { box.hidden = true; clear(out); st.textContent = ''; return; }
+      st.textContent = 'Searching…';
+      api('search', { q: text }).then(function (r) {
+        if (seq !== mine) return;
+        var rs = (r.results || []).filter(function (x) { return x.id !== doc.id; }).slice(0, 12);
+        clear(out);
+        box.hidden = !rs.length;
+        st.textContent = rs.length ? (rs.length === 1 ? '1 file found.' : rs.length + ' files found.') : 'No files match.';
+        rs.forEach(function (x, i) {
+          var id = 'dms-link-r-' + i;
+          var rb = el('input', { type: 'radio', name: 'dms-link-pick', id: id, value: x.id });
+          rb.addEventListener('change', function () { chosen = x; });
+          out.appendChild(el('div', { class: 'dms-link-opt' }, rb,
+            el('label', { for: id },
+              el('span', { class: 'dms-link__name', 'data-no-i18n': '', text: x.name }),
+              el('span', { class: 'dms-link__meta' },
+                x.doc_number ? el('span', { class: 'dms-link__num', 'data-no-i18n': '', text: x.doc_number }) : null,
+                el('span', { 'data-no-i18n': '', text: x.workspace + ' · ' + x.folder_name })))));
+        });
+      }).catch(function (e) { if (seq === mine) st.textContent = (e && e.message) || ''; });
+    }
+    q.oninput = function () { clearTimeout(timer); timer = setTimeout(find, 250); };
+    q.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); find(); } };
+    $('dms-link-form').onsubmit = function (e) {
+      e.preventDefault();
+      if (!chosen) { st.textContent = 'Choose the other file first.'; q.focus(); return; }
+      var ok = $('dms-link-ok');
+      ok.disabled = true;
+      post('link_add', { id: doc.id, target_id: chosen.id, kind: $('dms-link-kind').value, note: $('dms-link-note').value }).then(function () {
+        d.close();
+        flash('Linked to "' + chosen.name + '".');
+        return reload();
+      }).catch(fail).then(function () { ok.disabled = false; });
+    };
+    openDialog(d);
+    $('dms-link-kind').focus();
   }
 
   /* ── comments and @mentions (dms/lib/comments.php) ─────────────── */

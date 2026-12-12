@@ -1472,6 +1472,69 @@ test(28, 'Comments: only people who can open the file read and write them; menti
     check(!in_array($USERS['fin_view'], $pp, true) && !in_array($USERS['fin_con'], $pp, true), 'and such people cannot be mentioned', $pp);
 });
 
+/* ══ 29. related documents (dms/lib/links.php) ═══════════════════════════════════════════════════════════════ */
+$LK = [];
+foreach (['A', 'B', 'C'] as $k) $LK[$k] = $fx(upload('fin_con', $FIN_ROOT, "Link-$k-$RUN.pdf", pdf("link $k $RUN")), "link doc $k")['document_id'];
+$LK['H'] = $fx(upload('hr_mem', $HR_ROOT, "Link-HR-$RUN.pdf", pdf("link hr $RUN")), 'link HR doc')['document_id'];
+
+test(29, 'Related files: linking needs edit rights here and sight of the other file; a link shows only to people who see both files, quietly; one link per pair; removal and audit', function () use ($LK, $RUN, $AUD0) {
+    $links = static fn(string $who, string $id) => api($who, 'links', ['id' => $id])['json']['links'] ?? null;
+
+    $r = post('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['B'], 'kind' => 'supersedes', 'note' => "  replaces\tthe draft  "]);
+    expect($r, 200, 'contributor links A → B (replaces)');
+    $l = $links('fin_view', $LK['A']);
+    check(count($l ?? []) === 1 && $l[0]['kind'] === 'supersedes' && $l[0]['direction'] === 'out' && $l[0]['doc']['id'] === $LK['B']
+        && $l[0]['note'] === 'replaces the draft' && $l[0]['can_remove'] === false && $l[0]['doc']['workspace'] === null, 'a viewer sees it from A (cannot remove it)', $l);
+    $l = $links('fin_view', $LK['B']);
+    check(($l[0]['direction'] ?? '') === 'in' && ($l[0]['doc']['id'] ?? '') === $LK['A'], 'and from B, the other way round');
+    check(api('fin_view', 'links', ['id' => $LK['A']])['json']['can_add'] === false, 'a viewer is not offered "Link"');
+
+    expect(post('fin_view', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['C']]), 403, 'viewer cannot link');
+    expect(post('fin_con', 'link_add', ['id' => $LK['B'], 'target_id' => $LK['A'], 'kind' => 'related']), 409, 'the same pair the other way round');
+    expect(post('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['A']]), 422, 'a file to itself');
+    expect(post('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['C'], 'kind' => 'copies']), 422, 'unknown kind');
+    expect(post('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['C'], 'note' => str_repeat('n', 201)]), 422, 'note over 200 characters');
+    expect(post('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['C']], [], ['csrf' => 'none']), 403, 'without CSRF');
+    expect(api('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['C']]), 405, 'over GET');
+    expect(api('hr_mem', 'links', ['id' => $LK['A']]), 404, 'another department cannot list the links of A');
+
+    // a file the person cannot see: refused as "not found", the refusal audited on this file
+    $r = post('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['H']]);
+    check($r['status'] === 404 && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'link' AND result = 'denied' AND object_id = ?", [$AUD0, $LK['A']]) === 1, 'cannot link to a file of another department', $r['status']);
+
+    // someone in both departments links across them; each side sees the link only if it sees both files
+    expect(post('multi', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['H'], 'kind' => 'attachment_of']), 200, 'a Dept Admin of both links A to the HR file');
+    $l = $links('multi', $LK['A']);
+    $h = array_values(array_filter($l ?? [], static fn($x) => $x['doc']['id'] === $LK['H']));
+    check(count($l ?? []) === 2 && ($h[0]['doc']['workspace'] ?? '') !== '' && $h[0]['can_remove'] === true, 'they see both links, the HR one with its workspace', $l);
+    $denied0 = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND result = 'denied' AND user_id IN (SELECT id FROM users WHERE email LIKE '%@dms-test.local')", [$AUD0]);
+    check(count($links('fin_view', $LK['A']) ?? []) === 1, 'a Finance viewer does not see the HR link at all (not even counted)');
+    check(count($links('hr_mem', $LK['H']) ?? []) === 0, 'an HR member does not see the Finance file');
+    $denied1 = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND result = 'denied' AND user_id IN (SELECT id FROM users WHERE email LIKE '%@dms-test.local')", [$AUD0]);
+    check($denied1 === $denied0, 'leaving hidden files out writes no "denied" rows (nobody asked for them)', [$denied0, $denied1]);
+
+    // recycle bin hides the link; restoring brings it back
+    expect(post('fin_con', 'link_add', ['id' => $LK['A'], 'target_id' => $LK['C'], 'kind' => 'related']), 200, 'A related to C');
+    expect(post('fin_con', 'delete_doc', ['id' => $LK['C']]), 200, 'C to the recycle bin');
+    check(!in_array($LK['C'], array_column(array_column($links('fin_con', $LK['A']) ?? [], 'doc'), 'id'), true), 'the link to a binned file is hidden');
+    expect(post('fin_da', 'restore', ['type' => 'document', 'id' => $LK['C']]), 200, 'C restored by the Dept Admin');
+    check(in_array($LK['C'], array_column(array_column($links('fin_con', $LK['A']) ?? [], 'doc'), 'id'), true), 'and the link is back');
+
+    // removal
+    $ab = array_values(array_filter($links('fin_con', $LK['A']) ?? [], static fn($x) => $x['doc']['id'] === $LK['B']))[0]['id'] ?? 0;
+    expect(post('fin_view', 'link_remove', ['id' => $LK['A'], 'link_id' => $ab]), 403, 'viewer cannot remove');
+    expect(post('hr_mem', 'link_remove', ['id' => $LK['H'], 'link_id' => $ab]), 404, 'a link of other files, through another file');
+    expect(post('fin_con2', 'link_remove', ['id' => $LK['B'], 'link_id' => $ab]), 200, 'another contributor who can edit B removes it');
+    expect(post('fin_con', 'link_remove', ['id' => $LK['A'], 'link_id' => $ab]), 404, 'already gone');
+    $aud = static fn(string $act) => (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = ? AND result = 'success' AND object_id IN (?, ?) AND detail LIKE ?", [$AUD0, $act, $LK['A'], $LK['B'], "%link $ab"]);
+    check($aud('link') === 2 && $aud('unlink') === 2, 'adding and removing audited on both files', [$aud('link'), $aud('unlink')]);
+
+    // purging a file removes its links
+    $n0 = (int) q1('SELECT COUNT(*) FROM dms_doc_links WHERE from_id = ? OR to_id = ?', [$LK['C'], $LK['C']]);
+    q('DELETE FROM dms_documents WHERE id = ?', [$LK['C']]);
+    check($n0 === 1 && (int) q1('SELECT COUNT(*) FROM dms_doc_links WHERE from_id = ? OR to_id = ?', [$LK['C'], $LK['C']]) === 0, 'links go with a purged file');
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

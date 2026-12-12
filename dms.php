@@ -389,6 +389,38 @@ include __DIR__ . '/partials/head.php';
   </div>
 </dialog>
 
+<!-- related files: link this file to another (dms/lib/links.php) -->
+<dialog class="dms-dialog" id="dms-link-d" aria-labelledby="dms-link-h">
+  <form class="dms-dialog__body form" id="dms-link-form" novalidate>
+    <h2 id="dms-link-h">Link a related file</h2>
+    <div class="field">
+      <label for="dms-link-kind">This file</label>
+      <select id="dms-link-kind">
+        <option value="related">is related to</option>
+        <option value="supersedes">replaces</option>
+        <option value="amends">amends</option>
+        <option value="replies_to">is a reply to</option>
+        <option value="attachment_of">is an attachment of</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="dms-link-q">Find the other file</label>
+      <input type="search" id="dms-link-q" autocomplete="off" aria-describedby="dms-link-q-note">
+      <span class="form__note" id="dms-link-q-note">Type at least 2 letters of its name, number or title. Only files you can see are listed.</span>
+    </div>
+    <fieldset class="dms-link-results" id="dms-link-results" hidden><legend class="sr-only">Matching files</legend><div id="dms-link-list"></div></fieldset>
+    <p class="form__note" id="dms-link-status" role="status" aria-live="polite"></p>
+    <div class="field">
+      <label for="dms-link-note">Note (optional)</label>
+      <input type="text" id="dms-link-note" maxlength="200">
+    </div>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-link-ok">Link</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- several files: one classification (dms/lib/bulk.php) -->
 <dialog class="dms-dialog dms-dialog--sm" id="dms-bulk-class-d" aria-labelledby="dms-bulk-class-h">
   <form class="dms-dialog__body form" id="dms-bulk-class-form" novalidate>
