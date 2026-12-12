@@ -30,7 +30,7 @@ if (!function_exists('t')) {
         return ['about.php', 'portal.php', 'calender.php', 'contact.php', 'notices.php', 'search.php', 'pdf.php', 'related-links.php',
                 'archives.php', '404.php', 'cookie-settings.php', 'forgot_password.php', 'reset_password.php', 'user_dashboard.php',
                 'profile.php', 'security.php', 'directory.php', 'dms.php', 'dms_admin.php', 'dms_audit.php', 'admin_dashboard.php',
-                'notices_admin.php', 'users_import.php', 'manuals_feedback.php'];
+                'notices_admin.php', 'users_import.php', 'manuals_feedback.php', 'dms_review_record.php'];
     }
 
     function i18n_detect(): string

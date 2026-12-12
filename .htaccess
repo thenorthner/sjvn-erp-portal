@@ -10,7 +10,7 @@ ServerSignature Off
 Options -Indexes
 
 # internal folders and files are never served: code included by pages, settings, tests, docs, SQL, the dev-only login
-RedirectMatch 404 ^/(partials|lang|dms|docs|shots|\.taste-skill|\.git|\.claude)(/|$)
+RedirectMatch 404 ^/(partials|lang|dms|docs|config|sql|cli|shots|\.taste-skill|\.git|\.claude)(/|$)
 RedirectMatch 404 \.(sql|md|lock|log|ini|sh|bak|dist|env)$
 RedirectMatch 404 ^/(db|hash|totp|header|footer|demo_login)\.php$
 RedirectMatch 404 ^/\.(htaccess|gitignore|env)

@@ -1,7 +1,8 @@
 <?php
 require_once __DIR__ . '/partials/session.php';
 
-$conn = mysqli_connect("localhost", "root", "", "sjvn");
+require_once __DIR__ . '/config/database.php';   /* credentials from SJVN_DB_* env vars or config/database.local.php */
+$conn = portal_db_connect();
 
 if (!$conn) {
     die("DB Connection Failed");

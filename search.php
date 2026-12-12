@@ -8,6 +8,7 @@ require __DIR__ . '/dms/bootstrap.php';   // session, $conn (db.php), DMS search
 require_once __DIR__ . '/partials/notices.php';
 require_once __DIR__ . '/partials/i18n.php';
 require __DIR__ . '/partials/manuals_data.php';
+require_once __DIR__ . '/partials/manuals_search.php';
 require __DIR__ . '/partials/portals_data.php';
 require __DIR__ . '/partials/holidays.php';
 
@@ -23,7 +24,7 @@ $matches = static function (string $hay) use ($tokens, $norm): bool {
 };
 $staff = notices_staff($conn);
 
-$res = ['manuals' => [], 'notices' => [], 'pages' => [], 'docs' => []];
+$res = ['manuals' => [], 'inside' => [], 'notices' => [], 'pages' => [], 'docs' => []];
 $docsState = 'none';   // none | ok | signin | expired
 if ($searching) {
     /* manuals: the library's own ranking (pdf.php) */
@@ -40,6 +41,12 @@ if ($searching) {
             $res['manuals'][] = [$d, $score, $i];
         }
         usort($res['manuals'], fn($a, $b) => ($a[1] <=> $b[1]) ?: ($a[2] <=> $b[2]));
+    }
+    /* the words inside the manuals, page by page (manuals already found by name are not listed twice) */
+    $named = [];
+    foreach ($res['manuals'] as [$d]) { $named[$d['key']] = true; $named[$d['path']] = true; }
+    foreach (manuals_text_search($conn, $q, $libAll, $fileOk, 20) as $x) {
+        if (!isset($named[$x['doc']['key']]) && !isset($named[$x['doc']['path']])) $res['inside'][] = $x;
     }
 
     /* notices: live ones the reader may see */
@@ -91,7 +98,7 @@ if ($searching) {
     }
 }
 
-$total = count($res['manuals']) + count($res['notices']) + count($res['pages']) + count($res['docs']);
+$total = count($res['manuals']) + count($res['inside']) + count($res['notices']) + count($res['pages']) + count($res['docs']);
 $sx = static fn(string $k, string $f): string => htmlspecialchars(t($k, $f), ENT_QUOTES, 'UTF-8');
 $e = static fn($v): string => htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8');
 /* escaped text with the searched words in <mark> */
@@ -117,7 +124,7 @@ $manualHref = static function (array $d) use ($fileOk): array {
     if (lib_ext($d['path']) !== 'pdf') return [lib_file_url($d['path']), false];
     return ['pdf.php?doc=' . rawurlencode($d['key']), false];
 };
-$LIMIT = ['manuals' => 8, 'notices' => 5, 'pages' => 8, 'docs' => 8];
+$LIMIT = ['manuals' => 8, 'inside' => 5, 'notices' => 5, 'pages' => 8, 'docs' => 8];
 
 $pageTitle    = $searching ? t('srch.title_q', 'Search') . ': ' . $q . ' | SJVN ERP Portal' : t('srch.page_title', 'Search | SJVN ERP Portal');
 $pageDesc     = t('srch.page_desc', 'Search the SJVN ERP Portal: user manuals, notices, pages and your documents.');
@@ -152,7 +159,7 @@ $sections = [
       </form>
       <?php if ($searching): ?>
       <p class="srch__sum" role="status"><?= $total === 0 ? $sx('srch.none', 'Nothing found.') : $e($total) . ' ' . ($total === 1 ? $sx('srch.result', 'result') : $sx('srch.results', 'results')) ?>
-        <?php if ($total): ?><span class="srch__jump"><?php foreach ($sections as $k => [$label]): if ($res[$k]): ?><a href="#s-<?= $k ?>"><?= $e($label) ?> <span class="num"><?= count($res[$k]) ?></span></a><?php endif; endforeach; ?></span><?php endif; ?></p>
+        <?php if ($total): ?><span class="srch__jump"><?php foreach ($sections as $k => [$label]): $n = count($res[$k]) + ($k === 'manuals' ? count($res['inside']) : 0); if ($n): ?><a href="#s-<?= $k ?>"><?= $e($label) ?> <span class="num"><?= $n ?></span></a><?php endif; endforeach; ?></span><?php endif; ?></p>
       <?php elseif ($raw !== '' && mb_strlen($q) < 2): ?>
       <p class="srch__sum" role="status"><?= $sx('srch.short', 'Type at least 2 letters.') ?></p>
       <?php endif; ?>
@@ -163,7 +170,7 @@ $sections = [
     <div class="wrap srch">
       <?php if (!$searching): ?>
       <div class="srch__hint">
-        <p><?= $sx('srch.hint', 'Search finds user manuals by name and module, live notices, portal pages, web portals and holidays. Signed in, it also finds the documents you are allowed to open in Documents (DMS).') ?></p>
+        <p><?= $sx('srch.hint', 'Search finds user manuals by name, module and the words inside them, live notices, portal pages, web portals and holidays. Signed in, it also finds the documents you are allowed to open in Documents (DMS).') ?></p>
         <p class="srch__try"><?= $sx('srch.try', 'Try') ?>
           <?php foreach (['asset', 'leave', 'gate pass', 'vendor invoice', 'holi'] as $ex): ?><a href="search.php?q=<?= rawurlencode($ex) ?>"><?= $e($ex) ?></a><?php endforeach; ?></p>
       </div>
@@ -176,9 +183,10 @@ $sections = [
       </div>
       <?php endif; ?>
 
-      <?php if ($res['manuals']): $all = count($res['manuals']); ?>
+      <?php if ($res['manuals'] || $res['inside']): $all = count($res['manuals']); ?>
       <section class="srch__grp" id="s-manuals" aria-labelledby="h-manuals">
-        <h2 id="h-manuals"><?= icon('book-open') ?><?= $e($sections['manuals'][0]) ?> <span class="muted num"><?= $all ?></span></h2>
+        <h2 id="h-manuals"><?= icon('book-open') ?><?= $e($sections['manuals'][0]) ?> <span class="muted num"><?= $all + count($res['inside']) ?></span></h2>
+        <?php if ($res['manuals']): ?>
         <ul class="srch__list">
           <?php foreach (array_slice($res['manuals'], 0, $LIMIT['manuals']) as [$d]): [$href, $ext] = $manualHref($d); ?>
           <li><a class="srch__row" href="<?= $e($href) ?>"<?= $ext ? ' target="_blank" rel="noopener"' : '' ?>>
@@ -188,6 +196,20 @@ $sections = [
           <?php endforeach; ?>
         </ul>
         <?php if ($all > $LIMIT['manuals']): ?><a class="link srch__more" href="pdf.php?q=<?= rawurlencode($q) ?>"><?= $sx('srch.all_manuals', 'See all') ?> <?= $all ?> <?= $sx('srch.in_library', 'in the manual library') ?></a><?php endif; ?>
+        <?php endif; ?>
+        <?php if ($res['inside']): ?>
+        <h3 class="srch__sub"><?= $sx('srch.inside', 'Found inside manuals') ?></h3>
+        <ul class="srch__list">
+          <?php foreach (array_slice($res['inside'], 0, $LIMIT['inside']) as $x): $d = $x['doc']; $pg = $x['pages'][0]; ?>
+          <li><a class="srch__row" href="pdf.php?doc=<?= rawurlencode($d['key']) ?>&amp;page=<?= (int) $pg['page'] ?>">
+            <span class="srch__t"><?= $e($d['name']) ?></span>
+            <span class="srch__m"><?= $e($d['where']) ?> · <?= $sx('srch.page', 'Page') ?> <?= (int) $pg['page'] ?><?= count($x['pages']) + $x['more'] > 1 ? ' · ' . (count($x['pages']) + $x['more'] - 1) . ' ' . (count($x['pages']) + $x['more'] - 1 === 1 ? $sx('srch.more_page', 'more page') : $sx('srch.more_pages', 'more pages')) : '' ?></span>
+            <span class="srch__x"><?= $hl($pg['snippet']) ?></span>
+          </a></li>
+          <?php endforeach; ?>
+        </ul>
+        <?php if (count($res['inside']) > $LIMIT['inside']): ?><a class="link srch__more" href="pdf.php?q=<?= rawurlencode($q) ?>"><?= $sx('srch.inside_all', 'See every page that mentions it, in the manual library') ?></a><?php endif; ?>
+        <?php endif; ?>
       </section>
       <?php endif; ?>
 

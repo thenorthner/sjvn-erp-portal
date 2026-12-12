@@ -10,8 +10,8 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const ADM_GET  = ['overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles', 'import_runs', 'retention_rules'];
-const ADM_POST = ['create_project', 'update_project', 'create_workspace', 'update_workspace', 'assign_role', 'revoke_role',
+const ADM_GET  = ['approvals', 'key_status', 'overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles', 'import_runs', 'retention_rules'];
+const ADM_POST = ['approval_decide', 'create_project', 'update_project', 'create_workspace', 'update_workspace', 'assign_role', 'revoke_role',
                   'set_org_quota', 'bg_request', 'bg_decide', 'bg_end', 'csv_setup', 'retention_set', 'retention_remove'];
 
 if (in_array($action, ADM_POST, true)) {
@@ -74,7 +74,8 @@ try {
                                                   WHERE r.role = 'dept_admin' AND r.workspace_id = '" . $conn->real_escape_string($w['id']) . "'")->fetch_all(MYSQLI_ASSOC);
             }
             unset($w);
-            $out[] = $p + ['workspaces' => $ws, 'project_admins' => $admins,
+            // the same test grant_role applies to dept_admin: only a real Project Admin of this project may appoint one
+            $out[] = $p + ['workspaces' => $ws, 'project_admins' => $admins, 'can_appoint' => dms_is_project_admin($u, $p['id']),
                            'allocated_bytes' => array_sum(array_map('intval', array_column($ws, 'quota_bytes'))),
                            'used_bytes' => array_sum(array_map('intval', array_column($ws, 'used_bytes')))];
         }
@@ -82,6 +83,9 @@ try {
                  'departments' => ['HR', 'Finance', 'Commercial', 'PM', 'PO', 'ESS', 'Civil', 'Electrical', 'Mechanical', 'Contracts', 'Environment', 'Safety']];
         if ($u['is_super']) {
             $resp['org'] = ['quota' => dms_org_quota(), 'allocated' => dms_org_allocated()];
+            dms_approvals_expire();
+            $resp['approvals_open'] = (int) $conn->query("SELECT COUNT(*) FROM dms_approvals WHERE status = 'pending'")->fetch_row()[0];
+            $resp['two_person'] = dms_two_person();
             $resp['auditors'] = $conn->query("SELECT r.id, r.project_id, u.name, u.employee_id FROM dms_role_assignments r JOIN users u ON u.id = r.user_id WHERE r.role = 'auditor'")->fetch_all(MYSQLI_ASSOC);
         }
         if ($managed === []) $resp['projects'] = [];
@@ -147,6 +151,113 @@ try {
         if (!$r['ok']) dms_json(['error' => $r['error']], 422);
         if (!$dry) dms_audit('csv_setup', null, null, null, 'success', "projects {$r['counts']['projects']}, departments {$r['counts']['created']}, refused {$r['counts']['refused']}");
         dms_json(['ok' => true, 'dry' => $dry, 'rows' => $r['rows'], 'counts' => $r['counts']]);
+    }
+
+    /* ── two-person approval (dms/lib/approvals.php) ── */
+    case 'approvals': {
+        $requireSuper();
+        dms_json(dms_approval_list() + ['me' => $u['id'], 'two_person' => dms_two_person()]);
+    }
+    case 'approval_decide': {
+        $requireSuper();
+        $id = $str('id');
+        $decision = $str('decision');
+        $note = mb_substr(trim(preg_replace('/\s+/u', ' ', $str('note'))), 0, 500);
+        if (!dms_is_uuid($id) || !in_array($decision, ['approve', 'reject', 'withdraw'], true)) dms_json(['error' => 'Choose a request and a decision.'], 422);
+        dms_approvals_expire();
+        $conn->begin_transaction();
+        try {
+            $st = $conn->prepare("SELECT * FROM dms_approvals WHERE id = ? FOR UPDATE");
+            $st->bind_param('s', $id);
+            $st->execute();
+            $a = $st->get_result()->fetch_assoc();
+            if (!$a) { $conn->rollback(); dms_not_found(); }
+            if ($a['status'] !== 'pending') { $conn->rollback(); dms_json(['error' => 'This request was already ' . $a['status'] . '.'], 409); }
+            $mine = (int) $a['requested_by'] === $u['id'];
+            if ($decision === 'withdraw' && !$mine) { $conn->rollback(); dms_json(['error' => 'Only the person who asked can withdraw a request.'], 403); }
+            if ($decision !== 'withdraw' && ($why = dms_approval_refusal($u, $a))) {
+                $conn->rollback();
+                dms_audit('approval_' . $decision, 'approval', $id, null, 'denied', mb_substr($why, 0, 300));
+                dms_denied_watch($u['id']);
+                dms_json(['error' => $why], 403);
+            }
+            if ($decision === 'reject' && mb_strlen($note) < 5) { $conn->rollback(); dms_json(['error' => 'Say briefly why you reject it.'], 422); }
+            $st = $conn->prepare('SELECT id, name, role, status FROM users WHERE id = ?');
+            $rq = (int) $a['requested_by'];
+            $st->bind_param('i', $rq);
+            $st->execute();
+            $reqUser = $st->get_result()->fetch_assoc();
+            $applied = '';
+            if ($decision === 'approve') {
+                // every check again, now: the requester must still be an active Super Admin allowed to give this
+                if (!$reqUser || $reqUser['role'] !== 'admin' || $reqUser['status'] !== 'active') {
+                    $conn->rollback(); dms_json(['error' => 'The person who asked is no longer an active Super Admin. Reject the request.'], 409);
+                }
+                $p = $a['project_id'] !== null ? $project((string) $a['project_id']) : null;
+                if ($a['project_id'] !== null && !$p) { $conn->rollback(); dms_json(['error' => 'The project no longer exists. Reject the request.'], 409); }
+                if ($a['kind'] === 'role_grant') {
+                    $reqArr = ['id' => (int) $reqUser['id'], 'is_super' => true, 'name' => $reqUser['name']];
+                    if ($why = dms_grant_refusal($reqArr, (int) $a['user_id'], (string) $a['role'])) { $conn->rollback(); dms_json(['error' => 'The person who asked may no longer give this role: ' . $why], 409); }
+                    $scope = ($a['project_id'] ?? '-') . ':-';
+                    $tid = (int) $a['user_id'];
+                    $rid = (int) $reqUser['id'];
+                    $st = $conn->prepare('INSERT IGNORE INTO dms_role_assignments (user_id, role, project_id, workspace_id, scope_key, granted_by) VALUES (?,?,?,NULL,?,?)');
+                    $st->bind_param('isssi', $tid, $a['role'], $a['project_id'], $scope, $rid);
+                    $st->execute();
+                    $applied = "{$a['role']} $scope";
+                } else {
+                    $st = $conn->prepare('UPDATE dms_projects SET project_admin_reads_content = 1 WHERE id = ?');
+                    $st->bind_param('s', $a['project_id']);
+                    $st->execute();
+                    $applied = 'project_admin_reads_content=1';
+                }
+            }
+            $status = ['approve' => 'approved', 'reject' => 'rejected', 'withdraw' => 'withdrawn'][$decision];
+            $st = $conn->prepare('UPDATE dms_approvals SET status = ?, pending_key = NULL, decided_by = ?, decided_at = NOW(), note = ? WHERE id = ?');
+            $st->bind_param('siss', $status, $u['id'], $note, $id);
+            $st->execute();
+            $conn->commit();
+        } catch (Throwable $e) {
+            try { $conn->rollback(); } catch (Throwable $x) {}
+            throw $e;
+        }
+        dms_audit('approval_' . $decision, 'approval', $id, null, 'success', $a['summary'] . ($note !== '' ? ". Note: $note" : ''));
+        if ($decision === 'approve') {
+            $by = "requested by {$reqUser['name']}, approved by {$u['name']}";
+            if ($a['kind'] === 'role_grant') {
+                dms_audit('role_grant', 'user', (string) $a['user_id'], null, 'success', "$applied; $by");
+                dms_notify((int) $a['user_id'], 'access', 'You were given the DMS role: ' . str_replace('_', ' ', (string) $a['role']) . '.');
+                if ($a['role'] === 'project_admin') $notifyProjectStaff((string) $a['project_id'], "Super Admins {$reqUser['name']} and {$u['name']} gave a new Project Admin access to project {$p['code']}.", [(int) $a['user_id']]);
+            } else {
+                dms_audit('update_project', 'project', (string) $a['project_id'], null, 'success', "$applied; $by");
+                $st = $conn->prepare("SELECT DISTINCT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND project_id = ?");
+                $st->bind_param('s', $a['project_id']);
+                $st->execute();
+                foreach ($st->get_result()->fetch_all() as $r) {
+                    dms_notify((int) $r[0], 'access', "Project Admins of {$p['code']} can now read your department's documents (asked by {$reqUser['name']}, approved by {$u['name']}).");
+                }
+            }
+        }
+        if (!$mine) dms_notify((int) $a['requested_by'], 'approval', mb_substr("{$u['name']} {$status} your request: {$a['summary']}" . ($note !== '' ? ". $note" : ''), 0, 500));
+        dms_json(['ok' => true, 'status' => $status]);
+    }
+
+    /* ── encryption keys (dms/lib/keys.php): read only here; changes are made with php dms/cli/keys.php ── */
+    case 'key_status': {
+        $requireSuper();
+        $active = dms_key_active();
+        $err = dms_key_check();
+        $last = $conn->query("SELECT action, ts, detail, result FROM dms_audit_log WHERE action IN ('key_new','key_use','key_rewrap','key_protect_master','key_sign_with') ORDER BY id DESC LIMIT 5")->fetch_all(MYSQLI_ASSOC);
+        $usage = [];
+        foreach (dms_key_usage() as $id => $n) $usage[] = ['id' => $id, 'kind' => str_starts_with($id, 'v:') ? 'vault' : 'local', 'versions' => $n['versions'], 'previews' => $n['previews'], 'active' => $id === $active, 'missing' => dms_key_present($id) === false];
+        if (!array_filter($usage, static fn($x) => $x['active'])) $usage[] = ['id' => $active, 'kind' => str_starts_with($active, 'v:') ? 'vault' : 'local', 'versions' => 0, 'previews' => 0, 'active' => true, 'missing' => dms_key_present($active) === false];
+        dms_audit('key_status', 'key', $active, null, $err === null ? 'success' : 'error', $err === null ? 'check passed' : 'check failed: ' . mb_substr($err, 0, 200));
+        dms_json(['active' => $active, 'active_kind' => str_starts_with($active, 'v:') ? 'vault' : 'local', 'check' => $err === null ? 'ok' : 'failed',
+                  'check_error' => $err === null ? null : mb_substr($err, 0, 200),
+                  'master' => ($DMS_CFG['master_key_b64'] ?? '') !== '' ? 'env' : (is_file($DMS_CFG['key_file']) ? 'file' : (($DMS_CFG['master_key_wrapped_file'] ?? '') !== '' ? 'vault' : 'missing')),
+                  'vault' => ($DMS_CFG['vault_addr'] ?? '') !== '' ? (string) parse_url($DMS_CFG['vault_addr'], PHP_URL_HOST) : null,
+                  'signing' => dms_sign_key_id(), 'signing_missing' => dms_key_present(dms_sign_key_id()) === false,
+                  'keys' => $usage, 'history' => $last]);
     }
 
     case 'retention_rules': {
@@ -216,6 +327,8 @@ try {
         if ($q < dms_project_allocated($p['id'])) dms_json(['error' => 'The project quota cannot be smaller than what its departments already have (' . dms_bytes(dms_project_allocated($p['id'])) . ').'], 422);
         if (dms_org_allocated($p['id']) + $q > dms_org_quota()) dms_json(['error' => 'Not enough space left in the org pool.'], 422);
         $policy = isset($in['project_admin_reads_content']) ? (int) (bool) $in['project_admin_reads_content'] : (int) $p['project_admin_reads_content'];
+        $askReads = $policy === 1 && (int) $p['project_admin_reads_content'] === 0 && dms_two_person();
+        if ($askReads) $policy = 0;   // everything else is saved now; this one waits for a second Super Admin
         $status = in_array($str('status'), ['active', 'closed'], true) ? $str('status') : $p['status'];
         $st = $conn->prepare('UPDATE dms_projects SET name = ?, quota_bytes = ?, project_admin_reads_content = ?, status = ? WHERE id = ?');
         $st->bind_param('siiss', $name, $q, $policy, $status, $p['id']);
@@ -233,6 +346,12 @@ try {
                 dms_notify((int) $r[0], 'access', $policy ? "Project Admins of {$p['code']} can now read your department's documents (policy changed by {$u['name']})."
                                                           : "Project Admins of {$p['code']} can no longer read your department's documents.");
             }
+        }
+        if ($askReads) {
+            [$aid, $already] = dms_approval_request($u, 'project_reads', null, null, $p['id'], "let the Project Admins of {$p['code']} read the documents of all its departments");
+            dms_json(['ok' => true, 'pending' => true, 'id' => $aid,
+                      'note' => $already ? 'Saved. Letting Project Admins read documents is already waiting for a second Super Admin.'
+                                         : 'Saved. Letting Project Admins read documents takes effect when a second Super Admin approves it.']);
         }
         dms_json(['ok' => true]);
     }
@@ -328,6 +447,16 @@ try {
             dms_json(['error' => 'Unknown role.'], 422);
         }
         $scope = ($projectId ?? '-') . ':' . ($wsId ?? '-');
+        if ($u['is_super'] && ($role === 'project_admin' || $role === 'auditor') && dms_two_person()) {
+            $st = $conn->prepare('SELECT 1 FROM dms_role_assignments WHERE user_id = ? AND role = ? AND scope_key = ?');
+            $st->bind_param('iss', $userId, $role, $scope);
+            $st->execute();
+            if ($st->get_result()->fetch_row()) dms_json(['ok' => true, 'note' => 'This person already has that role.']);
+            $what = $role === 'auditor' ? 'the Auditor role' . ($projectId ? ' for project ' . $p['code'] : ' for the whole organisation') : 'the Project Admin role for project ' . $p['code'];
+            [$aid, $already] = dms_approval_request($u, 'role_grant', $userId, $role, $projectId, "give {$target['name']} $what");
+            dms_json(['ok' => true, 'pending' => true, 'id' => $aid,
+                      'note' => $already ? 'This is already waiting for a second Super Admin.' : 'Asked. It takes effect when a second Super Admin approves it.']);
+        }
         $st = $conn->prepare('INSERT IGNORE INTO dms_role_assignments (user_id, role, project_id, workspace_id, scope_key, granted_by) VALUES (?,?,?,?,?,?)');
         $st->bind_param('issssi', $userId, $role, $projectId, $wsId, $scope, $u['id']);
         $st->execute();
@@ -553,7 +682,17 @@ try {
     case 'audit_verify': {
         if (!dms_is_auditor($u) && !$u['is_super']) { dms_audit('audit_verify', null, null, null, 'denied'); dms_denied_watch($u['id']); dms_not_found(); }
         $r = dms_audit_verify();
-        dms_audit('audit_verify', null, null, null, 'success', json_encode($r));
+        // the last anchor written outside the database by verify_audit.php (read only here; never written from the web)
+        require_once __DIR__ . '/dms/lib/anchor.php';
+        $af = dms_anchor_file();
+        $r['anchor'] = ['state' => 'none', 'at' => null];
+        if ($r['ok'] && $af !== '' && is_readable($af)) {
+            [$last, $problem] = dms_anchor_read($af);
+            if ($last) $problem ??= dms_anchor_compare($last, $r);
+            $r['anchor'] = ['state' => $problem !== null ? 'mismatch' : ($last ? 'ok' : 'none'), 'at' => $last['ts'] ?? null];
+            if ($problem !== null) $r['anchor']['problem'] = $problem;
+        }
+        dms_audit('audit_verify', null, null, null, $r['anchor']['state'] === 'mismatch' ? 'error' : 'success', json_encode($r));
         dms_json($r);
     }
     }

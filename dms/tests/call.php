@@ -45,7 +45,9 @@ session_write_close();
 
 $method = strtoupper((string) ($req['method'] ?? 'GET'));
 $_SERVER['REQUEST_METHOD'] = $method;
-$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$_SERVER['REMOTE_ADDR'] = (string) ($req['remote_addr'] ?? '127.0.0.1');
+foreach ((array) ($req['headers'] ?? []) as $hk => $hv) $_SERVER['HTTP_' . strtoupper(str_replace('-', '_', (string) $hk))] = (string) $hv;
+define('SJVN_CLIENT_IP_TEST', true);   // partials/client_ip.php runs only on the web, and here
 $_SERVER['HTTP_USER_AGENT'] = 'dms-cli-tests';
 $_SERVER['CONTENT_TYPE'] = (string) ($req['content_type'] ?? ($method === 'POST' ? 'multipart/form-data; boundary=x' : ''));
 if (isset($req['csrf_header']) && $req['csrf_header'] !== null) $_SERVER['HTTP_X_CSRF_TOKEN'] = (string) $req['csrf_header'];
@@ -57,4 +59,4 @@ $_REQUEST = array_merge($_GET, $_POST);
 // app_root: the real project, or a shadow copy made by run.php (DMS_TEST_SHADOW_FIX) to see past a known bug
 $root = (string) ($req['app_root'] ?? dirname(__DIR__, 2));
 chdir($root);
-require $root . '/' . (($req['api'] ?? 'dms') === 'admin' ? 'dms_admin_api.php' : 'dms_api.php');
+require $root . '/' . (['admin' => 'dms_admin_api.php', 'review' => 'dms_review_api.php'][$req['api'] ?? 'dms'] ?? 'dms_api.php');

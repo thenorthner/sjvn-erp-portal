@@ -222,10 +222,13 @@ function dms_folder_perms(array $u, array $folder): int
 function dms_doc_perms(array $u, array $doc, array $folder): int
 {
     $bits = dms_folder_perms($u, $folder);
+    // no rights through the workspace: a file shared with this person on its own (dms/lib/shares.php) gives VIEW
+    // and PREVIEW (and DOWNLOAD if chosen) on this one document; the rules below still apply on top
+    if (!$bits && function_exists('dms_share_bits')) $bits = dms_share_bits($u, $doc);
     if (!$bits) return 0;
     $wsRole = dms_ws_role($u, $doc['workspace_id']);
-    // Restricted: metadata only for everyone but the Dept Admin. A browser preview hands over the full file, so
-    // "view but not download" cannot be honoured until server-rendered, watermarked page images exist (Phase 2).
+    // Restricted: no preview or download for anyone but the Dept Admin (a browser preview hands over the full file).
+    // Members with view rights read it as watermarked page images instead (dms/lib/viewpages.php).
     if ($doc['classification'] === 'restricted' && $wsRole !== 'dept_admin') $bits &= ~(DMS_P_DOWNLOAD | DMS_P_PREVIEW);
     // Quarantined (antivirus): nothing but the Dept Admin's review can release it, not even a new version.
     if ($doc['status'] === 'quarantined' && $wsRole !== 'dept_admin') $bits &= ~(DMS_P_NEW_VERSION | DMS_P_EDIT_METADATA | DMS_P_MOVE | DMS_P_RENAME);

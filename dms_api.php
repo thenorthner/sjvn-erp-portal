@@ -10,9 +10,9 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
-                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page'];
-const DMS_POST_ACTIONS = ['mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+const DMS_GET_ACTIONS  = ['signatures', 'quarantine', 'intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
+const DMS_POST_ACTIONS = ['quarantine_rescan', 'quarantine_release', 'intake_add', 'intake_change', 'share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -109,12 +109,354 @@ try {
             'size' => dms_bytes((int) $d['size_bytes']), 'created_at' => $d['created_at'], 'updated_at' => $d['updated_at'],
             'owner' => $owner, 'locked_by' => $locker, 'locked_by_me' => (int) $d['locked_by'] === $u['id'],
             'folder_id' => $d['folder_id'], 'perms' => dms_perm_names($d['perms']),
-            'previewable' => isset($DMS_CFG['previewable'][strtolower(pathinfo($d['name'], PATHINFO_EXTENSION))]),
+            'previewable' => dms_previewable_ext(pathinfo($d['name'], PATHINFO_EXTENSION)),
+            'preview_copy' => dms_rendition_ext(pathinfo($d['name'], PATHINFO_EXTENSION)),
             'legal_hold' => (int) $d['legal_hold'] === 1 ? ['reason' => $d['legal_hold_reason'], 'at' => $d['legal_hold_at']] : null,
             'retention_until' => dms_retention_until($d),
             'can_hold' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
             'view_pages' => dms_view_pages_ok($u, $d, dms_folder_perms($u, dms_fetch_folder($d['folder_id']))),
+            'type_code' => (dms_doc_type_for_label($d['doc_type']) ?? [])['code'] ?? null,
+            'type_fields' => dms_doc_types_available() ? (object) dms_type_fields_of($d) : (object) [],
+            'expires_on' => $d['expires_on'] ?? null,
+            'days_left' => dms_days_left($d['expires_on'] ?? null),
+            'numbered' => ($d['numbered_at'] ?? null) !== null,
+            'is_dept_admin' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
+            'starred' => dms_is_starred($u, $d['id']),
+            'shared_with_me' => (static function () use ($u, $d) {
+                if (dms_ws_role($u, $d['workspace_id']) !== null) return null;
+                $s = dms_share_active($u, $d['id']);
+                return $s ? ['id' => (int) $s['id'], 'by' => $s['by_name'], 'until' => dms_share_iso($s['expires_at']), 'reason' => $s['reason']] : null;
+            })(),
         ], 'versions' => $vers]);
+    }
+
+    /* ── the standard document types, their fields, and what the next number of each series looks like ── */
+    case 'doc_types': {
+        $ws = $str('workspace_id');
+        $mine = array_column(dms_content_workspaces($u), 'id');
+        $w = dms_is_uuid($ws) && in_array($ws, $mine, true) ? dms_workspace($ws) : null;
+        $out = [];
+        foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
+        dms_json(['types' => $out]);
+    }
+
+    /* ── email and scanner intake (dms/lib/intake.php): the Dept Admin's side ── */
+    /* ── quarantine review (dms/lib/quarantine.php): Dept Admin only ── */
+    /* ── digital signatures in a PDF (dms/lib/dsc.php) ── */
+    case 'signatures': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_PREVIEW);
+        if (strtolower(pathinfo($d['name'], PATHINFO_EXTENSION)) !== 'pdf') dms_json(['error' => 'Only PDF files carry digital signatures that can be checked here.'], 415);
+        $vid = $str('version_id');
+        $verId = $vid !== '' ? $vid : (string) $d['current_version_id'];
+        $st = $conn->prepare('SELECT * FROM dms_versions WHERE id = ? AND document_id = ?');
+        $st->bind_param('ss', $verId, $d['id']);
+        $st->execute();
+        $v = $st->get_result()->fetch_assoc();
+        if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_not_found();
+        try {
+            $r = dms_dsc_for_version($v);
+        } catch (DomainException $e) {
+            dms_json(['error' => 'This file is too large to check here (over ' . (int) $DMS_CFG['dsc_max_mb'] . ' MB).'], 422);
+        } catch (RuntimeException $e) {
+            error_log('DMS signature check ' . $v['id'] . ': ' . $e->getMessage());
+            dms_audit('dsc_check', 'document', $d['id'], $d['workspace_id'], 'error', 'v' . $v['version_no'] . ': file unreadable');
+            dms_json(['error' => 'The stored file could not be read, so its signatures were not checked. Tell IT.'], 409);
+        }
+        $states = array_count_values(array_column($r['signatures'], 'state'));
+        if (!$r['cached']) {
+            dms_audit('dsc_check', 'document', $d['id'], $d['workspace_id'], 'success',
+                      'v' . $v['version_no'] . ': ' . ($states ? implode(', ', array_map(static fn($k, $n) => "$n $k", array_keys($states), $states)) : 'no signatures')
+                      . ($r['changed_after'] ? '; changed after the last signature' : ''));
+        }
+        unset($r['cached']);
+        dms_json($r + ['version_no' => (int) $v['version_no']]);
+    }
+
+    case 'quarantine': {
+        $wsId = $str('workspace_id');
+        if (!dms_is_uuid($wsId) || !dms_workspace($wsId)) dms_not_found();
+        if (dms_ws_role($u, $wsId) !== 'dept_admin') dms_deny($action, 'workspace', $wsId, $wsId);
+        $list = dms_quarantine_list($wsId);
+        dms_audit('quarantine_view', 'workspace', $wsId, $wsId, 'success', count($list) . ' files');
+        dms_json(['files' => $list, 'av_required' => (bool) $DMS_CFG['av_required'], 'engine' => $DMS_CFG['av_engine'] !== 'none']);
+    }
+    case 'quarantine_rescan':
+    case 'quarantine_release': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        if (dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') dms_deny($action, 'document', $d['id'], $d['workspace_id']);
+        try {
+            if ($action === 'quarantine_rescan') {
+                [$res, $status] = dms_quarantine_rescan($u, $d);
+                dms_json(['ok' => true, 'results' => $res, 'status' => $status]);
+            }
+            $reason = mb_substr(trim(preg_replace('/\s+/u', ' ', $str('reason'))), 0, 300);
+            if (mb_strlen($reason) < 10) dms_json(['error' => 'Say in a few words why this file is safe to release (at least 10 characters).'], 422);
+            dms_json(['ok' => true, 'released' => dms_quarantine_release($u, $d, $reason)]);
+        } catch (DomainException $e) {
+            $msg = ['scanner' => 'The virus scanner could not be reached, so nothing was changed. Try again later or ask IT.',
+                    'not_blocked' => 'This file is not blocked any more.',
+                    'latest_bad' => 'The latest version is still blocked or waiting for a scan. Restore an older clean version or add a clean one first.',
+                    'unreadable' => 'The stored content of this file cannot be read, so it cannot be scanned. Nothing was changed. Ask IT; you can still move it to the recycle bin.',
+                    'gone' => 'This file is no longer here.'][$e->getMessage()] ?? 'Nothing was changed.';
+            dms_audit($action === 'quarantine_rescan' ? 'av_review_rescan' : 'av_release', 'document', $d['id'], $d['workspace_id'], 'error', $e->getMessage());
+            dms_json(['error' => $msg], $e->getMessage() === 'scanner' ? 503 : 409);
+        }
+    }
+
+    case 'intake':
+    case 'intake_add': {
+        if (!dms_intake_available()) dms_json(['error' => 'Email and scanner intake is not set up on this server.'], 503);
+        $wsId = $action === 'intake' ? $str('workspace_id') : (string) ($in['workspace_id'] ?? '');
+        $ws = dms_is_uuid($wsId) ? dms_workspace($wsId) : null;
+        if (!$ws) dms_not_found();
+        if (dms_ws_role($u, $wsId) !== 'dept_admin') dms_deny($action, 'workspace', $wsId, $wsId);
+        if ($action === 'intake') {
+            dms_json(dms_intake_list($wsId) + ['authserv_set' => trim((string) $DMS_CFG['intake_authserv_id']) !== '']);
+        }
+        if (dms_ws_read_only($ws)) dms_json(['error' => 'This workspace is read-only.'], 409);
+        $r = dms_intake_add($u, $ws, (string) ($in['kind'] ?? ''), (string) ($in['name'] ?? ''), (string) ($in['folder'] ?? ''), (string) ($in['classification'] ?? 'internal'));
+        if (!$r['ok']) dms_json(['error' => $r['error']], $r['code']);
+        dms_json(['ok' => true, 'id' => $r['id']]);
+    }
+    case 'intake_change': {
+        if (!dms_intake_available()) dms_json(['error' => 'Email and scanner intake is not set up on this server.'], 503);
+        $ch = dms_intake_channel((string) ($in['id'] ?? ''));
+        if (!$ch) dms_not_found();
+        if (dms_ws_role($u, $ch['workspace_id']) !== 'dept_admin') dms_deny('intake_change', 'workspace', $ch['workspace_id'], $ch['workspace_id']);
+        $r = dms_intake_update($u, $ch, (string) ($in['op'] ?? ''));
+        if (!$r['ok']) dms_json(['error' => $r['error']], $r['code']);
+        dms_json(['ok' => true]);
+    }
+
+    /* ── the department's figures (dms/lib/reports.php) ── */
+    case 'report': {
+        $wsId = $str('workspace_id');
+        $ws = dms_is_uuid($wsId) ? dms_workspace($wsId) : null;
+        if (!$ws) dms_not_found();
+        if (dms_ws_role($u, $wsId) !== 'dept_admin' && !dms_is_project_admin($u, $ws['project_id']) && !$u['is_super']) dms_deny('report', 'workspace', $wsId, $wsId);
+        $days = (int) $str('days');
+        if (!isset(DMS_REPORT_PERIODS[$days])) $days = 30;
+        $rep = dms_report($ws, $days);
+        dms_audit('report', 'workspace', $wsId, $wsId, 'success', "last $days days");
+        dms_json($rep);
+    }
+
+    /* ── comparing two versions (dms/lib/compare.php) ── */
+    case 'compare': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_PREVIEW);
+        $ext = strtolower(pathinfo($d['name'], PATHINFO_EXTENSION));
+        if (!in_array($ext, DMS_COMPARE_EXT, true)) dms_json(['error' => 'Versions of this file type cannot be compared. PDF, Word, Excel, PowerPoint, text and CSV files can.'], 415);
+        $vs = [];
+        foreach (['from', 'to'] as $k) {
+            $st = $conn->prepare('SELECT v.*, x.name AS uploaded_by_name FROM dms_versions v LEFT JOIN users x ON x.id = v.uploaded_by WHERE v.id = ? AND v.document_id = ?');
+            $vid = $str($k);
+            $st->bind_param('ss', $vid, $d['id']);
+            $st->execute();
+            $vs[$k] = $st->get_result()->fetch_assoc();
+            if (!$vs[$k]) dms_json(['error' => 'Choose two versions of this file.'], 422);
+            if (in_array($vs[$k]['scan_status'], ['pending', 'infected'], true)) dms_json(['error' => 'Version ' . $vs[$k]['version_no'] . ' is being scanned or is blocked, so it cannot be compared.'], 409);
+        }
+        if ($vs['from']['id'] === $vs['to']['id']) dms_json(['error' => 'Choose two different versions.'], 422);
+        if ((int) $vs['from']['version_no'] > (int) $vs['to']['version_no']) [$vs['from'], $vs['to']] = [$vs['to'], $vs['from']];
+        // the same rate limit as previews and downloads: a comparison reads two versions
+        $w = (int) $DMS_CFG['dl_window_s'];
+        $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action IN ('download','preview','compare') AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL ? SECOND");
+        $st->bind_param('ii', $u['id'], $w);
+        $st->execute();
+        if ((int) $st->get_result()->fetch_row()[0] + 2 > (int) $DMS_CFG['dl_limit']) {
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'denied', 'rate limit');
+            dms_json(['error' => 'Too many files opened in a short time. Wait a few minutes and try again.'], 429);
+        }
+        $meta = static fn(array $v) => ['id' => $v['id'], 'version_no' => (int) $v['version_no'], 'size' => dms_bytes((int) $v['size_bytes']),
+                                         'uploaded_by' => $v['uploaded_by_name'], 'created_at' => $v['created_at']];
+        $label = 'v' . $vs['from']['version_no'] . ' with v' . $vs['to']['version_no'];
+        if ($vs['from']['sha256'] === $vs['to']['sha256']) {
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'success', "$label: identical files");
+            dms_json(['from' => $meta($vs['from']), 'to' => $meta($vs['to']), 'identical' => true, 'result' => ['added' => 0, 'removed' => 0, 'same' => true, 'rows' => [], 'truncated' => false]]);
+        }
+        try {
+            $ta = dms_compare_text($vs['from'], $ext, $whyA);
+            $tb = dms_compare_text($vs['to'], $ext, $whyB);
+        } catch (Throwable $e) {
+            // a version that fails its integrity check: the same alert as a download
+            error_log('[dms] compare ' . $d['id'] . ': ' . $e->getMessage());
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'error', 'integrity: ' . $e->getMessage());
+            foreach ($conn->query("SELECT id FROM users WHERE role = 'admin'")->fetch_all() as $a) {
+                dms_notify((int) $a[0], 'security_alert', "Stored file failed its integrity check (document {$d['id']}). Possible tampering or storage fault.");
+            }
+            dms_json(['error' => 'A version of this file failed its integrity check, so it was not compared. IT has been told.'], 500);
+        }
+        if ($ta === null || $tb === null) {
+            $why = $ta === null ? $whyA : $whyB;
+            $no = $ta === null ? $vs['from']['version_no'] : $vs['to']['version_no'];
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'error', "$label: v$no $why");
+            dms_json(['error' => $why === 'too large' ? "Version $no is too large to compare here. Download both versions instead."
+                : "Version $no has no text to compare (a scanned page or a picture). Preview both versions instead."], 422);
+        }
+        $res = dms_compare($ta, $tb);
+        dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'success',
+                  $label . ($res === null ? ': too different' : ($res['same'] ? ': same text' : ": +{$res['added']} -{$res['removed']} lines")));
+        dms_json(['from' => $meta($vs['from']), 'to' => $meta($vs['to']), 'identical' => false, 'result' => $res]);
+    }
+
+    /* ── sharing one file with someone outside the department (dms/lib/shares.php) ── */
+    case 'shared_with_me': {
+        if (!dms_shares_available()) dms_json(['documents' => []]);
+        dms_json(['documents' => dms_shared_with_me($u)]);
+    }
+    case 'shares':
+    case 'share_add':
+    case 'share_revoke': {
+        if (!dms_shares_available()) dms_json(['error' => 'Sharing is not set up yet (run sql/020_dms_shares.sql).'], 503);
+        $d = dms_doc_for($u, $action === 'shares' ? $str('id') : (string) ($in['id'] ?? ''), DMS_P_VIEW);
+        if ($action === 'shares') {
+            if (dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') dms_json(['error' => 'Only the Dept Admin can see who a file is shared with.'], 403);
+            dms_json(['shares' => dms_share_list($d), 'blocked' => dms_share_block($u, $d), 'max_days' => DMS_SHARE_MAX_DAYS,
+                      'download_allowed' => $d['classification'] !== 'confidential']);
+        }
+        if ($action === 'share_add') {
+            [$id, $err] = dms_share_add($u, $d, (string) ($in['who'] ?? ''), (int) ($in['days'] ?? 0), !empty($in['download']), (string) ($in['reason'] ?? ''));
+            if ($err) dms_json(['error' => $err[0]], $err[1]);
+            dms_json(['id' => $id]);
+        }
+        $err = dms_share_revoke($u, $d, (int) ($in['share_id'] ?? 0));
+        if ($err) dms_json(['error' => $err[0]], $err[1]);
+        dms_json(['ok' => true]);
+    }
+
+    /* ── related documents (dms/lib/links.php) ── */
+    case 'links':
+    case 'link_add':
+    case 'link_remove': {
+        if (!dms_links_available()) dms_json(['error' => 'Related files are not set up yet (run sql/019_dms_links.sql).'], 503);
+        $d = dms_doc_for($u, $action === 'links' ? $str('id') : (string) ($in['id'] ?? ''), DMS_P_VIEW);
+        if ($action === 'links') dms_json(['links' => dms_link_list($u, $d), 'can_add' => (bool) ($d['perms'] & DMS_P_EDIT_METADATA), 'max' => DMS_LINK_MAX]);
+        if ($action === 'link_add') {
+            [$id, $err] = dms_link_add($u, $d, (string) ($in['target_id'] ?? ''), (string) ($in['kind'] ?? 'related'), (string) ($in['note'] ?? ''));
+            if ($err) dms_json(['error' => $err[0]], $err[1]);
+            dms_json(['id' => $id]);
+        }
+        $err = dms_link_remove($u, $d, (int) ($in['link_id'] ?? 0));
+        if ($err) dms_json(['error' => $err[0]], $err[1]);
+        dms_json(['ok' => true]);
+    }
+
+    /* ── comments and @mentions (dms/lib/comments.php) ── */
+    case 'comments':
+    case 'comment_people':
+    case 'comment_add':
+    case 'comment_delete': {
+        if (!dms_comments_available()) dms_json(['error' => 'Comments are not set up yet (run sql/018_dms_comments.sql).'], 503);
+        $d = dms_doc_for($u, $action === 'comments' || $action === 'comment_people' ? $str('id') : (string) ($in['id'] ?? ''), DMS_P_VIEW);
+        if (!dms_comment_can_read($u, $d)) dms_json(['error' => 'Only people who can open this file can see and write its comments.'], 403);
+        if ($action === 'comments') dms_json(['comments' => dms_comment_list($u, $d), 'max' => DMS_COMMENT_MAX]);
+        if ($action === 'comment_people') dms_json(['people' => array_values(dms_comment_people($u, $d))]);
+        if ($action === 'comment_add') {
+            $r = dms_comment_add($u, $d, (string) ($in['body'] ?? ''), is_array($in['mentions'] ?? null) ? $in['mentions'] : []);
+            if (isset($r['error'])) dms_json($r, 422);
+            dms_json($r);
+        }
+        $why = dms_comment_delete($u, $d, (int) ($in['comment_id'] ?? 0));
+        if ($why !== null) dms_json(['error' => $why], str_starts_with($why, 'Only') ? 403 : 404);
+        dms_json(['ok' => true]);
+    }
+
+    /* ── several files at once (dms/lib/bulk.php); moving and deleting several use move_doc / delete_doc per file ── */
+    case 'bulk_classify': {
+        $ids = dms_bulk_ids($in['ids'] ?? [], DMS_BULK_MAX);
+        if ($ids === null) dms_json(['error' => 'Choose at most ' . DMS_BULK_MAX . ' files at a time.'], 422);
+        if (!$ids) dms_json(['error' => 'Choose at least one file.'], 422);
+        $cls = $str('classification');
+        if (!in_array($cls, ['public', 'internal', 'confidential', 'restricted'], true)) dms_json(['error' => 'Choose a classification.'], 422);
+        $res = dms_bulk_classify($u, $ids, $cls);
+        dms_json(['results' => $res, 'changed' => count(array_filter($res, static fn($r) => $r['ok'] && empty($r['unchanged'])))]);
+    }
+
+    case 'download_zip': {
+        $ids = dms_bulk_ids($in['ids'] ?? [], DMS_ZIP_MAX_FILES);
+        if ($ids === null) dms_json(['error' => 'A ZIP can hold at most ' . DMS_ZIP_MAX_FILES . ' files. Choose fewer.'], 422);
+        if (!$ids) dms_json(['error' => 'Choose at least one file.'], 422);
+        // every file must be downloadable by this person, or nothing is sent (each refusal is audited)
+        $docs = [];
+        foreach ($ids as $id) $docs[] = dms_doc_for($u, $id, DMS_P_DOWNLOAD);
+        $files = [];
+        $total = 0;
+        $used = [];
+        foreach ($docs as $d) {
+            $st = $conn->prepare('SELECT * FROM dms_versions WHERE id = ? AND document_id = ?');
+            $st->bind_param('ss', $d['current_version_id'], $d['id']);
+            $st->execute();
+            $v = $st->get_result()->fetch_assoc();
+            if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_json(['error' => '"' . $d['name'] . '" is being scanned or is blocked, so it cannot be downloaded yet. Leave it out and try again.'], 409);
+            $total += (int) $v['size_bytes'];
+            $files[] = ['doc' => $d, 'version' => $v, 'name' => dms_zip_name($d['name'], $used), 'mtime' => strtotime((string) $v['created_at']) ?: time()];
+        }
+        if ($total > (int) $DMS_CFG['zip_max_bytes']) {
+            dms_json(['error' => 'These files come to ' . dms_bytes($total) . '; one ZIP can hold at most ' . dms_bytes((int) $DMS_CFG['zip_max_bytes']) . '. Choose fewer files.'], 413);
+        }
+        // the same rate limit as single downloads: every file in the ZIP counts
+        $w = (int) $DMS_CFG['dl_window_s'];
+        $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action IN ('download','preview') AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL ? SECOND");
+        $st->bind_param('ii', $u['id'], $w);
+        $st->execute();
+        $n = (int) $st->get_result()->fetch_row()[0];
+        if ($n + count($files) > (int) $DMS_CFG['dl_limit']) {
+            dms_audit('download_zip', null, null, $docs[0]['workspace_id'], 'denied', 'rate limit: ' . count($files) . ' files, ' . $n . ' already in the window');
+            dms_json(['error' => 'That would be more downloads than allowed in a short time (' . (int) $DMS_CFG['dl_limit'] . ' in ' . intdiv($w, 60) . ' minutes). Wait a few minutes, or choose fewer files.'], 429);
+        }
+        // first pass: decrypt and check every file before anything is sent
+        try {
+            foreach ($files as $i => $f) $files[$i]['crc'] = dms_zip_crc($f['version']);
+        } catch (Throwable $e) {
+            error_log('[dms] zip ' . ($f['doc']['id'] ?? '?') . ': ' . $e->getMessage());
+            dms_audit('download_zip', 'document', $f['doc']['id'], $f['doc']['workspace_id'], 'error', 'integrity: ' . $e->getMessage());
+            foreach ($conn->query("SELECT id FROM users WHERE role = 'admin'")->fetch_all() as $a) {
+                dms_notify((int) $a[0], 'security_alert', "Stored file failed its integrity check (document {$f['doc']['id']}). Possible tampering or storage fault.");
+            }
+            dms_json(['error' => '"' . $f['doc']['name'] . '" failed its integrity check, so the ZIP was not sent. IT has been told.'], 500);
+        }
+        foreach ($files as $f) {
+            $d = $f['doc'];
+            dms_audit('download', 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $f['version']['version_no'] . ' in a ZIP of ' . count($files));
+            if (dms_ws_role($u, $d['workspace_id']) === null && dms_break_glass_active($u, $d['workspace_id'])) {
+                $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");
+                $st->bind_param('s', $d['workspace_id']);
+                $st->execute();
+                foreach ($st->get_result()->fetch_all() as $r) dms_notify((int) $r[0], 'break_glass', "{$u['name']} (IT) downloaded \"{$d['name']}\" under break-glass access.");
+            }
+        }
+        $zipName = 'SJVN-documents-' . (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d-Hi') . '.zip';
+        while (ob_get_level()) ob_end_clean();
+        header_remove('X-Frame-Options');
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . $zipName . '"');
+        header("Content-Security-Policy: default-src 'none'; sandbox");
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store, private');
+        header('Content-Length: ' . dms_zip_length($files));
+        try {
+            dms_zip_stream($files, static function (string $c) { echo $c; flush(); });
+        } catch (Throwable $e) {
+            // checked a moment ago, so this is a storage fault mid-stream: the ZIP stops short of Content-Length
+            error_log('[dms] zip stream: ' . $e->getMessage());
+            dms_audit('download_zip', null, null, $docs[0]['workspace_id'], 'error', 'stream: ' . $e->getMessage());
+        }
+        exit;
+    }
+
+    /* ── my documents (dms/lib/mydocs.php): recent, starred, checked out by me ── */
+    case 'my_docs': {
+        $kind = $str('kind');
+        if (!in_array($kind, DMS_MY_KINDS, true)) $kind = 'recent';
+        $docs = array_map(static function ($r) use ($utcIso) { $r['last_at'] = $utcIso($r['last_at']); return $r; }, dms_my_docs($u, $kind));
+        dms_json(['kind' => $kind, 'documents' => $docs, 'counts' => dms_my_counts($u)]);
+    }
+
+    case 'star': {
+        if (!dms_stars_available()) dms_json(['error' => 'Stars are not set up yet (sql/016_dms_my_docs.sql).'], 503);
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        $on = dms_star_set($u, $d, $str('on') !== '0');
+        dms_json(['ok' => true, 'starred' => $on]);
     }
 
     case 'view_info':
@@ -128,6 +470,16 @@ try {
         $st->execute();
         $v = $st->get_result()->fetch_assoc();
         if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_not_found();
+        if (!in_array($ext, DMS_VIEW_TYPES, true)) {
+            // Office or text file: the pages come from its PDF preview copy
+            $r = dms_rendition_for($v, $ext, $why);
+            if (!$r) {
+                dms_audit($action === 'view_info' ? 'view_restricted' : 'view_page', 'document', $d['id'], $d['workspace_id'], 'error', 'preview copy: ' . $why);
+                dms_json(['error' => 'A view of this file could not be made.'], 422);
+            }
+            $v = ['storage_key' => $r['storage_key'], 'wrapped_dek' => $r['wrapped_dek'], 'sha256' => $r['sha256'], 'size_bytes' => $r['size_bytes']];
+            $ext = 'pdf';
+        }
         if ($action === 'view_info') {
             dms_audit('view_restricted', 'document', $d['id'], $d['workspace_id'], 'success', 'opened watermarked view');
             dms_json(['pages' => dms_view_page_count($v, $ext)]);
@@ -160,8 +512,13 @@ try {
 
     case 'search': {
         $ws = $str('workspace_id');
-        $res = dms_search($u, mb_substr($str('q'), 0, 100), dms_is_uuid($ws) ? $ws : null);
-        dms_audit('search', null, null, dms_is_uuid($ws) ? $ws : null, 'success', 'q=' . mb_substr($str('q'), 0, 100) . ' hits=' . count($res));
+        $type = $str('type');
+        $exp = $str('expiring');
+        $filters = ['type' => isset(dms_doc_types()[$type]) ? $type : null,
+                    'expiring' => dms_doc_types_available() && in_array($exp, ['30', '90', 'expired'], true) ? $exp : null];
+        $res = dms_search($u, mb_substr($str('q'), 0, 100), dms_is_uuid($ws) ? $ws : null, $filters);
+        dms_audit('search', null, null, dms_is_uuid($ws) ? $ws : null, 'success', 'q=' . mb_substr($str('q'), 0, 100)
+                  . ($filters['type'] ? ' type=' . $filters['type'] : '') . ($filters['expiring'] ? ' expiring=' . $filters['expiring'] : '') . ' hits=' . count($res));
         dms_json(['results' => $res]);
     }
 
@@ -170,7 +527,7 @@ try {
         $need = $action === 'download' ? DMS_P_DOWNLOAD : DMS_P_PREVIEW;
         $d = dms_doc_for($u, $str('id'), $need);
         $ext = strtolower(pathinfo($d['name'], PATHINFO_EXTENSION));
-        if ($action === 'preview' && !isset($DMS_CFG['previewable'][$ext])) dms_json(['error' => 'This file type has no preview. Download it instead.'], 415);
+        if ($action === 'preview' && !dms_previewable_ext($ext)) dms_json(['error' => 'This file type has no preview. Download it instead.'], 415);
 
         // rate limit + anomaly alert on bulk downloading
         $w = (int) $DMS_CFG['dl_window_s'];
@@ -195,8 +552,22 @@ try {
         $st->execute();
         $v = $st->get_result()->fetch_assoc();
         if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_not_found();
+        $copy = '';
+        if ($action === 'preview' && !isset($DMS_CFG['previewable'][$ext])) {
+            // Office or text file: serve its PDF preview copy (dms/lib/rendition.php), made now if needed
+            $r = dms_rendition_for($v, $ext, $why);
+            if (!$r) {
+                dms_audit('preview', 'document', $d['id'], $d['workspace_id'], 'error', 'v' . $v['version_no'] . ' preview copy: ' . $why);
+                dms_json(['error' => $why === 'too large' ? 'This file is too large to preview. Download it instead.'
+                                                          : 'A preview of this file could not be made. Download it instead.'], 422);
+            }
+            $v = ['storage_key' => $r['storage_key'], 'wrapped_dek' => $r['wrapped_dek'], 'sha256' => $r['sha256'],
+                  'size_bytes' => $r['size_bytes'], 'version_no' => $v['version_no']];
+            $ext = 'pdf';
+            $copy = ' (PDF copy)';
+        }
 
-        dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $v['version_no'] . ($d['perms'] && dms_ws_role($u, $d['workspace_id']) === null ? ' [' . (dms_break_glass_active($u, $d['workspace_id']) ? 'BREAK-GLASS' : 'policy') . ']' : ''));
+        dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $v['version_no'] . $copy . ($d['perms'] && dms_ws_role($u, $d['workspace_id']) === null ? ' [' . (dms_break_glass_active($u, $d['workspace_id']) ? 'BREAK-GLASS' : (dms_share_active($u, $d['id']) ? 'shared' : 'policy')) . ']' : ''));
         if (dms_ws_role($u, $d['workspace_id']) === null && dms_break_glass_active($u, $d['workspace_id'])) {
             // break-glass reads are told to the owning Dept Admins every time
             $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");
@@ -208,7 +579,7 @@ try {
         // Headers go out only once the first chunk has been decrypted and authenticated: a missing or tampered
         // blob is answered with a clean 500 and not one plaintext byte. (A later chunk failing stops the stream
         // short of Content-Length, so the browser reports the download as failed.)
-        $fname = $d['name'];
+        $fname = $copy !== '' ? $d['name'] . '.pdf' : $d['name'];
         $ascii = preg_replace('/[^A-Za-z0-9._ -]/', '_', $fname);
         $sent = false;
         $sendHeaders = static function () use ($action, $v, $fname, $ascii, $ext, $DMS_CFG) {
@@ -290,7 +661,13 @@ try {
     }
 
     case 'notifications': {
-        $st = $conn->prepare('SELECT id, kind, message, is_read, created_at FROM dms_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50');
+        // a notification about a file (mentions, comments) carries where it is, so the list can open it; the file
+        // itself is still checked when it is opened
+        $st = $conn->prepare(dms_comments_available()
+            ? 'SELECT n.id, n.kind, n.message, n.is_read, n.created_at, n.document_id, d.workspace_id, d.folder_id
+               FROM dms_notifications n LEFT JOIN dms_documents d ON d.id = n.document_id AND d.deleted_at IS NULL
+               WHERE n.user_id = ? ORDER BY n.id DESC LIMIT 50'
+            : 'SELECT id, kind, message, is_read, created_at FROM dms_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50');
         $st->bind_param('i', $u['id']);
         $st->execute();
         dms_json(['notifications' => $st->get_result()->fetch_all(MYSQLI_ASSOC)]);
@@ -705,6 +1082,7 @@ try {
     /* ── documents ──────────────────────────────────────────────── */
     case 'update_meta': {
         $d = dms_doc_for($u, $str('id'), DMS_P_EDIT_METADATA);
+        $isDA  = dms_ws_role($u, $d['workspace_id']) === 'dept_admin';
         $title = mb_substr(trim($str('title')), 0, 250) ?: null;
         $num   = mb_substr(trim($str('doc_number')), 0, 80) ?: null;
         $type  = mb_substr(trim($str('doc_type')), 0, 60) ?: null;
@@ -715,25 +1093,95 @@ try {
         if (!in_array($cls, ['public', 'internal', 'confidential', 'restricted'], true)) $cls = $d['classification'];
         // lowering a classification is a Dept Admin decision
         $rank = ['public' => 0, 'internal' => 1, 'confidential' => 2, 'restricted' => 3];
-        if ($rank[$cls] < $rank[$d['classification']] && dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') {
+        if ($rank[$cls] < $rank[$d['classification']] && !$isDA) {
             dms_json(['error' => 'Only the Dept Admin can lower a classification.'], 403);
+        }
+
+        /* document types (dms/lib/doctypes.php). A client that sends type_code uses the standard types; one that does
+           not (older scripts, bulk tools) keeps the free-text doc_type and doc_number exactly as before. */
+        $typed = dms_doc_types_available() && array_key_exists('type_code', $in);
+        $numbered = dms_doc_types_available() && $d['numbered_at'] !== null;
+        $fields = dms_doc_types_available() ? dms_type_fields_of($d) : [];
+        $expires = $d['expires_on'] ?? null;
+        $giveNumber = null;
+        if ($numbered) $num = $d['doc_number'];          // a given number never changes
+        if ($typed) {
+            $code = $str('type_code');
+            $types = dms_doc_types();
+            $t = $code === '' ? null : ($types[$code] ?? null);
+            if ($code !== '' && !$t) dms_json(['error' => 'Choose a document type from the list.'], 422);
+            $oldType = dms_doc_type_for_label($d['doc_type']);
+            if ($numbered && !$t) dms_json(['error' => 'This document has the number ' . $d['doc_number'] . ', so it must keep a type.'], 409);
+            if ($numbered && $t && (!$oldType || $oldType['code'] !== $t['code']) && !$isDA) {
+                dms_json(['error' => 'This document already has the number ' . $d['doc_number'] . '. Only the Dept Admin can change its type; the number stays.'], 403);
+            }
+            $posted = $in['fields'] ?? [];
+            if (!is_array($posted)) $posted = [];
+            if ($t) {
+                [$fields, $expires, $errs] = dms_type_fields_clean($t, $posted);
+                if ($errs) dms_json(['error' => reset($errs), 'fields' => $errs], 422);
+                $type = $t['label'];
+                if (!$numbered) {
+                    if ($d['doc_number'] !== null && $d['doc_number'] !== '') $fields['earlier_number'] = mb_substr($d['doc_number'], 0, 80);
+                    $giveNumber = $t['code'];
+                }
+            } else {
+                // no standard type: a free-text number may still be recorded (a number from outside, for example)
+                $fields = [];
+                $expires = null;
+                $type = ($d['doc_type'] !== null && !dms_doc_type_for_label($d['doc_type'])) ? $d['doc_type'] : null;   // keep an old free-text type
+            }
         }
         // type and date decide retention: while a file is held or under retention only the Dept Admin may change them
         $retNow = dms_delete_block($d) !== null;
-        if ($retNow && (mb_strtolower((string) $type) !== mb_strtolower((string) $d['doc_type']) || $date !== $d['doc_date'])
-            && dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') {
+        if ($retNow && (mb_strtolower((string) $type) !== mb_strtolower((string) $d['doc_type']) || $date !== $d['doc_date']) && !$isDA) {
             dms_json(['error' => 'This file is under legal hold or a retention rule: only the Dept Admin can change its type or date.'], 403);
         }
-        $st = $conn->prepare('UPDATE dms_documents SET title = ?, doc_number = ?, doc_type = ?, tags = ?, doc_date = ?, classification = ? WHERE id = ?');
-        $st->bind_param('sssssss', $title, $num, $type, $tags, $date, $cls, $d['id']);
-        $st->execute();
+
+        $conn->begin_transaction();
+        try {
+            $numberedAt = $d['numbered_at'] ?? null;
+            if ($giveNumber !== null) {
+                // re-read under lock: two people saving the same file at once must not both number it
+                $st = $conn->prepare('SELECT numbered_at, doc_number FROM dms_documents WHERE id = ? FOR UPDATE');
+                $st->bind_param('s', $d['id']);
+                $st->execute();
+                $now = $st->get_result()->fetch_assoc();
+                if ($now['numbered_at'] !== null) {
+                    $num = $now['doc_number'];
+                    $numberedAt = $now['numbered_at'];
+                    $giveNumber = null;
+                } else {
+                    $num = dms_next_number(dms_workspace($d['workspace_id']), $giveNumber);
+                    $numberedAt = gmdate('Y-m-d H:i:s');
+                }
+            }
+            if (dms_doc_types_available()) {
+                $fj = $fields ? json_encode($fields, JSON_UNESCAPED_UNICODE) : null;
+                $st = $conn->prepare('UPDATE dms_documents SET title = ?, doc_number = ?, doc_type = ?, tags = ?, doc_date = ?, classification = ?,
+                                             type_fields = ?, expires_on = ?, numbered_at = ? WHERE id = ?');
+                $st->bind_param('ssssssssss', $title, $num, $type, $tags, $date, $cls, $fj, $expires, $numberedAt, $d['id']);
+            } else {
+                $st = $conn->prepare('UPDATE dms_documents SET title = ?, doc_number = ?, doc_type = ?, tags = ?, doc_date = ?, classification = ? WHERE id = ?');
+                $st->bind_param('sssssss', $title, $num, $type, $tags, $date, $cls, $d['id']);
+            }
+            $st->execute();
+            $conn->commit();
+        } catch (Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
         if (in_array($cls, ['confidential', 'restricted'], true) && dms_text_index_available()) {
             $st = $conn->prepare('DELETE FROM dms_doc_text WHERE document_id = ?');   // never keep plain text of a confidential file
             $st->bind_param('s', $d['id']);
             $st->execute();
         }
-        dms_audit('edit_metadata', 'document', $d['id'], $d['workspace_id'], 'success', $cls !== $d['classification'] ? "classification {$d['classification']} → $cls" : null);
-        dms_json(['ok' => true]);
+        $note = [];
+        if ($cls !== $d['classification']) $note[] = "classification {$d['classification']} → $cls";
+        if ((string) $type !== (string) $d['doc_type']) $note[] = 'type ' . ($d['doc_type'] ?? '—') . ' → ' . ($type ?? '—');
+        dms_audit('edit_metadata', 'document', $d['id'], $d['workspace_id'], 'success', $note ? implode('; ', $note) : null);
+        if ($giveNumber !== null) dms_audit('doc_number', 'document', $d['id'], $d['workspace_id'], 'success', 'number ' . $num . ' given (type ' . $giveNumber . ')');
+        dms_json(['ok' => true, 'doc_number' => $num, 'numbered' => $numberedAt !== null, 'new_number' => $giveNumber !== null]);
     }
 
     case 'rename_doc': {

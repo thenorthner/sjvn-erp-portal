@@ -1,12 +1,13 @@
 <?php
 if (!defined('DMS')) { http_response_code(404); exit; }
+require_once __DIR__ . '/keys.php';   // which key wraps a file key (local keys, or Vault Transit / HSM)
 
 /*
  * Storage: files are encrypted with AES-256-GCM under a random per-file key (DEK); the DEK is wrapped with the
  * master key (KEK) and stored in dms_versions.wrapped_dek. Blobs live outside the web root under random names:
  *   <storage_dir>/objects/ab/cd/<64 hex>
- * The KEK comes from DMS_MASTER_KEY or the key file, never from code or the database. In production put it in
- * the KMS/HSM and replace dms_kek() with a call to it.
+ * The KEK comes from DMS_MASTER_KEY or the key file, never from code or the database. dms/lib/keys.php picks the
+ * key that wraps new DEKs (a newer local key, or a key in Vault Transit / an HSM) and reads the key id of old ones.
  */
 
 const DMS_BLOB_MAGIC_V1 = "DMS1";   // legacy: whole file in one GCM message (read support only)
@@ -21,6 +22,13 @@ function dms_kek(): string
     $b64 = $DMS_CFG['master_key_b64'];
     if ($b64 === '' && is_file($DMS_CFG['key_file']) && is_readable($DMS_CFG['key_file'])) {
         $b64 = trim((string) file_get_contents($DMS_CFG['key_file']));
+    }
+    // the master key kept wrapped by Vault (php dms/cli/keys.php protect-master): no plain key on disk
+    $wf = (string) ($DMS_CFG['master_key_wrapped_file'] ?? '');
+    if ($b64 === '' && $wf !== '' && is_file($wf) && is_readable($wf)) {
+        [$id, $ct] = array_pad(explode("\n", trim((string) file_get_contents($wf)), 2), 2, '');
+        if (!str_starts_with($id, 'v:') || !dms_key_valid_id($id)) throw new RuntimeException('DMS wrapped master key file is not valid');
+        $b64 = base64_encode(dms_vault_unwrap(substr($id, 2), trim($ct), 'dms-master-k1'));
     }
     $raw = base64_decode($b64, true);
     if ($raw === false || strlen($raw) !== 32) {
@@ -118,9 +126,10 @@ final class DmsBlobWriter
         $this->buf = '';
         if (!fflush($this->fh) || !fclose($this->fh)) throw new RuntimeException('storage write failed');
         $this->fh = null;
+        // wrap first: if the key service fails, abort() removes the .part file and nothing is left without a key
+        $wrapped = dms_wrap_dek($this->dek, $this->key);
         if (!rename($this->path . '.part', $this->path)) throw new RuntimeException('storage write failed');
         $this->done = true;
-        $wrapped = dms_gcm_encrypt($this->dek, dms_kek(), 'dek:' . $this->key);
         sodium_memzero($this->dek);
         return [$this->key, $wrapped, hash_final($this->hash), $this->size];
     }
@@ -160,11 +169,7 @@ function dms_store_file(string $plainPath): array
 
 function dms_unwrap_dek(array $version): string
 {
-    try {
-        return dms_gcm_decrypt($version['wrapped_dek'], dms_kek(), 'dek:' . $version['storage_key']);
-    } catch (RuntimeException $e) {
-        return dms_gcm_decrypt($version['wrapped_dek'], dms_kek());   // DMS1-era wrapping had no AAD
-    }
+    return dms_unwrap_dek_with($version['wrapped_dek'], $version['storage_key']);   // dms/lib/keys.php: by key id
 }
 
 /**

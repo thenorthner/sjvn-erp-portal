@@ -121,28 +121,43 @@ function dms_list_folder(array $u, array $folder, int $page = 1, string $sort = 
         }
     }
 
-    $st = $conn->prepare("SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND folder_id = ? AND deleted_at IS NULL AND name_lc LIKE ?");
+    // R8: total and pages count only what this user may view. Pass 1 takes the few columns the permission check
+    // needs for every match, in display order; pass 2 loads full rows for this page's ids only.
+    $st = $conn->prepare("SELECT d.id, d.classification, d.status, d.owner_id, d.locked_by, d.workspace_id, d.folder_id
+                          FROM dms_documents d WHERE d.workspace_id = ? AND d.folder_id = ? AND d.deleted_at IS NULL AND d.name_lc LIKE ?
+                          ORDER BY d.$order $dir, d.id $dir");
     $st->bind_param('sss', $folder['workspace_id'], $folder['id'], $like);
     $st->execute();
-    $total = (int) $st->get_result()->fetch_row()[0];
-
-    $st = $conn->prepare("SELECT d.id, d.name, d.title, d.doc_number, d.doc_type, d.doc_date, d.tags, d.classification, d.status,
-                                 d.size_bytes, d.updated_at, d.owner_id, d.locked_by, d.workspace_id, d.folder_id, d.deleted_at,
-                                 u.name AS owner_name, (SELECT MAX(version_no) FROM dms_versions v WHERE v.document_id = d.id) AS version_no
-                          FROM dms_documents d LEFT JOIN users u ON u.id = d.owner_id
-                          WHERE d.workspace_id = ? AND d.folder_id = ? AND d.deleted_at IS NULL AND d.name_lc LIKE ?
-                          ORDER BY d.$order $dir LIMIT ? OFFSET ?");
-    $st->bind_param('sssii', $folder['workspace_id'], $folder['id'], $like, $lim, $off);
-    $st->execute();
-    $docs = [];
+    $visible = [];
     foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $d) {
+        if (dms_doc_perms($u, $d, $folder) & DMS_P_VIEW) $visible[] = $d['id'];
+    }
+    $total = count($visible);
+    $pageIds = array_slice($visible, $off, $lim);
+    $rows = [];
+    if ($pageIds) {
+        $xcol = dms_doc_types_available() ? 'd.expires_on' : 'NULL AS expires_on';
+        $marks = implode(',', array_fill(0, count($pageIds), '?'));
+        $st = $conn->prepare("SELECT d.id, d.name, d.title, d.doc_number, d.doc_type, d.doc_date, d.tags, d.classification, d.status, $xcol,
+                                     d.size_bytes, d.updated_at, d.owner_id, d.locked_by, d.workspace_id, d.folder_id, d.deleted_at,
+                                     u.name AS owner_name, (SELECT MAX(version_no) FROM dms_versions v WHERE v.document_id = d.id) AS version_no
+                              FROM dms_documents d LEFT JOIN users u ON u.id = d.owner_id
+                              WHERE d.id IN ($marks) AND d.deleted_at IS NULL");
+        $st->bind_param(str_repeat('s', count($pageIds)), ...$pageIds);
+        $st->execute();
+        $byId = array_column($st->get_result()->fetch_all(MYSQLI_ASSOC), null, 'id');
+        foreach ($pageIds as $id) if (isset($byId[$id])) $rows[] = $byId[$id];
+    }
+    $docs = [];
+    foreach ($rows as $d) {
         $bits = dms_doc_perms($u, $d, $folder);
         if (!($bits & DMS_P_VIEW)) continue;
         $d['perms'] = dms_perm_names($bits);
         $d['size'] = dms_bytes((int) $d['size_bytes']);
         $d['locked'] = $d['locked_by'] !== null;
         $d['locked_by_me'] = (int) $d['locked_by'] === $u['id'];
-        $d['previewable'] = isset($GLOBALS['DMS_CFG']['previewable'][strtolower(pathinfo($d['name'], PATHINFO_EXTENSION))]) && in_array('PREVIEW', $d['perms'], true);
+        $d['previewable'] = dms_previewable_ext(pathinfo($d['name'], PATHINFO_EXTENSION)) && in_array('PREVIEW', $d['perms'], true);
+        $d['days_left'] = dms_days_left($d['expires_on']);
         unset($d['owner_id'], $d['locked_by'], $d['workspace_id'], $d['deleted_at']);
         $docs[] = $d;
     }
@@ -153,16 +168,39 @@ function dms_list_folder(array $u, array $folder, int $page = 1, string $sort = 
  * Search: name + metadata, ALWAYS permission-filtered per result. Only workspaces the user can read are queried,
  * so names from other workspaces never leave the database.
  */
-function dms_search(array $u, string $q, ?string $wsId = null): array
+function dms_search(array $u, string $q, ?string $wsId = null, array $filters = []): array
 {
     global $conn;
     $q = trim($q);
-    if (mb_strlen($q) < 2) return [];
+    $type = $filters['type'] ?? null;            // a code from dms_doc_types()
+    $exp  = $filters['expiring'] ?? null;        // '30', '90' (days from today) or 'expired'
+    $filtered = $type !== null || $exp !== null;
+    if (mb_strlen($q) < 2 && !$filtered) return [];
     $wsIds = array_column(dms_content_workspaces($u), 'id');
     if ($wsId !== null) $wsIds = in_array($wsId, $wsIds, true) ? [$wsId] : [];
     if (!$wsIds) return [];
     $in = implode(',', array_fill(0, count($wsIds), '?'));
     $rows = [];
+    // type and expiry filters: applied in SQL, and on their own when no words were typed
+    $fSql = '';
+    $fArgs = [];
+    if ($type !== null) { $fSql .= ' AND d.doc_type = ?'; $fArgs[] = dms_doc_types()[$type]['label']; }
+    if ($exp !== null) {
+        $today = (new DateTimeImmutable('today', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        if ($exp === 'expired') { $fSql .= ' AND d.expires_on < ?'; $fArgs[] = $today; }
+        else { $fSql .= ' AND d.expires_on >= ? AND d.expires_on <= ?'; $fArgs[] = $today; $fArgs[] = (new DateTimeImmutable($today))->modify('+' . (int) $exp . ' days')->format('Y-m-d'); }
+    }
+    if (mb_strlen($q) < 2) {
+        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
+                              FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
+                              WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL $fSql
+                              ORDER BY " . ($exp !== null ? 'd.expires_on ASC' : 'd.updated_at DESC') . " LIMIT 300");
+        $st->bind_param(str_repeat('s', count($wsIds) + count($fArgs)), ...array_merge($wsIds, $fArgs));
+        $st->execute();
+        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+        $ft = null;
+        goto results;
+    }
     // 1. the full-text index (dms_bulk.sql): every word must match, as a word or the start of one ("turb" → turbine)
     $ft = dms_ft_query($q);
     if ($ft !== null && dms_ft_available()) {
@@ -170,9 +208,9 @@ function dms_search(array $u, string $q, ?string $wsId = null): array
                                      MATCH(d.name, d.title, d.doc_number, d.doc_type, d.tags) AGAINST (? IN BOOLEAN MODE) AS score
                               FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
                               WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
-                                AND MATCH(d.name, d.title, d.doc_number, d.doc_type, d.tags) AGAINST (? IN BOOLEAN MODE)
+                                AND MATCH(d.name, d.title, d.doc_number, d.doc_type, d.tags) AGAINST (? IN BOOLEAN MODE) $fSql
                               ORDER BY score DESC, d.updated_at DESC LIMIT 300");
-        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's', $ft, ...array_merge($wsIds, [$ft]));
+        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's' . str_repeat('s', count($fArgs)), $ft, ...array_merge($wsIds, [$ft], $fArgs));
         $st->execute();
         $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
     }
@@ -183,10 +221,10 @@ function dms_search(array $u, string $q, ?string $wsId = null): array
                               FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
                               WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
                                 AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
-                                     OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?)
+                                     OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?) $fSql
                               ORDER BY d.updated_at DESC LIMIT 300");
-        $types = str_repeat('s', count($wsIds)) . 'sssss';
-        $st->bind_param($types, ...array_merge($wsIds, [$like, $like, $like, $like, $like]));
+        $types = str_repeat('s', count($wsIds)) . 'sssss' . str_repeat('s', count($fArgs));
+        $st->bind_param($types, ...array_merge($wsIds, [$like, $like, $like, $like, $like], $fArgs));
         $st->execute();
         $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
     }
@@ -198,9 +236,9 @@ function dms_search(array $u, string $q, ?string $wsId = null): array
                               FROM dms_doc_text t JOIN dms_documents d ON d.id = t.document_id JOIN dms_folders f ON f.id = d.folder_id
                               WHERE t.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
                                 AND d.classification IN ('public','internal') AND t.version_id = d.current_version_id
-                                AND MATCH(t.body) AGAINST (? IN BOOLEAN MODE)
+                                AND MATCH(t.body) AGAINST (? IN BOOLEAN MODE) $fSql
                               ORDER BY score DESC LIMIT 200");
-        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's', $ft, ...array_merge($wsIds, [$ft]));
+        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's' . str_repeat('s', count($fArgs)), $ft, ...array_merge($wsIds, [$ft], $fArgs));
         $st->execute();
         foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
             if (isset($seen[$r['id']])) continue;
@@ -208,6 +246,7 @@ function dms_search(array $u, string $q, ?string $wsId = null): array
             $rows[] = $r;
         }
     }
+    results:
     $out = [];
     foreach ($rows as $d) {
         $folder = ['id' => $d['folder_id'], 'workspace_id' => $d['workspace_id'], 'path' => $d['path'], 'inherit_perms' => $d['inherit_perms']];
@@ -224,7 +263,8 @@ function dms_search(array $u, string $q, ?string $wsId = null): array
                   'classification' => $d['classification'], 'status' => $d['status'], 'size' => dms_bytes((int) $d['size_bytes']),
                   'updated_at' => $d['updated_at'], 'folder_id' => $d['folder_id'], 'folder_name' => $d['folder_name'],
                   'workspace' => $ws['project_code'] . ' / ' . $ws['department'], 'perms' => dms_perm_names($bits),
-                  'match' => $snippet !== null ? 'content' : 'details', 'snippet' => $snippet];
+                  'match' => $snippet !== null ? 'content' : 'details', 'snippet' => $snippet,
+                  'doc_type' => $d['doc_type'], 'expires_on' => $d['expires_on'] ?? null, 'days_left' => dms_days_left($d['expires_on'] ?? null)];
         if (count($out) >= 100) break;
     }
     return $out;
@@ -376,6 +416,7 @@ function dms_purge_document_locked(mysqli $conn, string $docId, string $mode, ?s
     $st->execute();
     $vers = $st->get_result()->fetch_all(MYSQLI_ASSOC);
     $freed = array_sum(array_map('intval', array_column($vers, 'size_bytes')));
+    $rendKeys = function_exists('dms_rendition_keys') ? dms_rendition_keys($conn, $docId) : [];   // preview PDFs go with the versions
     $st = $conn->prepare('DELETE FROM dms_documents WHERE id = ?');   // versions cascade
     $st->bind_param('s', $docId);
     $st->execute();
@@ -383,7 +424,7 @@ function dms_purge_document_locked(mysqli $conn, string $docId, string $mode, ?s
     $st = $conn->prepare('UPDATE dms_workspaces SET used_bytes = IF(used_bytes >= ?, used_bytes - ?, 0) WHERE id = ?');
     $st->bind_param('iis', $freed, $freed, $d['workspace_id']);
     $st->execute();
-    return ['freed' => $freed, 'keys' => array_column($vers, 'storage_key')];
+    return ['freed' => $freed, 'keys' => array_merge(array_column($vers, 'storage_key'), $rendKeys)];
 }
 
 /**

@@ -25,7 +25,7 @@ mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 $ROOT = dirname(__DIR__, 2);
 $TMP = sys_get_temp_dir() . '/dms-regress-api-' . bin2hex(random_bytes(4));
 foreach (['sess', 'storage/objects', 'files', 'meta'] as $d) mkdir("$TMP/$d", 0700, true);
-$ENV = array_merge(getenv(), ['DMS_STORAGE_DIR' => "$TMP/storage", 'DMS_AV_REQUIRED' => 'false']);
+$ENV = array_merge(getenv(), ['DMS_STORAGE_DIR' => "$TMP/storage", 'DMS_AV_REQUIRED' => 'false', 'DMS_TWO_PERSON' => 'false']);   // two-person approval: run.php test 40
 $RUN = strtoupper(bin2hex(random_bytes(3)));
 $db = new mysqli('localhost', 'root', '', 'sjvn');
 $db->set_charset('utf8mb4');

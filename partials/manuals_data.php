@@ -14,7 +14,7 @@ $pdfs = [
     'flcm' => 'pdf/FLCM',
     'sd' => 'pdf/USER MANUAL VERSION 4',
     'legal' => 'pdf/TCS Tech Proposal_Odisha GRIDCO MBC (2)',
-    'mdcc' => 'pdf/TCS Tech Proposal_Odisha GRIDCO MBC (2)',
+    'mdcc' => '',   /* no MDCC manual yet: this used to point at the Litigation (legal) PDF; shows "File missing" until the real one is added */
     'primavera' => 'pdf/FS_TS template',
     'csi' => 'pdf/customer satisfaction index',
 
@@ -87,7 +87,7 @@ $pdfs = [
     'o4' => 'pdf/general maintenance',
     'o5' => 'pdf/operations',
     'o6' => 'pdf/preventive maintenance',
-    'o7' => 'pdf/Bank Guarantee with Approval Strategy',
+    'o7' => 'pdf/Bank Guarantee With Approval Strategy',
     'o8' => 'pdf/Cost Center Master Data',
     'o9' => 'pdf/Customer invoice parking and posting',
     'o10' => 'pdf/CWIP To Fixed Asset Transfer',

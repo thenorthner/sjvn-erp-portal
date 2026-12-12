@@ -8,7 +8,7 @@
    Export: every row with from <= ts (UTC) < to, in id order, one JSON object per line (all columns, including
    alg, prev_hash and hash), gzip-compressed. The last line is a manifest: first and last id, row count, the
    prev_hash of the first row and the hash of the last row, the SHA-256 of all row lines, and an HMAC of the
-   manifest with the audit key. A copy cannot be edited without the master key, and a missing, changed or
+   manifest with the signing key, which the manifest names ("k", 6.19; older copies have none: k1). A copy cannot be edited without the master key, and a missing, changed or
    re-ordered row breaks the chain inside the file.
    Verify: re-computes the chain of every row in the file (HMAC with the audit key, so it needs the same master
    key), the manifest seal and the row digest. --against-db also checks that the database still holds the same
@@ -28,7 +28,7 @@ $ROOT = dirname(__DIR__, 2);
 $DMS_CFG = require $ROOT . '/dms/config.php';
 require_once $ROOT . '/db.php';
 mysqli_set_charset($conn, 'utf8mb4');
-foreach (['util', 'audit', 'storage'] as $lib) require_once $ROOT . "/dms/lib/$lib.php";
+foreach (['util', 'audit', 'storage', 'keys'] as $lib) require_once $ROOT . "/dms/lib/$lib.php";
 
 $opts = getopt('', ['export', 'from:', 'to:', 'out:', 'verify:', 'against-db', 'help']);
 $usage = "Usage: php dms/cli/audit_archive.php --export --from=YYYY-MM-DD --to=YYYY-MM-DD --out=FILE.jsonl.gz\n"
@@ -36,8 +36,11 @@ $usage = "Usage: php dms/cli/audit_archive.php --export --from=YYYY-MM-DD --to=Y
 if (isset($opts['help']) || (!isset($opts['export']) && !isset($opts['verify']))) { echo $usage; exit(isset($opts['help']) ? 0 : 2); }
 $bad = static function (string $m) use ($usage) { fwrite(STDERR, "ERROR: $m\n$usage"); exit(2); };
 
-$cols = ['id', 'ts', 'user_id', 'user_role', 'action', 'object_type', 'object_id', 'workspace_id', 'ip', 'user_agent', 'result', 'detail', 'alg', 'prev_hash', 'hash'];
-$seal = static fn(array $m): string => hash_hmac('sha256', 'sjvn-dms-audit-archive-v1|' . json_encode($m, JSON_UNESCAPED_SLASHES), dms_audit_key());
+$cols = ['id', 'ts', 'user_id', 'user_role', 'action', 'object_type', 'object_id', 'workspace_id', 'ip', 'user_agent', 'result', 'detail', 'alg', 'key_id', 'prev_hash', 'hash'];
+// v1 manifests (no "k") are sealed with the k1 audit key; v2 with the signing key they name
+$seal = static fn(array $m): string => isset($m['k'])
+    ? hash_hmac('sha256', 'sjvn-dms-audit-archive-v2|' . json_encode($m, JSON_UNESCAPED_SLASHES), dms_sign_key('sjvn-dms-audit-archive-v2', (string) $m['k']))
+    : hash_hmac('sha256', 'sjvn-dms-audit-archive-v1|' . json_encode($m, JSON_UNESCAPED_SLASHES), dms_audit_key());
 
 if (isset($opts['export'])) {
     $day = static function (string $k) use ($opts, $bad): string {
@@ -74,7 +77,7 @@ if (isset($opts['export'])) {
         $lastHash = $r['hash'];
         $n++;
     }
-    $m = ['manifest' => 'sjvn-dms-audit-archive-v1', 'from_utc' => $from, 'to_utc' => $to, 'rows' => $n, 'first_id' => $first, 'last_id' => $last,
+    $m = ['manifest' => 'sjvn-dms-audit-archive-v2', 'k' => dms_sign_key_id(), 'from_utc' => $from, 'to_utc' => $to, 'rows' => $n, 'first_id' => $first, 'last_id' => $last,
           'first_prev_hash' => $firstPrev, 'last_hash' => $lastHash, 'rows_sha256' => hash_final($digest),
           'exported_at_utc' => gmdate('Y-m-d H:i:s')];
     $m['seal'] = $seal($m);
@@ -99,9 +102,12 @@ while (($line = gzgets($gz, 1 << 20)) !== false) {
     hash_update($digest, $line);
     $n++;
     if ($prev !== null && $r['prev_hash'] !== $prev) { $broken = 'chain broken before id ' . $r['id'] . ' (a row is missing or out of order)'; break; }
-    if (!in_array((int) $r['alg'], [1, 2], true) || !hash_equals(dms_audit_hash((int) $r['alg'], (string) $r['prev_hash'], $r), (string) $r['hash'])) {
-        $broken = 'row id ' . $r['id'] . ' was changed'; break;
+    try {
+        $ok = in_array((int) $r['alg'], [1, 2, 3], true) && hash_equals(dms_audit_hash((int) $r['alg'], (string) $r['prev_hash'], $r), (string) $r['hash']);
+    } catch (RuntimeException $e) {
+        $broken = 'row id ' . $r['id'] . ' was signed by key ' . preg_replace('/[^A-Za-z0-9]/', '', (string) ($r['key_id'] ?? '')) . ', which is not in the key folder'; break;
     }
+    if (!$ok) { $broken = 'row id ' . $r['id'] . ' was changed'; break; }
     if ($firstId === null) { $firstId = (int) $r['id']; $firstPrev = $r['prev_hash']; }
     $lastId = (int) $r['id'];
     $lastHash = $r['hash'];
@@ -113,7 +119,8 @@ if ($broken === null && $manifest === null) $broken = 'the manifest (last line) 
 if ($broken === null) {
     $sealGot = (string) ($manifest['seal'] ?? '');
     unset($manifest['seal']);
-    if (!hash_equals($seal($manifest), $sealGot)) $broken = 'the manifest seal does not match (manifest edited, or a different master key)';
+    try { $sealWant = $seal($manifest); } catch (RuntimeException $e) { $sealWant = ''; }
+    if ($sealWant === '' || !hash_equals($sealWant, $sealGot)) $broken = 'the manifest seal does not match (manifest edited, or a different master key)';
     elseif ((int) $manifest['rows'] !== $n || $manifest['first_id'] !== $firstId || $manifest['last_id'] !== $lastId
          || $manifest['first_prev_hash'] !== $firstPrev || $manifest['last_hash'] !== $lastHash) $broken = 'the rows do not match the manifest';
     elseif (!hash_equals((string) $manifest['rows_sha256'], hash_final($digest))) $broken = 'the row digest does not match the manifest';

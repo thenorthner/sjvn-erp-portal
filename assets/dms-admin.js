@@ -155,6 +155,8 @@
     'workspace:edit': ['Edit department', 'Change a department\'s storage quota, or archive it.'],
     roles: ['Roles and people', 'Who runs each project and department.'],
     org: ['Storage pool', 'The storage the whole organisation shares among its projects.'],
+    approvals: ['Approvals', 'Changes that need a second Super Admin before they take effect.'],
+    keys: ['Encryption keys', 'Which key protects the stored files, and whether it works.'],
     bg: ['Break-glass access', 'Emergency, time-limited read access for a Super Admin, approved by a second Super Admin.'],
     retention: ['Retention rules', 'How long each type of document must be kept, and legal holds.'],
     bulk: ['Bulk setup and imports', 'Many projects and departments from one CSV file, and the history of document imports.']
@@ -186,6 +188,8 @@
     if (view === 'bg') { prepBg(); loadBg(); }
     if (view === 'bulk') loadBulk();
     if (view === 'retention') loadRetention();
+    if (view === 'keys') loadKeys();
+    if (view === 'approvals') loadApprovals();
     show(view, view === 'project' || view === 'workspace' ? mode || 'create' : null, opts.keepFlash);
     focusHead();
   }
@@ -217,6 +221,7 @@
     fillSelects();
     if (state.view === 'roles') renderRoleList();
     if (state.view === 'org') prepOrg();
+    apCount();
     if (!keepView) show('overview', null, true);
     return true;
   }
@@ -320,6 +325,16 @@
       table);
   }
 
+  /* Dept Admins are appointed only by a Project Admin of the project (grant_role enforces it), never by a Super Admin
+     as such, so the UI says who the next step belongs to instead of offering a button that is always refused. */
+  function nextStepAfterDept(p) {
+    if (!p || p.can_appoint) return 'Next, give it a Department Admin.';
+    const pas = p.project_admins || [];
+    return pas.length
+      ? `Next, a Project Admin of ${p.code} (${pas.map(person).join(', ')}) appoints its Department Admin.`
+      : `Next, give ${p.code} a Project Admin: they appoint the Department Admins.`;
+  }
+
   function wsRow(p, w) {
     const archived = w.status !== 'active';
     const das = w.dept_admins || [];
@@ -331,11 +346,11 @@
       el('td', { class: 'num', text: String(num(w.members)) }),
       el('td', null, das.length
         ? el('ul', { class: 'dms-people', role: 'list' }, das.map(a => el('li', null, el('span', { text: person(a) }), revokeBtn(a.id, `${person(a)} as Department Admin of ${label}`))))
-        : el('span', { class: 'dms-muted', text: 'None: add one' })),
+        : el('span', { class: 'dms-muted', text: p.can_appoint ? 'None: add one' : ((p.project_admins || []).length ? 'None yet: a Project Admin adds one' : 'None yet: needs a Project Admin first') })),
       el('td', null, el('span', { class: 'dms-tag' + (archived ? ' dms-tag--muted' : ' dms-tag--ok'), text: archived ? 'Archived' : 'Active' })),
       el('td', null, el('div', { class: 'row-actions' },
         el('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Edit ${label}`, text: 'Edit', onclick: () => go('workspace', 'edit', { id: w.id }) }),
-        el('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Add a Department Admin to ${label}`, text: 'Add Dept Admin', onclick: () => go('roles', null, { role: 'dept_admin', wsId: w.id }) }))));
+        p.can_appoint ? el('button', { class: 'btn btn--secondary btn--sm', type: 'button', 'aria-label': `Add a Department Admin to ${label}`, text: 'Add Dept Admin', onclick: () => go('roles', null, { role: 'dept_admin', wsId: w.id }) }) : null)));
   }
 
   function revokeBtn(id, what) {
@@ -374,11 +389,13 @@
     const pOpts = ps.map(p => ({ value: p.id, text: `${p.code}: ${p.name}${p.status !== 'active' ? ' (closed)' : ''}` }));
     fillSelect($('wf-project'), '(Choose a project)', [{ options: pOpts }]);
     fillSelect($('rf-project'), '(Choose a project)', [{ options: pOpts }]);
-    const wsGroups = ps.filter(p => (p.workspaces || []).length).map(p => ({
+    const groupsOf = list => list.filter(p => (p.workspaces || []).length).map(p => ({
       label: `${p.code}: ${p.name}`,
       options: p.workspaces.map(w => ({ value: w.id, text: `${p.code} / ${w.department}${w.status !== 'active' ? ' (archived)' : ''}` }))
     }));
-    fillSelect($('rf-ws'), '(Choose a department)', wsGroups);
+    const wsGroups = groupsOf(ps);
+    // only departments whose Dept Admin this person may appoint (Project Admin of that project)
+    fillSelect($('rf-ws'), '(Choose a department)', groupsOf(ps.filter(p => p.can_appoint)));
     fillSelect($('bf-ws'), '(Choose a department)', wsGroups);
     const dl = $('wf-dept-list');
     if (dl) clear(dl).append(...(state.data.departments || []).map(d => el('option', { value: d })));
@@ -489,8 +506,8 @@
     }
     const body = { id: p.id, name: $('pf-name').value.trim(), project_admin_reads_content: reads, status };
     if (q.value !== q.dataset.initial) body.quota_gb = num(q.value);
-    await api('update_project', body);
-    await done(`Project ${p.code} saved.`);
+    const res = await api('update_project', body);
+    await done(res && res.pending ? res.note : `Project ${p.code} saved.`);
   });
 
   /* ------------------------------------------------------------------ workspace form */
@@ -545,7 +562,7 @@
       const p = findProject($('wf-project').value);
       const dept = $('wf-dept').value.trim();
       await api('create_workspace', { project_id: $('wf-project').value, department: dept, quota_gb: num(q.value) });
-      await done(`${p ? p.code + ' / ' : ''}${dept} created with its standard folders. Next, give it a Department Admin.`);
+      await done(`${p ? p.code + ' / ' : ''}${dept} created with its standard folders. ${nextStepAfterDept(p)}`);
       return;
     }
     const f = findWs($('wf-id').value);
@@ -576,6 +593,9 @@
     ps.required = role === 'project_admin';
     const first = ps.options[0];
     if (first) first.textContent = role === 'auditor' ? 'Whole organisation (every project)' : '(Choose a project)';
+    const wsSel = $('rf-ws'), wsFirst = wsSel.options[0];
+    if (wsFirst) wsFirst.textContent = wsSel.options.length > 1 ? '(Choose a department)'
+      : '(None: only a Project Admin of the project can appoint its Department Admin)';
   }
 
   function prepRoles(opts) {
@@ -658,10 +678,10 @@
       formStatus(form, 'Not saved.');
       return;
     }
-    await api('assign_role', body);
+    const res = await api('assign_role', body);
     await loadOverview(true);
     prepRoles({ role });
-    flash(`${name} is now ${roleName(role)} of ${where}.`, true);
+    flash(res && res.pending ? res.note : `${name} is now ${roleName(role)} of ${where}.`, true);
     focusHead();
   });
 
@@ -690,6 +710,109 @@
 
   /* ------------------------------------------------------------------ org pool (Super Admin) */
   const of = $('orgForm');
+  /* ------------------------------------------------------------------ two-person approval */
+  function apCount() {
+    const c = $('ap-count');
+    if (!c || !state.data) return;
+    const n = num(state.data.approvals_open);
+    c.hidden = !n;
+    c.textContent = n ? String(n) : '';
+  }
+  async function loadApprovals() {
+    const open = $('ap-open'), done = $('ap-done');
+    if (!open) return;
+    let r;
+    try { r = await api('approvals'); } catch (e) { clear(open).append(el('p', { class: 'dms-muted', text: e.message })); return; }
+    $('ap-off').hidden = r.two_person;
+    if (state.data) { state.data.approvals_open = r.open.length; apCount(); }
+    clear(open);
+    if (!r.open.length) open.append(el('p', { class: 'dms-muted', text: 'Nothing is waiting.' }));
+    else open.append(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
+      el('caption', { class: 'sr-only', text: 'Requests waiting for a second Super Admin' }),
+      el('thead', null, el('tr', null, ['Asked on', 'Asked by', 'Change', 'Lapses on'].map(h => el('th', { scope: 'col', text: h })),
+        el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Actions' })))),
+      el('tbody', null, r.open.map(a => {
+        const mine = a.requested_by === r.me;
+        const acts = el('div', { class: 'row-actions' });
+        if (mine) acts.append(bgBtn('Withdraw', `Withdraw your request: ${a.summary}`, 'btn--secondary', () => apDecide(a, 'withdraw')));
+        else acts.append(
+          bgBtn('Approve', `Approve: ${a.summary}`, 'btn--secondary', () => apDecide(a, 'approve')),
+          bgBtn('Reject', `Reject: ${a.summary}`, 'btn--secondary btn--danger', () => apDecide(a, 'reject')));
+        return el('tr', null,
+          el('td', { class: 'num', text: fmtDate(a.requested_at) }),
+          el('td', null, el('span', { 'data-no-i18n': '', text: a.requested_by_name || '' }), mine ? el('small', { class: 'dms-muted', text: ' (you)' }) : null),
+          el('td', { class: 'dms-reason', 'data-no-i18n': '', lang: 'en', text: a.summary }),
+          el('td', { class: 'num', text: fmtDate(a.expires_at) }),
+          el('td', null, acts));
+      })))));
+    clear(done);
+    if (!r.done.length) { done.append(el('p', { class: 'dms-muted', text: 'No decisions yet.' })); return; }
+    const label = { approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn', expired: 'Lapsed' };
+    done.append(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
+      el('caption', { class: 'sr-only', text: 'Recent decisions' }),
+      el('thead', null, el('tr', null, ['Decided on', 'Change', 'Asked by', 'Result', 'Decided by', 'Note'].map(h => el('th', { scope: 'col', text: h })))),
+      el('tbody', null, r.done.map(a => el('tr', null,
+        el('td', { class: 'num', text: a.decided_at ? fmtDate(a.decided_at) : '' }),
+        el('td', { class: 'dms-reason', 'data-no-i18n': '', lang: 'en', text: a.summary }),
+        el('td', { 'data-no-i18n': '', text: a.requested_by_name || '' }),
+        el('td', null, el('span', { class: `dms-tag ${a.status === 'approved' ? 'dms-tag--warn' : 'dms-tag--muted'}`, text: label[a.status] || a.status })),
+        el('td', { 'data-no-i18n': '', text: a.decided_by_name || '' }),
+        el('td', { class: 'dms-reason', 'data-no-i18n': '', text: a.note || '' })))))));
+  }
+  async function apDecide(a, decision) {
+    let note = '';
+    if (decision === 'approve' && !confirm(`Approve this change?\n\n${a.summary}\n\nAsked by ${a.requested_by_name}. It takes effect at once and your name is recorded as the approver.`)) return;
+    if (decision === 'withdraw' && !confirm(`Withdraw your request?\n\n${a.summary}`)) return;
+    if (decision === 'reject') {
+      note = prompt(`Reject this change? Say briefly why (the person who asked is told).\n\n${a.summary}`) || '';
+      if (!note.trim()) return;
+    }
+    try {
+      await api('approval_decide', { id: a.id, decision, note });
+      flash({ approve: 'Approved. The change is in effect.', reject: 'Rejected.', withdraw: 'Withdrawn.' }[decision], true);
+    } catch (e) { flash(e.message, false); }
+    await loadApprovals();
+  }
+
+  /* ------------------------------------------------------------------ encryption keys (read only) */
+  async function loadKeys() {
+    const sum = $('ky-summary'), use = $('ky-usage'), hist = $('ky-history');
+    if (!sum) return;
+    clear(sum).append(el('p', { class: 'dms-hint', text: 'Checking the key…' }));
+    let k;
+    try { k = await api('key_status'); } catch (e) { clear(sum).append(el('p', { class: 'dms-hint', text: e.message })); return; }
+    const where = k.active_kind === 'vault' ? 'Held in Vault' + (k.vault ? ' at ' + k.vault : '') + '. The key never leaves it.' : 'A local key in the key folder on this server.';
+    const master = { env: 'From the DMS_MASTER_KEY setting.', file: 'In the key file on this server.', vault: 'Kept wrapped by Vault; no plain copy on disk.', missing: 'Missing.' }[k.master];
+    clear(sum).append(el('dl', { class: 'kpis dms-kpis--3' },
+      el('div', { class: 'kpi' }, el('dt', { text: 'Active key' }), el('dd', null, el('code', { text: k.active }))),
+      el('div', { class: 'kpi' }, el('dt', { text: 'Where it is' }), el('dd', { class: 'dms-ky-small', text: where })),
+      el('div', { class: 'kpi' }, el('dt', { text: 'Check' }), el('dd', null, k.check === 'ok'
+        ? el('span', { class: 'dms-ky-chip dms-ky-chip--ok', text: 'Works' })
+        : el('span', { class: 'dms-ky-chip dms-ky-chip--err', text: 'Failed' })))),
+      el('p', { class: 'dms-hint' }, el('span', { text: 'Master key k1:' }), ' ', el('span', { text: master })),
+      el('p', { class: 'dms-hint' }, el('span', { text: 'Signing key (audit log, its anchors, review seals):' }), ' ', el('code', { text: k.signing })));
+    if (k.signing_missing) sum.append(el('p', { class: 'dms-ky-err', role: 'alert', text: 'The signing key is not on this server, so nothing can be written to the audit log. Restore the key folder from the key backup.' }));
+    if (k.check !== 'ok') sum.append(el('p', { class: 'dms-ky-err', role: 'alert' }, el('span', { text: 'New uploads will fail until this is fixed:' }), ' ', el('span', { lang: 'en', 'data-no-i18n': '', text: k.check_error || '' })));
+    const lost = k.keys.filter(x => x.missing && x.versions + x.previews);
+    if (lost.length) sum.append(el('p', { class: 'dms-ky-err', role: 'alert', text: 'Some stored files are wrapped by a key that is not on this server and cannot be read. Restore the key folder from the key backup.' }));
+    clear(use).append(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl' },
+      el('caption', { class: 'sr-only', text: 'Files by key' }),
+      el('thead', null, el('tr', null, ['Key', 'Kind', 'File versions', 'Preview copies', ''].map(h => el('th', { scope: 'col', text: h })))),
+      el('tbody', null, k.keys.map(x => el('tr', null,
+        el('td', null, el('code', { text: x.id })),
+        el('td', { text: x.kind === 'vault' ? 'Vault' : 'Local' }),
+        el('td', { class: 'num', text: String(x.versions) }),
+        el('td', { class: 'num', text: String(x.previews) }),
+        el('td', null, x.missing ? el('span', { class: 'dms-ky-chip dms-ky-chip--err', text: 'Key missing' })
+          : x.active ? el('span', { class: 'dms-ky-chip dms-ky-chip--ok', text: 'Active' })
+          : x.versions + x.previews ? el('span', { class: 'dms-ky-chip', text: 'Keep until rewrapped' }) : el('span', { class: 'dms-ky-chip', text: 'No longer needed for files' }))))))));
+    clear(hist);
+    if (k.history.length) {
+      hist.append(el('h3', { class: 'dms-sub-h', text: 'Recent key changes' }),
+        el('ul', { class: 'dms-ky-steps' }, k.history.map(h => el('li', null, el('span', { 'lang': 'en', text: h.detail || h.action }), ' · ', el('time', { text: new Date(String(h.ts).replace(' ', 'T') + 'Z').toLocaleString('en-IN') })))));
+    }
+  }
+
   function prepOrg() {
     if (!of || !state.data || !state.data.org) return;
     resetErrors(of);

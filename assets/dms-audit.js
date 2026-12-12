@@ -279,9 +279,28 @@
       var n = Number(d.checked) || 0;
       if (d.ok === true) {
         vOut.className = 'aud-verify aud-verify--ok';
-        vOut.textContent = 'Intact: all ' + n + (n === 1 ? ' row checks' : ' rows check') + ' out. The log has not been changed.';
+        vOut.textContent = '';
+        var first = document.createElement('span');
+        first.textContent = 'Intact: all ' + n + (n === 1 ? ' row checks' : ' rows check') + ' out. The log has not been changed.';
+        vOut.appendChild(first);
+        var an = d.anchor || {};
+        if (an.state === 'mismatch') {
+          vOut.className = 'aud-verify aud-verify--bad';
+          vOut.textContent = 'The rows check out, but the log does not match the head saved outside the database. Rows may have been removed from the end or the log rebuilt. Report this to the IT security team.';
+        } else {
+          var s = document.createElement('span');
+          s.textContent = an.state === 'ok'
+            ? 'It also matches the head saved outside the database on ' + new Date(an.at).toLocaleString('en-IN') + '.'
+            : 'No head has been saved outside the database yet, so rows removed from the end would not show. Ask IT to schedule the daily check.';
+          vOut.appendChild(document.createTextNode(' '));
+          vOut.appendChild(s);
+        }
       } else {
         vOut.className = 'aud-verify aud-verify--bad';
+        if (d.missing_key) {
+          vOut.textContent = 'Cannot be checked from entry #' + d.broken_at + ' on: it is signed by key ' + d.missing_key + ', which is not on this server. Ask IT to restore the key from the key backup.';
+          return;
+        }
         vOut.textContent = 'Broken at row ' + n + ' (entry #' + d.broken_at + '). This entry, or one removed just before it, was changed outside the system. Report this to the IT security team.';
       }
     }).catch(function () {

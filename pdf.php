@@ -13,6 +13,7 @@ $pageKey      = 'manuals';
 
 require __DIR__ . '/partials/manuals_data.php';   /* $pdfs, $libData, $libAll and the lib_* helpers */
 require_once __DIR__ . '/partials/notices.php';    /* notices_conn(), notices_staff(): who is signed in */
+require_once __DIR__ . '/partials/manuals_search.php';   /* manuals_text_search(): words inside the manuals, by page */
 
 /* the signed-in user's saved manuals and "Was this helpful?" answers (none for visitors) */
 $libMe = ['in' => false, 'saved' => [], 'rated' => (object) []];
@@ -86,6 +87,50 @@ $libModCard = function (array $m) use ($h, $glyphs, $pdfs, $fileOk, $libLeaf): s
     return '<a class="mod" href="pdf.php?m=' . $h($key) . '" data-list="' . $h($key) . '">' . $inner($n ? lib_plural($n, 'manual', 'manuals') : 'Manuals being added') . '</a>';
 };
 
+/* "Found inside manuals": the pages whose text has the searched words, each opening its manual at that page.
+   The page script draws the same markup (insideBlock); keep the two in step. */
+function libStatusText(int $byName, int $inside, string $q): string
+{
+    if ($byName && $inside) return lib_plural($byName, 'manual matches', 'manuals match') . ' by name · ' . $inside . ' more ' . ($inside === 1 ? 'mentions' : 'mention') . ' it inside';
+    if ($byName) return lib_plural($byName, 'manual matches', 'manuals match');
+    if ($inside) return lib_plural($inside, 'manual mentions', 'manuals mention') . ' “' . $q . '” inside';
+    return 'No manual matches';
+}
+$libMark = function (string $text, string $q) use ($h): string {
+    $words = array_filter(manuals_tokens($q), static fn($t) => mb_strlen($t) >= 2);
+    if (preg_match('/[^\p{L}\p{N}\s]/u', $q)) $words[] = mb_strtolower($q);   // a T-code such as "F-90": mark it whole
+    if (!$words) return $h($text);
+    usort($words, static fn($a, $b) => mb_strlen($b) <=> mb_strlen($a));
+    $re = '/(?<![\p{L}\p{N}])(' . implode('|', array_map(static fn($w) => preg_quote($w, '/'), $words)) . ')/iu';
+    $out = ''; $at = 0;
+    if (preg_match_all($re, $text, $m, PREG_OFFSET_CAPTURE)) {
+        foreach ($m[1] as [$word, $pos]) { $out .= $h(substr($text, $at, $pos - $at)) . '<mark>' . $h($word) . '</mark>'; $at = $pos + strlen($word); }
+    }
+    return $out . $h(substr($text, $at));
+};
+$libPageLabel = fn(array $p) => 'Page ' . $p['page'] . ($p['toc'] ? ' (contents)' : '');
+$libInsideBlock = function (array $inside, string $q) use ($h, $libMark, $libSizeText, $libPageLabel): string {
+    $rows = '';
+    foreach ($inside as $x) {
+        $d = $x['doc']; $first = $x['pages'][0]; $url = lib_file_url($d['path']);
+        $rows .= '<div class="lib-hit"><a class="lib-row lib-row--hit" href="' . $h($url) . '#page=' . $first['page'] . '" data-doc="' . $h($d['key']) . '" data-page="' . $first['page'] . '">'
+            . '<span class="d-file" aria-hidden="true">PDF</span><span><span class="lib-row__name">' . $h($d['name']) . '</span>'
+            . '<span class="lib-row__mod">' . $h($d['where']) . $libSizeText($d) . '</span>'
+            . '<span class="lib-row__snip">' . $libMark($first['snippet'], $q) . '</span></span>'
+            . '<span class="lib-row__go">' . $h($libPageLabel($first)) . '</span></a>';
+        $rest = array_slice($x['pages'], 1);
+        if ($rest) {
+            usort($rest, fn($a, $b) => $a['page'] <=> $b['page']);
+            $links = array_map(fn($p) => '<a href="' . $h($url) . '#page=' . $p['page'] . '" data-doc="' . $h($d['key']) . '" data-page="' . $p['page'] . '">' . $p['page'] . '</a>', $rest);
+            $rows .= '<p class="lib-hit__more">Also on ' . (count($rest) === 1 ? 'page ' : 'pages ') . implode(', ', $links)
+                . ($x['more'] ? ' and ' . lib_plural($x['more'], 'more page', 'more pages') : '') . '</p>';
+        }
+        $rows .= '</div>';
+    }
+    return '<section class="lib-inside" aria-labelledby="lib-inside-h"><h3 id="lib-inside-h">Found inside manuals <span class="lib-saved__n">' . count($inside) . '</span></h3>'
+        . '<p class="lib-inside__note">Pages that mention “' . $h($q) . '”. Each manual opens at that page.</p><div class="lib-rows">' . $rows . '</div></section>';
+};
+
 $libQ = lib_clean(is_string($_GET['q'] ?? null) ? $_GET['q'] : '');
 $libM = is_string($_GET['m'] ?? null) ? $_GET['m'] : '';
 if (!isset($libData[$libM]) && !isset($libModBy[$libM])) { $libM = ''; }
@@ -105,12 +150,25 @@ if ($libTokens) {
         $hits[] = [$d, $score, $i];
     }
     usort($hits, fn($a, $b) => ($a[1] <=> $b[1]) ?: ($a[2] <=> $b[2]));
+    /* words inside the manuals, page by page: manuals already found by name are not listed twice */
+    $named = [];
+    foreach ($hits as [$d]) { $named[$d['key']] = true; $named[$d['path']] = true; }
+    $inside = [];
+    if (($mc = notices_conn())) {
+        foreach (manuals_text_search($mc, $libQ, $libAll, $fileOk, 20) as $x) {
+            if (!isset($named[$x['doc']['key']]) && !isset($named[$x['doc']['path']])) $inside[] = $x;
+        }
+    }
     $libCrumbs  = '<a href="pdf.php' . ($libM ? '?m=' . rawurlencode($libM) : '') . '" data-clear>' . ($libM ? 'Back to ' . $h($libTitle($libM)) : 'All modules') . '</a>';
     $libHeading = 'Results for “' . $libQ . '”';
-    $libStatus  = $hits ? lib_plural(count($hits), 'manual matches', 'manuals match') : 'No manual matches';
-    $libBody    = $hits
+    $libStatus  = libStatusText(count($hits), count($inside), $libQ);
+    $libBody    = ($hits
         ? '<div class="lib-rows' . (count($hits) > 6 ? ' lib-rows--two' : '') . '">' . implode('', array_map(fn($x) => $libDocRow($x[0]), $hits)) . '</div>'
-        : '<div class="lib-empty"><p>No manual has “' . $h($libQ) . '” in its name or module. Try a shorter word, such as “asset” or “leave”, or browse the modules.</p><a class="btn btn--secondary" href="pdf.php' . ($libM ? '?m=' . rawurlencode($libM) : '') . '" data-clear>Clear search</a></div>';
+        : '')
+        . ($inside ? $libInsideBlock($inside, $libQ) : '')
+        . (!$hits && !$inside
+            ? '<div class="lib-empty"><p>No manual has “' . $h($libQ) . '” in its name, module or text. Try a shorter word, such as “asset” or “leave”, or browse the modules.</p><a class="btn btn--secondary" href="pdf.php' . ($libM ? '?m=' . rawurlencode($libM) : '') . '" data-clear>Clear search</a></div>'
+            : '');
 } elseif ($libM !== '') {
     $trail = []; for ($c = $libM; $c !== null && $c !== ''; $c = $libParent[$c] ?? null) { array_unshift($trail, $c); }
     $libCrumbs = implode('<span class="sep" aria-hidden="true">/</span>', array_merge(['<a href="pdf.php" data-list="">All modules</a>'],
@@ -144,10 +202,10 @@ if ($libTokens) {
       <div class="grid lib-top">
         <p class="hero__lead span-6" id="lib-lead">Step-by-step guides for <?= count($libModules) ?> SAP modules, from asset creation to leave encashment: <?= $libManuals ?> manuals in all. Each one opens here in the browser.</p>
         <form class="lib-find span-5 start-8" role="search" action="pdf.php" method="get">
-          <label for="lib-q">Search every manual by name or module</label>
+          <label for="lib-q">Search every manual by name, module or the words inside it</label>
           <div class="lib-search<?= $libQ !== '' ? ' has-q' : '' ?>" id="lib-search">
             <?= icon('search') ?>
-            <input id="lib-q" type="search" name="q" value="<?= $h($libQ) ?>" autocomplete="off" spellcheck="false" placeholder="Asset create, leave, TDS" aria-describedby="lib-status">
+            <input id="lib-q" type="search" name="q" value="<?= $h($libQ) ?>" autocomplete="off" spellcheck="false" placeholder="Asset create, AS01, payment reversal" aria-describedby="lib-status">
             <kbd class="lib-key" aria-hidden="true">/</kbd>
           </div>
           <?php if ($libM !== ''): ?><input type="hidden" name="m" value="<?= $h($libM) ?>"><?php endif; ?>
@@ -364,6 +422,74 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
     return `<a class="mod" href="pdf.php?m=${key}" data-list="${key}">${inner(n ? plural(n, "manual", "manuals") : "Manuals being added")}</a>`;
   }
 
+  /* ===== words inside the manuals (manuals_search.php), page by page; the server draws the same block ===== */
+  const inside = {
+    cache: new Map(), ctl: null, timer: 0,
+    /* resolves with [{key, pages:[{page, snippet, toc}], more}], or null when the search inside could not run */
+    load(q) {
+      const k = q.toLowerCase();
+      clearTimeout(this.timer);
+      if (this.ctl) this.ctl.abort();
+      return new Promise((resolve) => {
+        this.timer = setTimeout(async () => {
+          const ctl = this.ctl = new AbortController();
+          try {
+            const r = await fetch("manuals_search.php?q=" + encodeURIComponent(q), { signal: ctl.signal, credentials: "same-origin" });
+            if (!r.ok) throw new Error(String(r.status));
+            const j = await r.json();
+            const res = Array.isArray(j.results) ? j.results : [];
+            this.cache.set(k, res);
+            if (this.cache.size > 50) this.cache.delete(this.cache.keys().next().value);
+            resolve(res);
+          } catch (e) {
+            if (e.name !== "AbortError") resolve(null);   // aborted: a newer search has taken over
+          }
+        }, 220);
+      });
+    }
+  };
+  const pageLabel = (p) => "Page " + p.page + (p.toc ? " (contents)" : "");
+  function hitRow(d, x, tokens) {
+    const url = fileUrl(d.path), first = x.pages[0];
+    const size = sizeNote(d) ? `<span class="lib-row__size">${esc(sizeNote(d))}</span>` : "";
+    let out = `<div class="lib-hit"><a class="lib-row lib-row--hit" href="${esc(url)}#page=${first.page}" data-doc="${esc(d.key)}" data-page="${first.page}">`
+      + `<span class="d-file" aria-hidden="true">PDF</span><span><span class="lib-row__name">${esc(d.name)}</span>`
+      + `<span class="lib-row__mod">${esc(d.where)}${size}</span><span class="lib-row__snip">${highlight(first.snippet, tokens)}</span></span>`
+      + `<span class="lib-row__go">${esc(pageLabel(first))}</span></a>`;
+    const rest = x.pages.slice(1).sort((a, b) => a.page - b.page);
+    if (rest.length) {
+      out += `<p class="lib-hit__more">Also on ${rest.length === 1 ? "page " : "pages "}`
+        + rest.map((p) => `<a href="${esc(url)}#page=${p.page}" data-doc="${esc(d.key)}" data-page="${p.page}">${p.page}</a>`).join(", ")
+        + (x.more ? " and " + plural(x.more, "more page", "more pages") : "") + "</p>";
+    }
+    return out + "</div>";
+  }
+  function statusText(byName, n, q) {
+    if (byName && n) return plural(byName, "manual matches", "manuals match") + " by name · " + n + " more " + (n === 1 ? "mentions" : "mention") + " it inside";
+    if (byName) return plural(byName, "manual matches", "manuals match");
+    if (n) return plural(n, "manual mentions", "manuals mention") + " “" + q + "” inside";
+    return "No manual matches";
+  }
+  function paintSearch(q, named, names, res) {
+    const tokens = q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2);
+    if (/[^\p{L}\p{N}\s]/u.test(q)) tokens.push(q.toLowerCase());   // a T-code such as "F-90": mark it whole
+    const seen = new Set(named.flatMap((d) => [d.key, d.path]));
+    const rows = (res || []).map((x) => ({ x, d: docOf(x.key) }))
+      .filter(({ d }) => d && fileOk[d.key] && !seen.has(d.key) && !seen.has(d.path));
+    status.textContent = statusText(named.length, rows.length, q);
+    let html = names;
+    if (rows.length) {
+      html += `<section class="lib-inside" aria-labelledby="lib-inside-h"><h3 id="lib-inside-h">Found inside manuals <span class="lib-saved__n">${rows.length}</span></h3>`
+        + `<p class="lib-inside__note">Pages that mention “${esc(q)}”. Each manual opens at that page.</p><div class="lib-rows">${rows.map(({ d, x }) => hitRow(d, x, tokens)).join("")}</div></section>`;
+    } else if (res === null) {
+      html += `<p class="lib-inside__note">Search inside the manuals is not available right now; the names above are still searched.</p>`;
+    }
+    if (!named.length && !rows.length) {
+      html += `<div class="lib-empty"><p>No manual has “${esc(q)}” in its name, module or text. Try a shorter word, such as “asset” or “leave”, or browse the modules.</p><button class="btn btn--secondary" type="button" data-clear>Clear search</button></div>`;
+    }
+    body.innerHTML = html;
+  }
+
   /* ===== views: all modules, one list, search results ===== */
   const docOf = (k) => all.find((d) => d.key === k);
   let state = { m: "", q: "" };
@@ -394,10 +520,14 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
       crumbs.hidden = false;
       crumbs.innerHTML = `<a href="pdf.php${state.m ? "?m=" + encodeURIComponent(state.m) : ""}" data-clear>${state.m ? "Back to " + esc(listTitle(state.m)) : "All modules"}</a>`;
       title.textContent = "Results for “" + q + "”";
-      status.textContent = hits.length ? plural(hits.length, "manual matches", "manuals match") : "No manual matches";
-      body.innerHTML = hits.length
-        ? `<div class="lib-rows${hits.length > 6 ? " lib-rows--two" : ""}">${hits.map((h) => docRow(h.d, rawTokens)).join("")}</div>`
-        : `<div class="lib-empty"><p>No manual has “${esc(q)}” in its name or module. Try a shorter word, such as “asset” or “leave”, or browse the modules.</p><button class="btn btn--secondary" type="button" data-clear>Clear search</button></div>`;
+      const named = hits.map((h) => h.d);
+      const cached = inside.cache.get(q.toLowerCase());
+      const names = named.length ? `<div class="lib-rows${named.length > 6 ? " lib-rows--two" : ""}">${named.map((d) => docRow(d, rawTokens)).join("")}</div>` : "";
+      if (cached) { paintSearch(q, named, names, cached); return; }
+      /* the names are known at once; the words inside the manuals follow from the server */
+      status.textContent = named.length ? plural(named.length, "manual matches", "manuals match") + " by name · searching inside the manuals…" : "Searching inside the manuals…";
+      body.innerHTML = names + `<section class="lib-inside is-wait" aria-labelledby="lib-inside-h"><h3 id="lib-inside-h">Found inside manuals</h3><p class="lib-inside__note">Searching the text of every manual…</p></section>`;
+      inside.load(q).then((res) => { if (clean(state.q) === q) paintSearch(q, named, names, res); });
       return;
     }
     const k = state.m;
@@ -434,13 +564,15 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
     if (s.m) p.set("m", s.m);
     if (s.q) p.set("q", s.q);
     if (s.doc) p.set("doc", s.doc);
+    if (s.doc && s.page) p.set("page", String(s.page));
     const qs = p.toString();
     return "pdf.php" + (qs ? "?" + qs : "");
   }
   function readUrl() {
     const p = new URLSearchParams(location.search);
     const m = p.get("m") || "";
-    return { m: (data[m] || modByKey[m]) ? m : "", q: p.get("q") || "", doc: p.get("doc") || "" };
+    const pg = parseInt(p.get("page") || "", 10);
+    return { m: (data[m] || modByKey[m]) ? m : "", q: p.get("q") || "", doc: p.get("doc") || "", page: pg > 0 && pg < 10000 ? pg : 0 };
   }
   function focusView() {
     title.focus({ preventScroll: true });
@@ -523,15 +655,17 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
     vFrame = f;
   }
   const others = () => [...document.body.children].filter((el) => el !== viewer && el.tagName !== "SCRIPT");
-  function showDoc(key) {
+  /* page: open at that page (#page=N, which the browser's PDF viewer follows); a search hit passes the page it is on */
+  function showDoc(key, page) {
     const d = docOf(key), p = pdfs[key];
     if (!d || !p || isUrl(p) || !fileOk[key]) return false;
+    const at = page > 0 ? "#page=" + page : "";
     vTitle.textContent = d.name;
-    vMod.textContent = d.where + sizeNote(d);
+    vMod.textContent = d.where + sizeNote(d) + (page > 0 ? " · opened at page " + page : "");
     vFile.textContent = ext(p).toUpperCase();
-    vNew.href = fileUrl(p);
+    vNew.href = fileUrl(p) + at;
     rate.show(key);
-    setFrame(fileUrl(p), d.name + " (manual)");
+    setFrame(fileUrl(p) + at, d.name + (page > 0 ? ", page " + page : "") + " (manual)");
     viewer.hidden = false;
     others().forEach((el) => el.inert = true);
     document.documentElement.style.overflow = "hidden";
@@ -548,10 +682,10 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
     back.focus({ preventScroll: true });
     trigger = null;
   }
-  function openDoc(key, from) {
+  function openDoc(key, from, page) {
     trigger = from || document.activeElement;
-    if (!showDoc(key)) return;
-    history.pushState({ m: state.m, q: state.q, doc: key }, "", urlFor({ ...state, doc: key }));
+    if (!showDoc(key, page)) return;
+    history.pushState({ m: state.m, q: state.q, doc: key, page: page || 0 }, "", urlFor({ ...state, doc: key, page }));
     pushedDoc = true;
   }
   function closeDoc() {
@@ -578,7 +712,7 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
       render(); focusView();
       return;
     }
-    if (a.hasAttribute("data-doc")) { e.preventDefault(); openDoc(a.getAttribute("data-doc"), a); return; }
+    if (a.hasAttribute("data-doc")) { e.preventDefault(); openDoc(a.getAttribute("data-doc"), a, parseInt(a.getAttribute("data-page") || "0", 10)); return; }
     e.preventDefault();
     go(a.getAttribute("data-list"));
   });
@@ -601,7 +735,7 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
     const changed = nextM !== state.m || nextQ !== clean(state.q);
     state = { m: nextM, q: nextQ };
     qInput.value = nextQ;
-    if (s.doc) { if (viewer.hidden) showDoc(s.doc); }
+    if (s.doc) { if (viewer.hidden) showDoc(s.doc, s.page || 0); }
     else { hideDoc(); pushedDoc = false; }
     if (changed) { render(); if (!s.doc) focusView(); }
   });
@@ -612,7 +746,7 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
   qInput.value = first.q;
   history.replaceState({ m: first.m, q: first.q }, "", urlFor(state));
   render();
-  if (first.doc && showDoc(first.doc)) { trigger = null; history.replaceState({ m: first.m, q: first.q, doc: first.doc }, "", urlFor({ ...state, doc: first.doc })); }
+  if (first.doc && showDoc(first.doc, first.page)) { trigger = null; history.replaceState({ m: first.m, q: first.q, doc: first.doc, page: first.page }, "", urlFor({ ...state, doc: first.doc, page: first.page })); }
 })();
 </script>
 

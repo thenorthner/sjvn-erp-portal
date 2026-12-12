@@ -22,6 +22,19 @@ require_once __DIR__ . '/lib/repo.php';
 require_once __DIR__ . '/lib/ingest.php';
 require_once __DIR__ . '/lib/setup_csv.php';
 require_once __DIR__ . '/lib/viewpages.php';
+require_once __DIR__ . '/lib/doctypes.php';
+require_once __DIR__ . '/lib/mydocs.php';
+require_once __DIR__ . '/lib/rendition.php';
+require_once __DIR__ . '/lib/bulk.php';
+require_once __DIR__ . '/lib/comments.php';
+require_once __DIR__ . '/lib/links.php';
+require_once __DIR__ . '/lib/shares.php';
+require_once __DIR__ . '/lib/compare.php';
+require_once __DIR__ . '/lib/reports.php';
+require_once __DIR__ . '/lib/intake.php';
+require_once __DIR__ . '/lib/quarantine.php';   // Dept Admin review of files the antivirus blocked
+require_once __DIR__ . '/lib/dsc.php';          // digital signatures (DSC / eSign) in PDFs
+require_once __DIR__ . '/lib/approvals.php';    // two-person approval of Super Admin grants and the Project Admin reading flag
 
 /* security headers for every DMS response (download/preview set their own stricter ones) */
 header('X-Content-Type-Options: nosniff');

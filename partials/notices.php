@@ -17,7 +17,8 @@ function notices_conn()
     global $conn;
     if (isset($conn) && $conn instanceof mysqli) return $conn;
     try {
-        $c = mysqli_connect('localhost', 'root', '', 'sjvn');
+        require_once dirname(__DIR__) . '/config/database.php';
+        $c = portal_db_connect();
         return $c ?: null;
     } catch (Throwable $e) {
         error_log('[notices] ' . $e->getMessage());

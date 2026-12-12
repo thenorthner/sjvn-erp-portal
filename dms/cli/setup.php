@@ -8,7 +8,7 @@
        * neither: a new key is created ONLY when no stored file versions (and no keyed audit rows) exist, or with
          --new-key. A new key makes every stored file unreadable, so this is refused by default.
        New keys are written atomically with umask 0077 and fopen 'xb' (never visible with wider permissions).
-   - applies dms_setup.sql (skipped with --keys-only)
+   - applies sql/002_dms_setup.sql (skipped with --keys-only)
    - refuses to run from a web request
    Exit code: 0 = ok, 1 = refused or failed. */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -42,9 +42,11 @@ function setup_keyed_rows(): ?int
 {
     try {
         mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-        $db = new mysqli('localhost', 'root', '', 'sjvn');
+        require_once dirname(__DIR__, 2) . '/config/database.php';   // the portal's own settings, not root (R5)
+        $c = portal_db_config();
+        $db = new mysqli($c['host'], $c['user'], $c['pass'], $c['name']);
         $n = 0;
-        foreach (['dms_versions' => 'SELECT COUNT(*) FROM dms_versions', 'dms_audit_log' => 'SELECT COUNT(*) FROM dms_audit_log WHERE alg = 2'] as $t => $sql) {
+        foreach (['dms_versions' => 'SELECT COUNT(*) FROM dms_versions', 'dms_audit_log' => 'SELECT COUNT(*) FROM dms_audit_log WHERE alg >= 2'] as $t => $sql) {
             $exists = $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$t'")->fetch_row()[0];
             if ((int) $exists === 0) continue;
             if ($t === 'dms_audit_log') {
@@ -103,7 +105,7 @@ if (str_starts_with(realpath($keyDir) ?: $keyDir, realpath($root) . '/')) {
 }
 
 if ($keysOnly) { echo "schema: skipped (--keys-only)\n"; exit(0); }
-$sql = escapeshellarg($root . '/dms_setup.sql');
+$sql = escapeshellarg($root . '/sql/002_dms_setup.sql');
 passthru("mysql -uroot sjvn < $sql", $code);
 echo $code === 0 ? "schema: applied\n" : "schema: FAILED (exit $code)\n";
 exit($code === 0 ? 0 : 1);

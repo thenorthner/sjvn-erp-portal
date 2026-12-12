@@ -15,12 +15,33 @@ $cfg = [
     // In production this comes from the KMS/HSM; see docs/dms-design.md.
     'master_key_b64'   => $env('DMS_MASTER_KEY', ''),
     'key_file'         => $env('DMS_KEY_FILE', dirname(__DIR__, 2) . '/sjvn_dms_keys/master.key'),   // NOT inside storage_dir: back them up separately
+    // Key management (dms/lib/keys.php, docs/dms-design.md 6.14). key_active: the key that wraps new file keys
+    // (k1, k2, … local; v:<name> a HashiCorp Vault Transit key, which may sit on an HSM). Empty = keyring.json, then k1.
+    // Where verify_audit.php writes the audit head after each run (6.16). Put it on another machine or a
+    // write-once share; ship it to the SIEM. Empty = no anchors.
+    'audit_anchor_file' => $env('DMS_AUDIT_ANCHOR_FILE', dirname(__DIR__, 2) . '/sjvn_dms_anchors/audit-heads.log'),
+    // Two-person approval (6.18): a Super Admin's Project Admin / Auditor grant, and turning on Project Admin reading,
+    // wait for a second Super Admin. Switch off only while the organisation has a single Super Admin (11.1).
+    'two_person'       => filter_var($env('DMS_TWO_PERSON', 'true'), FILTER_VALIDATE_BOOLEAN),
+    'key_active'       => $env('DMS_KEY_ACTIVE', ''),
+    // PEM bundle of the roots (and intermediates) a PDF signer's certificate must chain to: the CCA India roots and the
+    // licensed CAs (6.20). Empty: signatures are still checked, but the signer is shown as not confirmed.
+    'dsc_ca_file'      => $env('DMS_DSC_CA_FILE', ''),
+    'dsc_max_mb'       => max(1, (int) $env('DMS_DSC_MAX_MB', '50')),
+    'signing_key'      => $env('DMS_SIGNING_KEY', ''),   // local key that signs the audit chain, anchors and seals (6.19); else keyring.json, else k1
+    'master_key_wrapped_file' => $env('DMS_MASTER_KEY_WRAPPED_FILE', ''),   // k1 kept wrapped by Vault instead of in the key file
+    'vault_addr'       => $env('DMS_VAULT_ADDR', ''),                      // https://vault.sjvn.local:8200
+    'vault_token'      => $env('DMS_VAULT_TOKEN', ''),
+    'vault_token_file' => $env('DMS_VAULT_TOKEN_FILE', ''),                // preferred: a file only the PHP user can read
+    'vault_mount'      => $env('DMS_VAULT_MOUNT', 'transit'),
+    'vault_namespace'  => $env('DMS_VAULT_NAMESPACE', ''),
+    'vault_ca_file'    => $env('DMS_VAULT_CA_FILE', ''),
 
     'max_upload_bytes' => (int) $env('DMS_MAX_UPLOAD_MB', 500) * 1024 * 1024,   // the browser sends anything larger than one chunk in chunks
     'max_folder_depth' => (int) $env('DMS_MAX_FOLDER_DEPTH', 8),
     'recycle_days'     => (int) $env('DMS_RECYCLE_DAYS', 30),
     'idle_timeout_s'   => (int) $env('DMS_IDLE_TIMEOUT_MIN', 15) * 60,
-    'page_size'        => 100,
+    'page_size'        => max(10, min(500, (int) $env('DMS_PAGE_SIZE', '100'))),
     'zip_uncompressed_cap' => 1024 * 1024 * 1024,  // zip-bomb guard for Office files
 
     // Antivirus: 'clamd' (clamdscan), 'clamscan', or 'none'. With av_required=true a file that could not be
@@ -40,6 +61,16 @@ $cfg = [
     'denied_alert'     => 10,                       // this many denied attempts in the window → alert row
 
     'break_glass_hours'=> 2,
+
+    // Email and scanner intake (dms/lib/intake.php, dms/cli/intake.php). Empty intake_dir = <storage_dir>/intake.
+    // The mail server delivers mail for intake_address ({token} = the channel's token) into <intake_dir>/mail/new (Maildir).
+    // intake_authserv_id: the authserv-id our own receiving mail server writes in Authentication-Results. Empty = every
+    // email is refused, because the sender cannot be confirmed.
+    'intake_dir'       => $env('DMS_INTAKE_DIR', ''),
+    'intake_address'   => $env('DMS_INTAKE_ADDRESS', 'dms+{token}@sjvn.nic.in'),
+    'intake_authserv_id' => $env('DMS_INTAKE_AUTHSERV', ''),
+    'intake_mail_max_mb' => (int) $env('DMS_INTAKE_MAIL_MAX_MB', 25),
+    'intake_settle_s'  => (int) $env('DMS_INTAKE_SETTLE_S', 30),   // a scanned file untouched this long is complete
     'folder_template'  => ['Contracts', 'Drawings', 'Approvals', 'Correspondence', 'MoMs'],
 
     // Allowlist: extension => acceptable sniffed MIME types.
@@ -56,6 +87,13 @@ $cfg = [
         'csv'  => ['text/plain', 'text/csv', 'application/csv'],
     ],
     'previewable'      => ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'],
+    // Office and text previews (dms/lib/rendition.php): LibreOffice converts DOCX, XLSX, PPTX, TXT and CSV to an
+    // encrypted PDF copy on first preview. Empty = find it in the usual places; 'none' = switch the feature off.
+    'soffice'          => $env('DMS_SOFFICE', ''),
+    'convert_max_bytes'=> (int) $env('DMS_CONVERT_MAX_MB', 50) * 1024 * 1024,
+    'convert_timeout_s'=> (int) $env('DMS_CONVERT_TIMEOUT_S', 120),
+    // Several files as one ZIP (dms/lib/bulk.php): at most this many bytes in one ZIP
+    'zip_max_bytes'    => (int) $env('DMS_ZIP_MAX_MB', 200) * 1024 * 1024,
 ];
 
 if (is_file(__DIR__ . '/config.local.php')) {
