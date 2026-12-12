@@ -297,6 +297,10 @@
         }
       } else {
         vOut.className = 'aud-verify aud-verify--bad';
+        if (d.missing_key) {
+          vOut.textContent = 'Cannot be checked from entry #' + d.broken_at + ' on: it is signed by key ' + d.missing_key + ', which is not on this server. Ask IT to restore the key from the key backup.';
+          return;
+        }
         vOut.textContent = 'Broken at row ' + n + ' (entry #' + d.broken_at + '). This entry, or one removed just before it, was changed outside the system. Report this to the IT security team.';
       }
     }).catch(function () {

@@ -789,7 +789,9 @@
       el('div', { class: 'kpi' }, el('dt', { text: 'Check' }), el('dd', null, k.check === 'ok'
         ? el('span', { class: 'dms-ky-chip dms-ky-chip--ok', text: 'Works' })
         : el('span', { class: 'dms-ky-chip dms-ky-chip--err', text: 'Failed' })))),
-      el('p', { class: 'dms-hint' }, el('span', { text: 'Master key k1 (also keys the audit log and review seals):' }), ' ', el('span', { text: master })));
+      el('p', { class: 'dms-hint' }, el('span', { text: 'Master key k1:' }), ' ', el('span', { text: master })),
+      el('p', { class: 'dms-hint' }, el('span', { text: 'Signing key (audit log, its anchors, review seals):' }), ' ', el('code', { text: k.signing })));
+    if (k.signing_missing) sum.append(el('p', { class: 'dms-ky-err', role: 'alert', text: 'The signing key is not on this server, so nothing can be written to the audit log. Restore the key folder from the key backup.' }));
     if (k.check !== 'ok') sum.append(el('p', { class: 'dms-ky-err', role: 'alert' }, el('span', { text: 'New uploads will fail until this is fixed:' }), ' ', el('span', { lang: 'en', 'data-no-i18n': '', text: k.check_error || '' })));
     const lost = k.keys.filter(x => x.missing && x.versions + x.previews);
     if (lost.length) sum.append(el('p', { class: 'dms-ky-err', role: 'alert', text: 'Some stored files are wrapped by a key that is not on this server and cannot be read. Restore the key folder from the key backup.' }));

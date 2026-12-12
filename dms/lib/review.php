@@ -197,16 +197,28 @@ function dms_review_canon(array $r, array $steps): string
                        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }
 
-function dms_review_seal(array $r, array $steps): string
+/** "<key id>:<hex>" with the signing key (6.19); $keyId '' gives the bare hex k1 seals made before key ids. */
+function dms_review_seal(array $r, array $steps, ?string $keyId = null): string
 {
-    return hash_hmac('sha256', 'review|' . dms_review_canon($r, $steps), dms_review_seal_key());
+    require_once __DIR__ . '/keys.php';
+    $keyId ??= dms_sign_key_id();
+    $msg = 'review|' . dms_review_canon($r, $steps);
+    if ($keyId === '') return hash_hmac('sha256', $msg, dms_review_seal_key());
+    return $keyId . ':' . hash_hmac('sha256', $msg, dms_sign_key('sjvn-dms-review-seal-v2', $keyId));
 }
 
-/** null: not closed yet (no seal); true: the stored record matches its seal; false: it was changed after sealing. */
+/** null: not closed yet (no seal); true: the stored record matches its seal; false: it was changed after sealing
+    (or the key that sealed it is no longer in the key folder, so it cannot be shown to be unchanged). */
 function dms_review_seal_ok(array $r, array $steps): ?bool
 {
     if ($r['status'] === 'in_review' || $r['seal'] === null) return null;
-    return hash_equals((string) $r['seal'], dms_review_seal($r, $steps));
+    $seal = (string) $r['seal'];
+    $kid = preg_match('/^(k[1-9][0-9]{0,3}):[0-9a-f]{64}$/', $seal, $m) ? $m[1] : '';
+    try {
+        return hash_equals($seal, dms_review_seal($r, $steps, $kid));
+    } catch (RuntimeException $e) {
+        return false;
+    }
 }
 
 /* ── state changes (each runs in ONE transaction; callers audit and notify after commit) ─────────────── */

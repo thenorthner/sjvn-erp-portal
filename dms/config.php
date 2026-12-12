@@ -24,6 +24,7 @@ $cfg = [
     // wait for a second Super Admin. Switch off only while the organisation has a single Super Admin (11.1).
     'two_person'       => filter_var($env('DMS_TWO_PERSON', 'true'), FILTER_VALIDATE_BOOLEAN),
     'key_active'       => $env('DMS_KEY_ACTIVE', ''),
+    'signing_key'      => $env('DMS_SIGNING_KEY', ''),   // local key that signs the audit chain, anchors and seals (6.19); else keyring.json, else k1
     'master_key_wrapped_file' => $env('DMS_MASTER_KEY_WRAPPED_FILE', ''),   // k1 kept wrapped by Vault instead of in the key file
     'vault_addr'       => $env('DMS_VAULT_ADDR', ''),                      // https://vault.sjvn.local:8200
     'vault_token'      => $env('DMS_VAULT_TOKEN', ''),

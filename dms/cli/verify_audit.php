@@ -58,6 +58,13 @@ if ($r['ok']) {
     if (!$quiet) echo $last ? "Matches the anchor of {$last['ts']}; new head anchored in $anchorFile.\n" : "First anchor written to $anchorFile.\n";
     exit(0);
 }
+if (isset($r['missing_key'])) {
+    $k = preg_replace('/[^A-Za-z0-9]/', '', (string) $r['missing_key']);
+    try { dms_anchor_alarm("audit rows from id {$r['broken_at']} are signed by key $k, which is not in the key folder"); } catch (Throwable $e) {}
+    fwrite(STDERR, "AUDIT LOG CANNOT BE CHECKED from row id {$r['broken_at']}: it is signed by key $k, which is not in the key folder. "
+                 . "Restore $k from the key backup and run this again.\n");
+    exit(1);
+}
 try { dms_anchor_alarm("the hash chain is broken at row id {$r['broken_at']}"); } catch (Throwable $e) {}
 fwrite(STDERR, "AUDIT LOG BROKEN at row id {$r['broken_at']} (after {$r['checked']} row(s) checked). "
              . "Rows from this id on cannot be trusted. Preserve the database and investigate.\n");

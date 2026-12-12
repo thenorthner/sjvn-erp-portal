@@ -9,10 +9,14 @@
                                                  move file keys to the active key; the encrypted files are not touched
      php dms/cli/keys.php protect-master --key=v:NAME --out=FILE
                                                  write k1 wrapped by Vault, for DMS_MASTER_KEY_WRAPPED_FILE
+     php dms/cli/keys.php sign-with (--new | --key=kN)
+                                                 sign new audit rows, anchors and review seals with a new local key
+                                                 (or kN); older ones keep naming the key that signed them (6.19)
 
    Rotation: new-local-key (or rotate the key in Vault, or `use` a new Vault key), then rewrap --all until 0 are left.
    Back up the key folder BEFORE a rewrap: a file key moved to a key that is then lost cannot be recovered.
-   Every change is audited (key_new, key_use, key_rewrap, key_protect_master). Exit 0 = fine, 1 = something failed,
+   Every key that ever signed must be kept: without it, the records it signed can no longer be shown unchanged.
+   Every change is audited (key_new, key_use, key_rewrap, key_protect_master, key_sign_with). Exit 0 = fine, 1 = something failed,
    2 = bad arguments. */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 define('DMS', true);
@@ -27,25 +31,32 @@ foreach (['util', 'audit', 'storage', 'keys'] as $lib) require_once $ROOT . "/dm
 
 $cmd = $argv[1] ?? 'help';
 $usage = "Usage: php dms/cli/keys.php status | check [--key=ID] | new-local-key | use --key=ID\n"
-       . "       | rewrap (--workspace=UUID | --all) [--limit=N] [--dry-run] | protect-master --key=v:NAME --out=FILE\n";
+       . "       | rewrap (--workspace=UUID | --all) [--limit=N] [--dry-run] | protect-master --key=v:NAME --out=FILE\n"
+       . "       | sign-with (--new | --key=kN)\n";
 $bad = static function (string $m) use ($usage) { fwrite(STDERR, "ERROR: $m\n$usage"); exit(2); };
 // Options come after the command. Parsed here, not with getopt(), which stops at the command word and would
 // silently drop them (a rewrap would then run on every workspace for real). Anything unknown is an error.
 $opts = [];
 foreach (array_slice($argv, 2) as $a) {
-    if (!preg_match('/^--(key|limit|out|workspace)=(.+)$/', $a, $m) && !preg_match('/^--(dry-run|all)()$/', $a, $m)) $bad("unknown option $a");
+    if (!preg_match('/^--(key|limit|out|workspace)=(.+)$/', $a, $m) && !preg_match('/^--(dry-run|all|new)()$/', $a, $m)) $bad("unknown option $a");
     $opts[$m[1]] = $m[2] === '' ? true : $m[2];
 }
 $say = static fn(string $m) => print($m . "\n");
 
 switch ($cmd) {
     case 'status': {
+        $missing = 0;
         $active = dms_key_active();
         $say("Active key (wraps new files): $active");
         $say('Local keys in ' . dms_key_dir() . ': ' . implode(', ', dms_key_local_ids()));
-        $say('Master key (audit chain, review seals): k1 from ' . (($DMS_CFG['master_key_b64'] ?? '') !== '' ? 'DMS_MASTER_KEY'
+        $say('Signing key (audit log, anchors, review seals): ' . dms_sign_key_id() . (($DMS_CFG['signing_key'] ?? '') !== '' ? ' (DMS_SIGNING_KEY)' : ''));
+        $signedBy = $conn->query("SELECT COALESCE(key_id, IF(alg = 2, 'k1', '-')) k, COUNT(*) n FROM dms_audit_log GROUP BY k ORDER BY k")->fetch_all();
+        $say('  audit rows by key: ' . implode(', ', array_map(static fn($r) => ($r[0] === '-' ? 'unkeyed (alg 1)' : $r[0]) . " $r[1]", $signedBy)));
+        foreach ($signedBy as [$sk]) {
+            if ($sk !== '-' && dms_key_present($sk) === false) { $missing++; $say("PROBLEM: audit rows are signed by $sk, which is not in the key folder. Restore it from the key backup."); }
+        }
+        $say('Master key k1: from ' . (($DMS_CFG['master_key_b64'] ?? '') !== '' ? 'DMS_MASTER_KEY'
             : (is_file($DMS_CFG['key_file']) ? 'the key file' : (($DMS_CFG['master_key_wrapped_file'] ?? '') !== '' ? 'Vault (wrapped file)' : 'nowhere'))));
-        $missing = 0;
         foreach (dms_key_usage() as $id => $n) {
             $gone = dms_key_present($id) === false;
             if ($gone) $missing += $n['versions'] + $n['previews'];
@@ -111,6 +122,22 @@ switch ($cmd) {
         umask($old);
         dms_audit('key_protect_master', 'key', $id, null, 'success', 'k1 wrapped by Vault');
         $say("Written $out. Set DMS_MASTER_KEY_WRAPPED_FILE=$out, check that the DMS works, keep an offline copy of k1 in the safe, then remove the plain key file.");
+        exit(0);
+    }
+    case 'sign-with': {
+        if (($DMS_CFG['signing_key'] ?? '') !== '') $bad('DMS_SIGNING_KEY is set, so the signing key is chosen there. Change it there instead.');
+        $new = !empty($opts['new']);
+        $id = (string) ($opts['key'] ?? '');
+        if ($new === ($id !== '')) $bad('give --new or --key=kN');
+        if (!$new && !dms_sign_valid_id($id)) $bad('--key must be a local key: k1, k2, …');
+        if ($new) $id = dms_key_new_local();
+        try { dms_key_local($id); } catch (RuntimeException $e) { $say("$id is not in the key folder, nothing changed."); exit(1); }
+        $old = dms_sign_key_id();
+        dms_audit('key_sign_with', 'key', $id, null, 'success', "signing key $old -> $id");   // the last row signed by the old key
+        dms_keyring_set(['signing' => $id, 'signing_since' => gmdate('c')]);
+        dms_audit('key_sign_with', 'key', $id, null, 'success', "first row signed by $id");
+        $say("New audit rows, anchors and review seals are signed by $id. Keep $old: the records it signed are checked with it.");
+        if ($new) $say('Back up ' . dms_key_dir() . " now: without $id the records it signs cannot be shown unchanged.");
         exit(0);
     }
     default:

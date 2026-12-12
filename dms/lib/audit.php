@@ -3,8 +3,10 @@ if (!defined('DMS')) { http_response_code(404); exit; }
 
 /*
  * Append-only, hash-chained audit log.
- *   alg 2 (current): hash = HMAC-SHA256(key, prev_hash . "|" . canonical row), key derived from the master key.
+ *   alg 3 (current): hash = HMAC-SHA256(key, prev_hash . "|" . key_id . "|" . canonical row), the key derived from
+ *                    the local key named in key_id (the signing key, dms/lib/keys.php), so it can move off k1.
  *                    Without the key nobody (not even a DBA) can rewrite rows and recompute a valid chain.
+ *   alg 2 (legacy) : as 3 without key_id, key derived from k1; accepted only before the first alg-3 row.
  *   alg 1 (legacy) : plain SHA-256; accepted only before the first alg-2 row.
  * Timestamps come from the database clock (UTC_TIMESTAMP(6)) so every comparison in SQL uses one clock.
  * Deleting the newest rows cannot be seen from inside the chain: dms/cli/verify_audit.php prints the head hash,
@@ -23,6 +25,12 @@ function dms_audit_key(): string
 
 function dms_audit_hash(int $alg, string $prev, array $row): string
 {
+    if ($alg === 3) {
+        require_once __DIR__ . '/storage.php';
+        require_once __DIR__ . '/keys.php';
+        $kid = (string) ($row['key_id'] ?? '');
+        return hash_hmac('sha256', $prev . '|' . $kid . '|' . dms_audit_canon($row), dms_sign_key('sjvn-dms-audit-chain-v3', $kid));
+    }
     $msg = $prev . '|' . dms_audit_canon($row);
     return $alg === 2 ? hash_hmac('sha256', $msg, dms_audit_key()) : hash('sha256', $msg);
 }
@@ -56,17 +64,20 @@ function dms_audit(string $action, ?string $objType = null, ?string $objId = nul
         'detail'      => $detail === null ? null : mb_substr($detail, 0, 1000),
     ];
 
+    require_once __DIR__ . '/storage.php';
+    require_once __DIR__ . '/keys.php';
+    $row['key_id'] = dms_sign_key_id();
     $got = $conn->query("SELECT GET_LOCK('dms_audit_chain', 10)")->fetch_row()[0] ?? null;
     if ((string) $got !== '1') throw new RuntimeException('audit chain lock unavailable');
     try {
         $row['ts'] = $conn->query('SELECT UTC_TIMESTAMP(6)')->fetch_row()[0];
         $r = $conn->query('SELECT hash FROM dms_audit_log ORDER BY id DESC LIMIT 1')->fetch_row();
         $prev = $r ? $r[0] : str_repeat('0', 64);
-        $hash = dms_audit_hash(2, $prev, $row);
-        $st = $conn->prepare('INSERT INTO dms_audit_log (ts, user_id, user_role, action, object_type, object_id, workspace_id, ip, user_agent, result, detail, alg, prev_hash, hash)
-                              VALUES (?,?,?,?,?,?,?,?,?,?,?,2,?,?)');
-        $st->bind_param('sisssssssssss', $row['ts'], $row['user_id'], $row['user_role'], $row['action'], $row['object_type'],
-            $row['object_id'], $row['workspace_id'], $row['ip'], $row['user_agent'], $row['result'], $row['detail'], $prev, $hash);
+        $hash = dms_audit_hash(3, $prev, $row);
+        $st = $conn->prepare('INSERT INTO dms_audit_log (ts, user_id, user_role, action, object_type, object_id, workspace_id, ip, user_agent, result, detail, alg, key_id, prev_hash, hash)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,3,?,?,?)');
+        $st->bind_param('sissssssssssss', $row['ts'], $row['user_id'], $row['user_role'], $row['action'], $row['object_type'],
+            $row['object_id'], $row['workspace_id'], $row['ip'], $row['user_agent'], $row['result'], $row['detail'], $row['key_id'], $prev, $hash);
         $st->execute();
     } finally {
         $conn->query("SELECT RELEASE_LOCK('dms_audit_chain')");
@@ -81,31 +92,46 @@ function dms_audit_canon(array $row): string
     return json_encode($o, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 }
 
-/** Returns ['ok' => bool, 'checked' => n, 'broken_at' => id|null, 'head' => last hash]. */
+/** Returns ['ok' => bool, 'checked' => n, 'broken_at' => id|null, 'head' => last hash, 'last_id', 'keys' => [key id => rows],
+    'missing_key' => key id when the chain stops at a row signed by a key that is not in the key folder]. */
 function dms_audit_verify(): array
 {
     global $conn;
+    $res = $conn->query('SELECT * FROM dms_audit_log ORDER BY id ASC', MYSQLI_USE_RESULT);
+    try {
+        return dms_audit_verify_rows((static function () use ($res) { while ($r = $res->fetch_assoc()) yield $r; })());
+    } finally {
+        $res->free();   // also when the check stopped early: the rest of an unbuffered result must be dropped
+    }
+}
+
+/** Checks a sequence of audit rows (in id order) as dms_audit_verify() does. */
+function dms_audit_verify_rows(iterable $rows): array
+{
     $prev = str_repeat('0', 64);
     $n = 0;
     $lastId = 0;
-    $seenV2 = false;
-    $res = $conn->query('SELECT * FROM dms_audit_log ORDER BY id ASC', MYSQLI_USE_RESULT);
-    while ($r = $res->fetch_assoc()) {
+    $top = 1;          // the newest algorithm seen: an older one after it is a downgrade
+    $keys = [];
+    foreach ($rows as $r) {
         $n++;
         $r['ts'] = (new DateTimeImmutable($r['ts']))->format('Y-m-d H:i:s.u');
         $alg = (int) $r['alg'];
-        if ($alg === 2) $seenV2 = true;
-        $bad = $r['prev_hash'] !== $prev || ($alg === 1 && $seenV2) || !in_array($alg, [1, 2], true)
-            || !hash_equals(dms_audit_hash($alg, $prev, $r), $r['hash']);
-        if ($bad) {
-            $res->free();
-            return ['ok' => false, 'checked' => $n, 'broken_at' => (int) $r['id'], 'head' => $prev];
+        $kid = $alg === 3 ? (string) ($r['key_id'] ?? '') : ($alg === 2 ? 'k1' : '-');
+        $broken = ['ok' => false, 'checked' => $n, 'broken_at' => (int) $r['id'], 'head' => $prev, 'last_id' => $lastId, 'keys' => $keys];
+        if ($r['prev_hash'] !== $prev || !in_array($alg, [1, 2, 3], true) || $alg < $top || ($alg !== 3 && ($r['key_id'] ?? null) !== null)) return $broken;
+        try {
+            $hash = dms_audit_hash($alg, $prev, $r);
+        } catch (RuntimeException $e) {
+            return $broken + ['missing_key' => $kid];   // this key is not in the key folder (or not a valid id)
         }
+        if (!hash_equals($hash, (string) $r['hash'])) return $broken;
+        $top = $alg;
+        $keys[$kid] = ($keys[$kid] ?? 0) + 1;
         $prev = $r['hash'];
         $lastId = (int) $r['id'];
     }
-    $res->free();
-    return ['ok' => true, 'checked' => $n, 'broken_at' => null, 'head' => $prev, 'last_id' => $lastId];
+    return ['ok' => true, 'checked' => $n, 'broken_at' => null, 'head' => $prev, 'last_id' => $lastId, 'keys' => $keys];
 }
 
 /** The current user without forcing a load (audit may run before or during login checks). */

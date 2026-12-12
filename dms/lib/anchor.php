@@ -18,11 +18,17 @@ function dms_anchor_file(): string
     return (string) ($DMS_CFG['audit_anchor_file'] ?? '');
 }
 
+/** An anchor line names its signing key in "k" (6.19); lines from before that have none and are k1. */
 function dms_anchor_mac(array $a): string
 {
-    static $k = null;
-    $k ??= hash_hmac('sha256', 'sjvn-dms-audit-anchor-v1', dms_kek(), true);
-    return hash_hmac('sha256', implode('|', [$a['ts'], (int) $a['id'], (int) $a['rows'], $a['head'], $a['prev']]), $k);
+    static $k1 = null;
+    $msg = implode('|', [$a['ts'], (int) $a['id'], (int) $a['rows'], $a['head'], $a['prev']]);
+    if (!isset($a['k'])) {
+        $k1 ??= hash_hmac('sha256', 'sjvn-dms-audit-anchor-v1', dms_kek(), true);
+        return hash_hmac('sha256', $msg, $k1);
+    }
+    require_once __DIR__ . '/keys.php';
+    return hash_hmac('sha256', $msg . '|' . $a['k'], dms_sign_key('sjvn-dms-audit-anchor-v2', (string) $a['k']));
 }
 
 /** Reads and checks every anchor line. @return array [last anchor or null, problem or null] */
@@ -34,10 +40,15 @@ function dms_anchor_read(string $file): array
     foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $i => $line) {
         if (trim($line) === '') continue;
         $a = json_decode($line, true);
-        if (!is_array($a) || !isset($a['ts'], $a['id'], $a['rows'], $a['head'], $a['prev'], $a['mac'])
-            || $a['prev'] !== $prev || !hash_equals(dms_anchor_mac($a), (string) $a['mac'])) {
+        if (!is_array($a) || !isset($a['ts'], $a['id'], $a['rows'], $a['head'], $a['prev'], $a['mac']) || $a['prev'] !== $prev) {
             return [$last, 'the anchor file was altered at line ' . ($i + 1)];
         }
+        try {
+            $mac = dms_anchor_mac($a);
+        } catch (RuntimeException $e) {
+            return [$last, 'line ' . ($i + 1) . ' of the anchor file was signed by key ' . preg_replace('/[^A-Za-z0-9]/', '', (string) $a['k']) . ', which is not in the key folder'];
+        }
+        if (!hash_equals($mac, (string) $a['mac'])) return [$last, 'the anchor file was altered at line ' . ($i + 1)];
         if ($last && ((int) $a['id'] < (int) $last['id'] || (int) $a['rows'] < (int) $last['rows'])) {
             return [$last, 'the anchor file goes backwards at line ' . ($i + 1)];
         }
@@ -68,10 +79,11 @@ function dms_anchor_compare(array $last, array $verify): ?string
 
 function dms_anchor_append(string $file, array $verify, ?array $last): void
 {
+    require_once __DIR__ . '/keys.php';
     $dir = dirname($file);
     if (!is_dir($dir)) { $old = umask(0077); @mkdir($dir, 0700, true); umask($old); }
     $a = ['ts' => gmdate('Y-m-d\TH:i:s\Z'), 'id' => (int) $verify['last_id'], 'rows' => (int) $verify['checked'],
-          'head' => $verify['head'], 'prev' => $last['mac'] ?? str_repeat('0', 64)];
+          'head' => $verify['head'], 'prev' => $last['mac'] ?? str_repeat('0', 64), 'k' => dms_sign_key_id()];
     $a['mac'] = dms_anchor_mac($a);
     $old = umask(0077);
     $ok = file_put_contents($file, json_encode($a, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);

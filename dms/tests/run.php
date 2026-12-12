@@ -2366,6 +2366,64 @@ test(40, 'Two-person approval: a Super Admin only asks for a Project Admin or Au
     }
 });
 
+/* ══ 41. signing key id (dms/lib/keys.php, audit alg 3) ═════════════════════════════════════════════════════ */
+test(41, 'Signing key: new audit rows are alg 3 and name their key; the chain checks across a change of key; swapping a key id, a downgrade or a missing key is caught; anchors and review seals name their key; old unkeyed ones still check; sign-with keeps the keyring', function () use ($RUN, $AUD0, $ROOT, $TMP) {
+    global $ENV;
+    $saved = $ENV;
+    $k1 = getenv('DMS_MASTER_KEY') ?: trim((string) @file_get_contents(dirname($ROOT) . '/sjvn_dms_keys/master.key'));
+    if ($k1 === '') { check(false, 'k1 readable for the test'); return; }
+    // keys in a temp folder: a temporary key must never sign a row of the real audit log
+    $dir = "$TMP/signkeys";
+    @mkdir($dir, 0700, true);
+    file_put_contents("$dir/master-k2.key", base64_encode(random_bytes(32)) . "\n");
+    $run = static function (array $args, array $env = []) use ($ROOT, &$ENV): array {
+        $p = proc_open(array_merge([PHP_BINARY], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $env + $ENV);
+        $out = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        return [proc_close($p), $out];
+    };
+    try {
+        api('fin_con', 'list', ['folder' => '']);
+        $last = qall('SELECT alg, key_id FROM dms_audit_log ORDER BY id DESC LIMIT 1')[0] ?? [];
+        check((int) ($last['alg'] ?? 0) === 3 && ($last['key_id'] ?? '') === 'k1', 'a new audit row is alg 3, signed by k1', $last);
+
+        $ENV['DMS_MASTER_KEY'] = $k1;
+        $ENV['DMS_KEY_FILE'] = "$dir/master.key";
+        [$c, $o] = $run(["$ROOT/dms/tests/signing_probe.php", $dir], ['DMS_SIGNING_KEY' => 'k2']);
+        $p = json_decode(trim((string) strrchr("\n" . trim($o), "\n")), true) ?: [];
+        check(($p['sign_id'] ?? '') === 'k2', 'DMS_SIGNING_KEY picks the signing key', $o);
+        foreach (['rotated_ok' => 'a chain signed by k1, then k2, checks out (alg 1 → 2 → 3)', 'key_id_swap_breaks' => 'changing a row\'s key id breaks the chain',
+                  'downgrade_breaks' => 'an alg 2 row after an alg 3 row breaks the chain', 'old_row_with_key_id_breaks' => 'an old-format row cannot gain a key id',
+                  'anchor_names_key' => 'an anchor names the key that signed it', 'anchor_key_swap_breaks' => 'changing an anchor\'s key is caught',
+                  'anchor_legacy_ok' => 'anchors from before key ids still check', 'seal_names_key' => 'a review seal names its key and checks',
+                  'seal_edit_breaks' => 'an edited sealed review fails', 'seal_key_swap_breaks' => 'a seal with a swapped key id fails',
+                  'seal_legacy_ok' => 'seals from before key ids still check', 'seal_missing_key_false' => 'a seal by a key not on the server does not pass'] as $k => $msg) {
+            check(($p[$k] ?? false) === true, $msg, $o);
+        }
+        [$c, $o] = $run(["$ROOT/dms/tests/signing_probe2.php", $dir]);
+        check(str_contains($o, '"missing":true'), 'rows signed by a key that left the folder: the check stops there and names the key', $o);
+
+        // keys.php sign-with: arguments, a key that is not there, the keyring keeps the active key
+        file_put_contents("$dir/keyring.json", json_encode(['active' => 'k2', 'since' => 'x']));
+        check($run(["$ROOT/dms/cli/keys.php", 'sign-with'])[0] === 2, 'sign-with needs --new or --key');
+        check($run(["$ROOT/dms/cli/keys.php", 'sign-with', '--key=v:x'])[0] === 2, 'sign-with refuses a Vault key (HMAC needs a local key)');
+        [$c, $o] = $run(["$ROOT/dms/cli/keys.php", 'sign-with', '--key=k9']);
+        check($c === 1 && !str_contains((string) file_get_contents("$dir/keyring.json"), 'signing'), 'a key not in the folder: nothing changed', $o);
+        check($run(["$ROOT/dms/cli/keys.php", 'sign-with', '--key=k1'], ['DMS_SIGNING_KEY' => 'k1'])[0] === 2, 'with DMS_SIGNING_KEY set, sign-with refuses');
+        [$c, $o] = $run(["$ROOT/dms/cli/keys.php", 'sign-with', '--key=k1']);   // k1 → k1: the real audit log only ever gets k1 rows here
+        $ring = json_decode((string) file_get_contents("$dir/keyring.json"), true);
+        check($c === 0 && ($ring['signing'] ?? '') === 'k1' && ($ring['active'] ?? '') === 'k2', 'sign-with writes the keyring and keeps the active wrapping key', [$o, $ring]);
+        check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'key_sign_with' AND key_id = 'k1'", [$AUD0]) === 2, 'the change is audited, before and after');
+        [$c, $o] = $run(["$ROOT/dms/cli/keys.php", 'status']);
+        check(str_contains($o, 'Signing key (audit log, anchors, review seals): k1') && str_contains($o, 'audit rows by key:'), 'status shows the signing key and rows per key', $o);
+        $ENV = $saved;
+
+        $v = admin('aud', 'audit_verify')['json'] ?? [];
+        check(($v['ok'] ?? false) === true && (int) ($v['keys']['k1'] ?? 0) > 0, 'the real audit log still checks out end to end', array_diff_key($v, ['head' => 1]));
+    } finally {
+        $ENV = $saved;
+    }
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

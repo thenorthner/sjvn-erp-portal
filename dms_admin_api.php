@@ -247,7 +247,7 @@ try {
         $requireSuper();
         $active = dms_key_active();
         $err = dms_key_check();
-        $last = $conn->query("SELECT action, ts, detail, result FROM dms_audit_log WHERE action IN ('key_new','key_use','key_rewrap','key_protect_master') ORDER BY id DESC LIMIT 5")->fetch_all(MYSQLI_ASSOC);
+        $last = $conn->query("SELECT action, ts, detail, result FROM dms_audit_log WHERE action IN ('key_new','key_use','key_rewrap','key_protect_master','key_sign_with') ORDER BY id DESC LIMIT 5")->fetch_all(MYSQLI_ASSOC);
         $usage = [];
         foreach (dms_key_usage() as $id => $n) $usage[] = ['id' => $id, 'kind' => str_starts_with($id, 'v:') ? 'vault' : 'local', 'versions' => $n['versions'], 'previews' => $n['previews'], 'active' => $id === $active, 'missing' => dms_key_present($id) === false];
         if (!array_filter($usage, static fn($x) => $x['active'])) $usage[] = ['id' => $active, 'kind' => str_starts_with($active, 'v:') ? 'vault' : 'local', 'versions' => 0, 'previews' => 0, 'active' => true, 'missing' => dms_key_present($active) === false];
@@ -256,6 +256,7 @@ try {
                   'check_error' => $err === null ? null : mb_substr($err, 0, 200),
                   'master' => ($DMS_CFG['master_key_b64'] ?? '') !== '' ? 'env' : (is_file($DMS_CFG['key_file']) ? 'file' : (($DMS_CFG['master_key_wrapped_file'] ?? '') !== '' ? 'vault' : 'missing')),
                   'vault' => ($DMS_CFG['vault_addr'] ?? '') !== '' ? (string) parse_url($DMS_CFG['vault_addr'], PHP_URL_HOST) : null,
+                  'signing' => dms_sign_key_id(), 'signing_missing' => dms_key_present(dms_sign_key_id()) === false,
                   'keys' => $usage, 'history' => $last]);
     }
 

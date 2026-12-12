@@ -16,8 +16,11 @@
    The active key wraps every new DEK. `php dms/cli/keys.php rewrap` moves older DEKs to the active key without
    touching the encrypted files themselves.
 
-   k1 has a second job that never changes: the audit chain and the review seals are keyed from it (dms_kek()).
-   It can itself be kept wrapped by Vault (DMS_MASTER_KEY_WRAPPED_FILE), so no plain key needs to stay on disk. */
+   Signing (6.19): the audit chain, the audit anchors and the review seals are HMACs. The signing key is a local key
+   (DMS_SIGNING_KEY, then "signing" in keyring.json, then k1); every row, anchor and seal names the key that signed
+   it, so the signing key can move on (`keys.php sign-with --new`) while older records still check against theirs.
+   Records made before this have no key id: they are k1. Keep every key that ever signed.
+   k1 can itself be kept wrapped by Vault (DMS_MASTER_KEY_WRAPPED_FILE), so no plain key needs to stay on disk. */
 if (!defined('DMS')) { http_response_code(404); exit; }
 
 const DMS_WRAP_MAGIC = 'DMSK';
@@ -51,12 +54,48 @@ function dms_key_active(): string
 function dms_key_set_active(string $id): void
 {
     if (!dms_key_valid_id($id)) throw new InvalidArgumentException('bad key id');
+    dms_keyring_set(['active' => $id, 'since' => gmdate('c')]);
+}
+
+/** Changes fields of keyring.json and keeps the others (written to a temp file, then renamed). */
+function dms_keyring_set(array $fields): void
+{
     $ring = dms_key_dir() . '/keyring.json';
+    $cur = is_file($ring) ? (json_decode((string) file_get_contents($ring), true) ?: []) : [];
     $tmp = $ring . '.tmp' . bin2hex(random_bytes(4));
     $old = umask(0077);
-    file_put_contents($tmp, json_encode(['active' => $id, 'since' => gmdate('c')], JSON_PRETTY_PRINT) . "\n");
+    file_put_contents($tmp, json_encode(array_merge($cur, $fields), JSON_PRETTY_PRINT) . "\n");
     umask($old);
     rename($tmp, $ring);
+}
+
+/* ── signing key (audit chain, anchors, review seals) ── */
+
+function dms_sign_valid_id(string $id): bool
+{
+    return (bool) preg_match('/^k[1-9][0-9]{0,3}$/', $id);
+}
+
+/** The local key that signs new audit rows, anchors and review seals. DMS_SIGNING_KEY, then keyring.json, then k1. */
+function dms_sign_key_id(): string
+{
+    global $DMS_CFG;
+    $id = (string) ($DMS_CFG['signing_key'] ?? '');
+    if ($id === '') {
+        $ring = dms_key_dir() . '/keyring.json';
+        if (is_file($ring)) $id = (string) (json_decode((string) file_get_contents($ring), true)['signing'] ?? '');
+    }
+    if ($id === '') $id = 'k1';
+    if (!dms_sign_valid_id($id)) throw new RuntimeException('DMS signing key id is not valid (a local key k1, k2, …): ' . $id);
+    return $id;
+}
+
+/** A purpose-bound HMAC key from local key $id. Throws if that key is not in the key folder. */
+function dms_sign_key(string $label, string $id): string
+{
+    static $cache = [];
+    if (!dms_sign_valid_id($id)) throw new RuntimeException("not a signing key id: $id");
+    return $cache["$label|$id"] ??= hash_hmac('sha256', "$label|$id", dms_key_local($id), true);
 }
 
 /** Raw 32 bytes of a local key. */
