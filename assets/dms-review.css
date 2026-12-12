@@ -1,0 +1,163 @@
+/* Review and approval workflow: the document-details section, the Reviews view, the dialogs (dms.php) and the
+   printable approval record (dms_review_record.php). Uses the DMS tokens from assets/dms-theme.css.
+   Every state has a text label as well as a colour (GIGW 5.2.6). */
+
+/* ── chips ───────────────────────────────────────────────────────── */
+.page-dms .dms-rv-chip { gap: 6px; }
+.page-dms .dms-rv-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.page-dms .dms-rv-chip--wait { color: var(--d-accent); background: var(--d-accent-soft); box-shadow: inset 0 0 0 1px rgb(29 58 124 / .14); }
+.page-dms .dms-rv-chip--wait .dms-rv-dot { background: #c7861c; }
+.page-dms .dms-rv-chip--ok { color: var(--d-ok); background: var(--d-ok-soft); box-shadow: inset 0 0 0 1px rgb(44 106 76 / .2); }
+.page-dms .dms-rv-chip--bad { color: var(--d-err); background: var(--d-err-soft); box-shadow: inset 0 0 0 1px rgb(163 48 43 / .2); }
+.page-dms .dms-rv-chip--warn { color: var(--d-warn); background: var(--d-warn-soft); box-shadow: inset 0 0 0 1px rgb(143 92 16 / .2); }
+.page-dms .dms-rv-chip--muted { color: var(--d-ink-3); }
+.page-dms .dms-count--late { background: var(--d-err); }
+.page-dms .dms-notice--warn { background: var(--d-warn-soft); border-color: rgb(143 92 16 / .22); }
+
+/* ── document details: review section ────────────────────────────── */
+.page-dms .dms-rv-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-dms .dms-rv-status__text { font: 400 14px/20px var(--d-sans); color: var(--d-ink-2); }
+.page-dms .dms-rv-meta { margin: 0; }
+.page-dms .dms-rv-note {
+  margin: 0; padding: 10px 14px; border-left: 3px solid var(--d-line-3); background: var(--d-sunk); border-radius: 0 var(--d-r-ctl) var(--d-r-ctl) 0;
+  font: 400 14px/21px var(--d-sans); color: var(--d-ink); white-space: pre-line; overflow-wrap: anywhere;
+}
+.page-dms .dms-rv-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.page-dms .dms-rv-step { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 0 0 16px; }
+.page-dms .dms-rv-step:last-child { padding-bottom: 0; }
+.page-dms .dms-rv-step:not(:last-child)::before { content: ""; position: absolute; left: 13.5px; top: 30px; bottom: 2px; width: 1px; background: var(--d-line-2); }
+.page-dms .dms-rv-step__mark {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--d-panel); box-shadow: inset 0 0 0 1px var(--d-line-2);
+  font: 500 12px/1 var(--d-mono); color: var(--d-ink-3);
+}
+.page-dms .dms-rv-step__mark svg { width: 15px; height: 15px; stroke-width: 2.25; }
+.page-dms .dms-rv-step--pending .dms-rv-step__mark { color: var(--d-accent); box-shadow: inset 0 0 0 2px var(--d-accent); background: var(--d-accent-soft); }
+.page-dms .dms-rv-step--approved .dms-rv-step__mark { color: #fff; background: var(--d-ok); box-shadow: none; }
+.page-dms .dms-rv-step--rejected .dms-rv-step__mark { color: #fff; background: var(--d-err); box-shadow: none; }
+.page-dms .dms-rv-step--returned .dms-rv-step__mark { color: #fff; background: var(--d-warn); box-shadow: none; }
+.page-dms .dms-rv-step--skipped .dms-rv-step__mark { opacity: .55; }
+.page-dms .dms-rv-step__body { display: grid; gap: 2px; min-width: 0; padding-top: 3px; }
+.page-dms .dms-rv-step__body p { margin: 0; }
+.page-dms .dms-rv-step__who { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 400 14px/20px var(--d-sans); color: var(--d-ink); }
+.page-dms .dms-rv-step__who b { font-weight: 600; }
+.page-dms .dms-rv-emp { font: 400 12px/16px var(--d-mono); color: var(--d-ink-3); }
+.page-dms .dms-rv-step__state { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 400 13px/18px var(--d-sans); color: var(--d-ink-2); }
+.page-dms .dms-rv-step__state time { font: 400 12px/18px var(--d-mono); color: var(--d-ink-3); }
+.page-dms .dms-rv-step--pending .dms-rv-step__state > span:first-child { color: var(--d-accent); font-weight: 500; }
+.page-dms .dms-rv-step__remark { margin-top: 4px !important; font: 400 14px/20px var(--d-sans); color: var(--d-ink); white-space: pre-line; overflow-wrap: anywhere; }
+.page-dms .dms-rv-step__re { font: 400 12px/18px var(--d-sans); color: var(--d-ink-3); font-style: italic; }
+.page-dms .dms-rv-step.is-me .dms-rv-step__who b { color: var(--d-accent); }
+.page-dms .dms-rv-acts { gap: 8px !important; }
+.page-dms .dms-rv-history summary { cursor: pointer; font: 500 13px/20px var(--d-sans); color: var(--d-ink-2); }
+.page-dms .dms-rv-history ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font: 400 13px/20px var(--d-sans); color: var(--d-ink-2); }
+
+/* ── send for review ─────────────────────────────────────────────── */
+.page-dms .dms-rv-file { font: 500 14px/20px var(--d-sans) !important; color: var(--d-ink) !important; overflow-wrap: anywhere; }
+.page-dms .dms-rv-pick { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.page-dms .dms-rv-pick__col { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.page-dms .dms-rv-cands, .page-dms .dms-rv-chosen {
+  list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow: auto; border: 1px solid var(--d-line-2); border-radius: var(--d-r-card); background: var(--d-sunk);
+}
+.page-dms .dms-rv-chosen { background: var(--d-panel); min-height: 56px; }
+.page-dms .dms-rv-cands > .form__note { padding: 10px 12px; margin: 0; }
+.page-dms .dms-rv-cand {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 28px; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 8px 6px 12px;
+  border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; color: var(--d-ink);
+  transition: background-color var(--d-fast) var(--d-ease);
+}
+.page-dms .dms-rv-cand:hover { background: var(--d-panel); box-shadow: var(--d-shadow); }
+.page-dms .dms-rv-cand:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--d-accent); background: var(--d-panel); }
+.page-dms .dms-rv-cand__who { display: grid; min-width: 0; }
+.page-dms .dms-rv-cand__who b { font: 500 14px/20px var(--d-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-dms .dms-rv-cand__who small, .page-dms .dms-rv-pickrow__who small { font: 400 12px/16px var(--d-mono); color: var(--d-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-dms .dms-rv-cand__role { font: 400 12px/16px var(--d-sans); color: var(--d-ink-3); }
+.page-dms .dms-rv-cand__add { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font: 500 18px/1 var(--d-sans); color: var(--d-accent); background: var(--d-accent-soft); }
+.page-dms .dms-rv-pickrow { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px; min-height: 48px; padding: 4px 4px 4px 8px; border-radius: 8px; }
+.page-dms .dms-rv-pickrow + .dms-rv-pickrow { border-top: 1px solid var(--d-line); border-radius: 0; }
+.page-dms .dms-rv-pickrow__n { font: 500 13px/1 var(--d-mono); color: var(--d-accent); }
+.page-dms .dms-rv-pickrow__who { display: grid; min-width: 0; }
+.page-dms .dms-rv-pickrow__who b { font: 500 14px/20px var(--d-sans); color: var(--d-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-dms .dms-rv-ib { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--d-ink-3); cursor: pointer; }
+.page-dms .dms-rv-ib:hover:not(:disabled) { background: var(--d-hover); color: var(--d-ink); }
+.page-dms .dms-rv-ib:disabled { opacity: .3; cursor: default; }
+.page-dms .dms-rv-ib svg { width: 16px; height: 16px; }
+.page-dms .dms-rv-n { font: 500 12px/1 var(--d-mono); color: var(--d-ink-3); margin-left: 4px; }
+.page-dms .dms-rv-mode { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.page-dms .dms-rv-mode legend { padding: 0 0 6px; font: 500 14px/20px var(--d-sans); color: var(--d-ink); }
+.page-dms .dms-rv-radio {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--d-line-2); border-radius: var(--d-r-ctl);
+  font: 400 14px/20px var(--d-sans); color: var(--d-ink-2); cursor: pointer;
+}
+.page-dms .dms-rv-radio:has(input:checked) { border-color: var(--d-accent); background: var(--d-accent-soft); color: var(--d-ink); }
+.page-dms .dms-rv-radio input { margin: 2px 0 0; accent-color: var(--d-accent); }
+.page-dms .dms-rv-radio b { color: var(--d-ink); font-weight: 600; }
+.page-dms .dms-rv-row { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: 16px; align-items: start; }
+
+/* ── Reviews view ────────────────────────────────────────────────── */
+.page-dms .dms-rv-tasks { list-style: none; margin: 0; padding: 0; border: 1px solid var(--d-line); border-radius: var(--d-r-card); overflow: hidden; }
+.page-dms .dms-rv-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 16px; background: var(--d-panel); border-bottom: 1px solid var(--d-line); }
+.page-dms .dms-rv-task:last-child { border-bottom: 0; }
+.page-dms .dms-rv-task.is-late { box-shadow: inset 3px 0 0 var(--d-err); }
+.page-dms .dms-rv-task.is-stale { opacity: .7; }
+.page-dms .dms-rv-task__main { display: grid; gap: 6px; min-width: 0; }
+.page-dms .dms-rv-task__meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; font: 400 13px/18px var(--d-sans); color: var(--d-ink-3); }
+.page-dms .dms-rv-task__note { margin: 0; font: 400 13px/19px var(--d-sans); color: var(--d-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.page-dms .dms-rv-task__side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
+.page-dms .dms-rv-docbtn { text-align: left; }
+/* Sent by you / Decided by you: the file name gets the room, dates may wrap */
+.page-dms #dms-rv-sent td:first-child, .page-dms #dms-rv-done td:first-child { min-width: 16rem; }
+.page-dms #dms-rv-sent td.num, .page-dms #dms-rv-done td.num { white-space: normal; min-width: 7rem; }
+.page-dms .dms-rv-docbtn .dms-name__file { overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  .page-dms .dms-rv-pick, .page-dms .dms-rv-row { grid-template-columns: minmax(0, 1fr); }
+  .page-dms .dms-rv-task { grid-template-columns: minmax(0, 1fr); }
+  .page-dms .dms-rv-task__side { justify-content: flex-start; }
+}
+
+/* ── approval record (dms_review_record.php) ─────────────────────── */
+.page-dms-record .dms-record { width: min(960px, calc(100vw - 32px)); margin: 0 auto; padding: 24px 0 64px; display: grid; gap: 20px; }
+.page-dms-record .dms-record__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; }
+.page-dms-record .dms-record__head h1 { margin: 0; font: 400 40px/1.1 var(--d-serif); letter-spacing: -0.01em; color: var(--d-ink); }
+.page-dms-record .dms-record__file { margin: 8px 0 0; font: 500 16px/24px var(--d-sans); color: var(--d-ink-2); overflow-wrap: anywhere; }
+.page-dms-record .dms-record__acts { gap: 8px; }
+.page-dms-record .dms-record__box { display: grid; gap: 16px; }
+.page-dms-record .dms-record__box h2, .page-dms-record .dms-record__seal h2, .page-dms-record .dms-record__status h2 { margin: 0; font: 400 24px/1.2 var(--d-serif); letter-spacing: -0.005em; color: var(--d-ink); }
+.page-dms-record .dms-record__seal h2 { font-size: 20px; }
+.page-dms-record .dms-record__status { padding: 18px 20px; border-radius: var(--d-r-card); border: 1px solid var(--d-line-2); background: var(--d-panel); display: grid; gap: 4px; }
+.page-dms-record .dms-record__status h2 { font: 400 30px/1.15 var(--d-serif); }
+.page-dms-record .dms-record__status p { margin: 0; font: 400 15px/22px var(--d-sans); color: var(--d-ink-2); }
+.page-dms-record .dms-record__status--ok { background: var(--d-ok-soft); border-color: rgb(44 106 76 / .25); }
+.page-dms-record .dms-record__status--ok h2 { color: var(--d-ok); }
+.page-dms-record .dms-record__status--bad { background: var(--d-err-soft); border-color: rgb(163 48 43 / .25); }
+.page-dms-record .dms-record__status--bad h2 { color: var(--d-err); }
+.page-dms-record .dms-record__status--warn { background: var(--d-warn-soft); border-color: rgb(143 92 16 / .25); }
+.page-dms-record .dms-record__status--warn h2 { color: var(--d-warn); }
+.page-dms-record .dms-record__status--wait { background: var(--d-accent-soft); border-color: rgb(29 58 124 / .18); }
+.page-dms-record .dms-record__status--wait h2 { color: var(--d-accent); }
+.page-dms-record .dms-record__hash, .page-dms-record .dms-record__ids code { font: 400 12px/18px var(--d-mono); overflow-wrap: anywhere; word-break: break-all; color: var(--d-ink); }
+.page-dms-record .dms-record__tbl td { vertical-align: top; }
+.page-dms-record .dms-record__tbl small { font: 400 12px/16px var(--d-mono); color: var(--d-ink-3); }
+.page-dms-record .dms-record__re { font-family: var(--d-sans) !important; font-style: italic; }
+.page-dms-record .dms-rv-state { font: 500 13px/18px var(--d-sans); color: var(--d-ink-2); white-space: nowrap; }
+.page-dms-record .dms-rv-state--approved { color: var(--d-ok); }
+.page-dms-record .dms-rv-state--rejected { color: var(--d-err); }
+.page-dms-record .dms-rv-state--returned { color: var(--d-warn); }
+.page-dms-record .dms-rv-state--pending { color: var(--d-accent); }
+.page-dms-record .dms-record__seal { padding: 18px 20px; border-radius: var(--d-r-card); border: 1px dashed var(--d-line-3); display: grid; gap: 6px; }
+.page-dms-record .dms-record__seal h2 { display: flex; align-items: center; gap: 8px; }
+.page-dms-record .dms-record__seal h2 svg { width: 20px; height: 20px; }
+.page-dms-record .dms-record__seal p { margin: 0; font: 400 14px/21px var(--d-sans); color: var(--d-ink-2); }
+.page-dms-record .dms-record__seal--ok h2 { color: var(--d-ok); }
+.page-dms-record .dms-record__seal--bad { border-style: solid; border-color: var(--d-err); background: var(--d-err-soft); }
+.page-dms-record .dms-record__seal--bad h2 { color: var(--d-err); }
+.page-dms-record .dms-record__ids { font: 400 12px/18px var(--d-sans) !important; color: var(--d-ink-3) !important; }
+
+@media print {
+  .page-dms-record .gov-header, .page-dms-record header, .page-dms-record footer, .page-dms-record .crumbs, .page-dms-record .dms-record__acts,
+  .page-dms-record .skip-link { display: none !important; }
+  .page-dms-record { background: #fff !important; }
+  .page-dms-record .dms-record { width: auto; padding: 0; gap: 14px; }
+  .page-dms-record .panel-box, .page-dms-record .dms-record__status, .page-dms-record .dms-record__seal { box-shadow: none !important; break-inside: avoid; }
+  .page-dms-record .dms-record__head h1 { font-size: 28px; }
+}

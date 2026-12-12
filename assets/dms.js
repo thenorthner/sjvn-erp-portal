@@ -282,7 +282,7 @@
     var wsChanged = !state.ws || state.ws.id !== ws.id;
     state.ws = ws;
     $('dms-ws').value = ws.id;
-    var views = ['files', 'search', 'recycle', 'members', 'notifications'];
+    var views = ['files', 'search', 'reviews', 'recycle', 'members', 'notifications'];
     var v = views.indexOf(h.v) !== -1 ? h.v : 'files';
     if (v === 'members' && !isDA()) v = 'files';
     if (v === 'recycle' && !canWriteRole()) v = 'files';
@@ -304,6 +304,7 @@
     var heads = {
       files: [state.ws ? state.ws.department : 'Files', state.ws ? 'Folders and files of this department. Only its members can open them.' : ''],
       search: ['Search', 'Find documents across the workspaces you belong to.'],
+      reviews: ['Reviews', 'Documents waiting for your decision, and the reviews you have sent.'],
       recycle: ['Recycle bin', isDA() ? 'Deleted folders and files of this workspace.' : 'Folders and files you deleted.'],
       members: ['Members', 'Who can open ' + (state.ws ? state.ws.label : 'this workspace') + ', and what they can do.'],
       notifications: ['Notifications', 'Messages about your documents and access.']
@@ -315,6 +316,7 @@
     if (v === 'recycle') loadBin();
     if (v === 'members') loadMembers();
     if (v === 'notifications') loadNotifs();
+    if (v === 'reviews') document.dispatchEvent(new CustomEvent('dms:view', { detail: { view: v } }));
     if (prev !== v) $('view-h').focus();
   }
 
@@ -484,6 +486,7 @@
     $('dms-page-text').textContent = 'Page ' + data.page + ' of ' + data.pages + ' (' + data.total + ' files)';
     pager.querySelector('[data-page="prev"]').disabled = data.page <= 1;
     pager.querySelector('[data-page="next"]').disabled = data.page >= data.pages;
+    document.dispatchEvent(new CustomEvent('dms:list', { detail: { ids: (data.documents || []).map(function (d) { return d.id; }) } }));
   }
 
   function folderRowEl(c) {
@@ -512,7 +515,7 @@
         icon('download'), el('span', { class: 'sr-only', text: 'Download ' + d.name }), el('span', { 'aria-hidden': 'true', text: 'Download' })));
     }
     actions.appendChild(docMenu(d));
-    return el('tr', { class: 'dms-row' },
+    return el('tr', { class: 'dms-row', 'data-doc': d.id },
       el('td', null, open, el('div', { class: 'dms-chips' }, statusChips(d))),
       el('td', null, classBadge(d.classification, d.perms)),
       el('td', { class: 'num', text: d.version_no ? 'v' + d.version_no : '' }),
@@ -788,6 +791,7 @@
       onclick: function () { deleteDoc(doc, function () { $('dms-doc').close(); }); } }));
     if (acts.firstChild) body.appendChild(acts);
     if (doc.status === 'scanning') body.appendChild(el('p', { class: 'form__note', text: 'This file is still being scanned for viruses. It can be opened once the scan is clean.' }));
+    body.appendChild(el('div', { id: 'dms-doc-review' }));   // filled by assets/dms-review.js
 
     // metadata
     body.appendChild(metaSection(doc, has(p, 'EDIT_METADATA')));
@@ -834,6 +838,7 @@
       hs.appendChild(holder);
       body.appendChild(hs);
     }
+    document.dispatchEvent(new CustomEvent('dms:doc', { detail: { doc: doc } }));
   }
 
   function metaSection(doc, editable) {
@@ -1456,6 +1461,14 @@
   $('dms-notif-read').addEventListener('click', function () {
     post('notif_read').then(function () { flash('All notifications marked as read.'); loadNotifs(); }).catch(fail);
   });
+
+  /* ── extension point: assets/dms-review.js (review and approval) uses these through window.DMS ── */
+  window.DMS = {
+    el: el, clear: clear, icon: icon, has: has, when: when, flash: flash, fail: fail, ApiError: ApiError,
+    sessionEnded: sessionEnded, defaultError: defaultError, csrf: CSRF, openDialog: openDialog, confirmBox: confirmBox,
+    promptBox: promptBox, openDoc: openDoc, refreshDoc: refreshDoc, loadList: loadList, go: go, isDA: isDA,
+    state: function () { return state; }
+  };
 
   /* ── start ─────────────────────────────────────────────────────── */
   loadWorkspaces();

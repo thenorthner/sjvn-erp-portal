@@ -28,7 +28,8 @@ Source files referred to (paths are relative to the project root):
 | `dms.php`, `dms_admin.php`, `dms_audit.php` + `assets/dms*.js`, `assets/dms*.css` | User interface pages (content, administration, audit) |
 | `dms/cli/setup.php` | One-time setup from a terminal (`--new-key`, `--keys-only`; see 11.1) |
 | `dms/cli/purge.php`, `rescan.php`, `verify_audit.php`, `erp_sync.php` | Scheduled jobs (CLI only; see 11.3). `purge.php` also reaps stale quota reservations and can reconcile quota counters |
-| `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (20 tests, see section 10) |
+| `sql/014_dms_reviews.sql`, `dms/lib/review.php`, `dms_review_api.php`, `dms_review_record.php`, `assets/dms-review.js`, `assets/dms-review.css` | Review and approval workflow: schema, rules, JSON API, printable sealed approval record, and the UI that plugs into `assets/dms.js` (section 6.3) |
+| `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
 
@@ -444,6 +445,38 @@ This file has **no content action**: it never returns document names, except the
 | `audit_export` | GET | Auditor | Same filters, up to 50 000 rows as CSV; time column `ts_utc` (UTC, microseconds); cells starting with `= + - @ tab CR` are prefixed with `'` (CSV injection); audited `audit_export` |
 | `audit_verify` | GET | Auditor or Super Admin | Recomputes the whole chain: `{ok, checked, broken_at, head}`; audited |
 
+### 6.3 Review and approval API: `dms_review_api.php?action=…`
+
+Rules live in `dms/lib/review.php`; tables in `sql/014_dms_reviews.sql` (`dms_reviews`, `dms_review_steps`). Same pipeline as the content API: signed-in user with roles read fresh from the DB, CSRF on every POST (`405` on the wrong method), the document fetched through the repository layer (`404` for anything the user cannot see), work in one transaction, an audit row whose object is the **document** (so the Dept Admin's "Who accessed this" shows review events too), then notifications (`kind = 'review'`).
+
+What a review is: **one version** of a document sent to **1–10 reviewers**, either one after another (`sequential`, each is asked when the one before has approved) or all at once (`parallel`). Every reviewer must approve; one **reject** or one **return for changes** (remark of 10+ characters) closes it at once. At most one open review per document (enforced by the unique key `uq_review_open` too).
+
+Rules checked on the server for every request:
+
+| Rule | How |
+|---|---|
+| Who may send | The file's owner (a Contributor) or the workspace's Dept Admin; the file's virus scan must be clean and the workspace not read-only |
+| Separation of duties | Neither the sender nor the file's owner can be a reviewer, nor an account in the sender's account lineage (the same lineage rule as role grants, 1.4 G1). Super Admins are never offered and are refused |
+| Reviewer must be able to read | Candidates are workspace members who can read the file (folder rules and classification included). Re-checked when they decide: lost access = `403`, and the sender can give the step to someone else |
+| Decisions bound to content | The review stores the SHA-256 of the version it was sent with. Once the document's current content differs (a new version was uploaded), no decision is accepted: the review closes as `outdated`, the sender is told, and the panel says to send the new version |
+| Turn order | In sequential mode only the reviewer whose step is `pending` may decide; others get `409` "It is not your turn yet: … decides first" |
+| Sealed record | When a review closes, an HMAC (key derived from the DMS master key, `dms_review_seal_key`) over every field the printed record shows is stored in `dms_reviews.seal`. `dms_review_seal_ok()` recomputes it on every view: a direct database edit shows as "Seal does not match" |
+| Names frozen | Sender and reviewer names and employee IDs are copied in when the review starts, so the record reads correctly after an account is renamed or removed |
+
+| Action | Method | Who | Notes |
+|---|---|---|---|
+| `doc` | GET | Anyone who can see the document | The review panel: current/last review with steps, progress, `can_start`, what *this* user may do (`me.can_decide`, `me.can_manage`), earlier reviews, seal state. The content hash is returned only to users with DOWNLOAD |
+| `candidates` | GET | Whoever may send the file (owner or Dept Admin) | Members who may review this file, and how many were left out. Also used by the "change a reviewer" dialog |
+| `tasks` | GET | Any member | "Waiting for me", "Sent by me", "Decided by me" (the Reviews view) |
+| `summary` | GET | Any member | Counts for the nav badge (`waiting`, `overdue`) |
+| `states` | GET | Any member | Review chips for a folder page; only for documents the user can see |
+| `start` | POST | Owner or Dept Admin | `mode`, `reviewers` (ids, in order), optional `due_on` (today to one year ahead) and `note` (≤ 1 000 chars). Audited `review_start`; the reviewers whose turn it is are notified |
+| `decide` | POST | The reviewer whose turn it is | `decision` = `approve` / `return` / `reject`, `remark` (required, 10+ chars, for return and reject). Audited `review_approve` / `review_return` / `review_reject`, and `review_approved` when the last approval closes it (with the seal) |
+| `withdraw` | POST | Sender or Dept Admin | Reason of 5+ characters; reviewers who were waiting are told. Audited `review_withdraw` |
+| `reassign` | POST | Sender or Dept Admin | Gives an undecided step to another eligible member, with a reason; both people are told. Audited `review_reassign` |
+
+Every refusal is audited with result `denied`. The printable **approval record** (`dms_review_record.php?id=`) is shown to anyone who can see the document (others get the same `404` as a missing record, and the attempt is audited); opening it is audited `review_record`. It lists the version, content fingerprint (DOWNLOAD only), every decision with remark and time (IST), and the seal check. The UI is `assets/dms-review.js`, which plugs into `assets/dms.js` only through `window.DMS` and the events `dms:doc`, `dms:list` and `dms:view`. Hindi: server-rendered text in `lang/hi_pages.php`, script text in `assets/i18n/hi-live.js`.
+
 ---
 
 ## 7. Upload pipeline
@@ -592,12 +625,12 @@ How to run (developer machine, MariaDB running, schema applied, master key prese
 
 ```
 php -l dms_api.php dms_admin_api.php dms/bootstrap.php dms/lib/*.php     # syntax
-php dms/tests/run.php            # all 20 tests
+php dms/tests/run.php            # all 22 tests
 php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always built)
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (11.12.2026): **20 / 20 tests pass, 383 checks, 0 failed**. The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **22 / 22 tests pass, 458 checks, 0 failed**. The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -625,6 +658,8 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 18 | Dept Admin cannot remove or demote a fellow Dept Admin (`member_add` replace path) | G1 regression |
 | 19 | Contributor cannot move a folder out from under a deny, or rename others' folders | `move_folder` / `rename_folder` rules |
 | 20 | Super Admin cannot appoint Dept Admins (`403`) or add members (`404`); lineage blocks grants (Project Admin to an account he created, Super Admin to an auditor he created, shared creator); a Contributor cannot move even his own folder, set inheritance or set a whole-role rule (database checked unchanged); a Dept Admin can move a folder (17 checks) | F1, F2, F3 |
+| 21 | Review, sequential: owner sends to two reviewers; a non-owner Contributor and a Viewer cannot send (`403`); another department cannot see the panel; sender, other departments and Super Admins are refused as reviewers (owner too, even when the Dept Admin sends); duplicate reviewer, past due date, unknown mode, missing CSRF, GET → refused with nothing created; review bound to the version's SHA-256; only the reviewer whose turn it is is notified; second open review `409`; turn order; short remark refused; sealed record; a database edit breaks the seal; audit rows (44 checks) | 6.3 |
+| 22 | Review: a new version outdates an open review (no decision recorded); reassign; parallel review closed by one rejection; withdraw; a reviewer who loses access cannot decide (31 checks) | 6.3 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
@@ -635,7 +670,9 @@ Standalone regression suites (each builds and removes its own fixture; run them 
 | `php dms/tests/regress_ooxml.php` | `dms_check_ooxml` on hand-built zips: duplicate entries, EOCD / layout tricks, XLM macro sheets, external relationships, entity / DTD refusal, real inflated size and ratio caps (no database rows) | 69 / 69 passed |
 | `php dms/tests/regress_portal.php` | `load.php` admin-only; OTP limit, 15-minute lock, password re-entry, no replay, same rules in first-time setup; POST + CSRF sign-out; `update.php` `role_changed_by`, role cleanup on promotion (deny entries kept), last-admin guard; `delete.php` POST, CSRF, demoted admin refused, self-delete refused, last-admin guard; `save_user.php` `created_by`; array-valued POST fields | 61 passed, 0 failed |
 
-Not yet covered by an automated test (manual or to be added): quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
+The review fixture re-adds the user `rev` to Finance before tests 21–22, because test 12 removes that member (before 12.12.2026 tests 21–22 passed only when run on their own).
+
+Not yet covered by an automated test (manual or to be added): the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
 
 Manual checks before go-live: screen reader and keyboard pass on the three UI pages; ClamAV EICAR test file refused on the production server; `verify_audit.php` OK after a restore drill.
 

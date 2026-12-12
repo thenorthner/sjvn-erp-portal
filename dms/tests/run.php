@@ -908,6 +908,151 @@ test(20, 'Super Admin cannot appoint Dept Admins; lineage blocks grants; only th
     expect(post('fin_da', 'move_folder', ['id' => $mine, 'target_id' => $FC]), 200, 'dept admin moves it (control)');
 });
 
+/* ══ 21–23. review and approval workflow (dms_review_api.php, dms/lib/review.php) ═══════════════════ */
+function rv($user, string $action, array $get = [], ?array $post = null, array $opt = []): array { return api($user, $action, $get, $post, [], ['api' => 'review'] + $opt); }
+function rvpost($user, string $action, array $post, array $opt = []): array { return rv($user, $action, [], $post, $opt); }
+// test 12 removes 'rev' from Finance; the review tests need it back as a contributor (member_add replaces in place)
+$fx(post('fin_da', 'member_add', ['workspace_id' => $WS_FIN, 'role' => 'contributor', 'who' => $EMAIL('rev')]), 'member rev (again, for reviews)');
+$RF = $fx(post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Reviews-$RUN"]), 'review folder')['id'];
+$RD_NAME = "Contract-$RUN.pdf";
+$RD = $fx(upload('fin_con', $RF, $RD_NAME, pdf("contract v1 $RUN")), 'review doc')['document_id'];
+$notes = static fn(string $k): int => (int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'review'", [$USERS[$k]]);
+
+test(21, 'Review: sequential approval, separation of duties, turn order, sealed record, audit', function () use ($RD, $USERS, $AUD0, $notes) {
+    $doc = rv('fin_con', 'doc', ['id' => $RD]);
+    expect($doc, 200, 'owner opens the review panel');
+    check(($doc['json']['can_start'] ?? null) === true && array_key_exists('review', $doc['json'] ?? []) && $doc['json']['review'] === null, 'owner may send a fresh file for review', $doc);
+    foreach (['rev' => 'a contributor who does not own the file', 'fin_view' => 'a viewer'] as $k => $who) {
+        $r = rvpost($k, 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_con2']]]);
+        expect($r, 403, "$who sends it for review");
+    }
+    expect(rv('hr_mem', 'doc', ['id' => $RD]), 404, 'another department cannot see the review panel');
+
+    $c = rv('fin_con', 'candidates', ['id' => $RD]);
+    expect($c, 200, 'candidates');
+    $ids = array_column($c['json']['candidates'] ?? [], 'id');
+    check(in_array($USERS['fin_con2'], $ids, true) && in_array($USERS['fin_da'], $ids, true) && in_array($USERS['fin_view'], $ids, true), 'members who can read it are offered', $ids);
+    check(!in_array($USERS['fin_con'], $ids, true) && !in_array($USERS['hr_mem'], $ids, true) && !in_array($USERS['sa1'], $ids, true), 'sender, other departments and Super Admins are not offered', $ids);
+
+    foreach (['fin_con' => 'the sender', 'hr_mem' => 'a non-member', 'sa1' => 'a Super Admin'] as $k => $who) {
+        $r = rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS[$k]]]);
+        expect($r, 422, "$who as reviewer");
+    }
+    // the owner cannot approve their own file, even when the Dept Admin sends it
+    expect(rvpost('fin_da', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_con']]]), 422, 'owner as reviewer (sent by the Dept Admin)');
+    expect(rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_con2'], $USERS['fin_con2']]]), 422, 'same reviewer twice');
+    expect(rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_con2']], 'due_on' => '2001-01-01']), 422, 'due date in the past');
+    expect(rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sideways', 'reviewers' => [$USERS['fin_con2']]]), 422, 'unknown mode');
+    expect(rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_con2']]], ['csrf' => 'none']), 403, 'start without the CSRF token');
+    expect(rv('fin_con', 'start', ['id' => $RD]), 405, 'start over GET');
+    check((int) q1('SELECT COUNT(*) FROM dms_reviews WHERE document_id = ?', [$RD]) === 0, 'nothing was created by the refused requests');
+
+    $n2 = $notes('fin_con2'); $nDa = $notes('fin_da');
+    $due = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->modify('+3 days')->format('Y-m-d');
+    $s = rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_con2'], $USERS['fin_da']], 'due_on' => $due, 'note' => 'Please check clause 4.']);
+    if (!expect($s, 200, 'owner sends it to two reviewers in order')) return;
+    $rid = $s['json']['review']['id'];
+    $steps = qall('SELECT reviewer_id, state FROM dms_review_steps WHERE review_id = ? ORDER BY seq', [$rid]);
+    check(array_column($steps, 'state') === ['pending', 'waiting'] && (int) $steps[0]['reviewer_id'] === $USERS['fin_con2'], 'first reviewer pending, second waiting', $steps);
+    check(q1('SELECT sha256 FROM dms_reviews WHERE id = ?', [$rid]) === q1('SELECT v.sha256 FROM dms_versions v JOIN dms_documents d ON d.current_version_id = v.id WHERE d.id = ?', [$RD]), 'review is bound to the content hash of the current version');
+    check($notes('fin_con2') === $n2 + 1 && $notes('fin_da') === $nDa, 'only the reviewer whose turn it is was notified');
+    expect(rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['rev']]]), 409, 'a second open review on the same file');
+
+    $t = rv('fin_con2', 'tasks');
+    check(($t['json']['counts']['waiting'] ?? null) === 1 && ($t['json']['waiting'][0]['doc']['id'] ?? '') === $RD, 'first reviewer sees it in "Waiting for me"', $t);
+    check((rv('fin_da', 'summary')['json']['waiting'] ?? null) === 0, 'second reviewer has nothing waiting yet');
+    $st = rv('fin_con', 'states', ['ids' => $RD]);
+    check(($st['json']['states'][$RD]['status'] ?? '') === 'in_review', 'folder chips: in review', $st);
+    check((rv('hr_mem', 'states', ['ids' => $RD])['json']['states'] ?? null) == [], 'folder chips never show a file the user cannot see');
+
+    expect(rvpost('fin_view', 'decide', ['id' => $rid, 'decision' => 'approve']), 403, 'a member who is not a reviewer decides');
+    expect(rvpost('hr_mem', 'decide', ['id' => $rid, 'decision' => 'approve']), 404, 'another department decides');
+    $r = rvpost('fin_da', 'decide', ['id' => $rid, 'decision' => 'approve']);
+    expect($r, 409, 'second reviewer before their turn');
+    check(str_contains($r['json']['error'] ?? '', 'not your turn'), 'refusal says it is not their turn', $r);
+    expect(rvpost('fin_con2', 'decide', ['id' => $rid, 'decision' => 'return', 'remark' => 'short']), 422, 'return without a real remark');
+    expect(rvpost('fin_con2', 'decide', ['id' => $rid, 'decision' => 'approve', 'remark' => 'Clause 4 is fine.']), 200, 'first reviewer approves');
+    expect(rvpost('fin_con2', 'decide', ['id' => $rid, 'decision' => 'approve']), 409, 'first reviewer decides twice');
+    check(q1('SELECT status FROM dms_reviews WHERE id = ?', [$rid]) === 'in_review' && $notes('fin_da') === $nDa + 1, 'still in review; second reviewer now notified');
+    $nOwner = $notes('fin_con');
+    $a = rvpost('fin_da', 'decide', ['id' => $rid, 'decision' => 'approve']);
+    expect($a, 200, 'second reviewer approves');
+    check(($a['json']['status'] ?? '') === 'approved', 'review approved after every reviewer approved', $a);
+    check($notes('fin_con') === $nOwner + 1, 'sender (also the owner) told once');
+
+    $doc = rv('fin_view', 'doc', ['id' => $RD]);
+    check(($doc['json']['review']['sealed'] ?? null) === true && ($doc['json']['review']['applies_to_current'] ?? null) === true, 'closed record is sealed and applies to the current content', $doc);
+    check(($doc['json']['review']['sha256'] ?? null) !== null, 'a member who may download sees the content hash');
+    // an edit made directly in the database shows up as a broken seal
+    q('UPDATE dms_review_steps SET remark = ? WHERE review_id = ? AND seq = 1', ['Edited later', $rid]);
+    check((rv('fin_view', 'doc', ['id' => $RD])['json']['review']['sealed'] ?? null) === false, 'a database edit breaks the seal');
+    q('UPDATE dms_review_steps SET remark = ? WHERE review_id = ? AND seq = 1', ['Clause 4 is fine.', $rid]);
+    check((rv('fin_view', 'doc', ['id' => $RD])['json']['review']['sealed'] ?? null) === true, 'restoring it makes the seal match again');
+    $acts = array_column(qall("SELECT action FROM dms_audit_log WHERE id > ? AND object_id = ? AND action LIKE 'review%' AND result = 'success'", [$AUD0, $RD]), 'action');
+    check(count(array_keys($acts, 'review_start')) === 1 && count(array_keys($acts, 'review_approve')) === 2 && in_array('review_approved', $acts, true), 'audit: start, two approvals, final approval', $acts);
+    $rec = api('fin_view', 'doc', ['id' => $RD]);
+    check($rec['status'] === 200, 'document still opens normally');
+});
+
+test(22, 'Review: a new version outdates it, reassign, parallel reject, withdraw, independence, lost access', function () use ($RD, $RD_NAME, $RF, $USERS, $WS_FIN, $notes) {
+    $s = rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'parallel', 'reviewers' => [$USERS['fin_con2'], $USERS['rev']]]);
+    if (!expect($s, 200, 'parallel review starts (the earlier one is closed)')) return;
+    $rid = $s['json']['review']['id'];
+    check(array_column(qall('SELECT state FROM dms_review_steps WHERE review_id = ?', [$rid]), 'state') === ['pending', 'pending'], 'parallel: everyone is asked at once');
+    // decisions are bound to content: a new version makes the review outdated, and no decision is recorded
+    expect(upload('fin_con', null, $RD_NAME, pdf('contract v2 ' . $RD), ['document_id' => $RD]), 200, 'owner uploads a new version');
+    $nOwner = $notes('fin_con');
+    $r = rvpost('fin_con2', 'decide', ['id' => $rid, 'decision' => 'approve']);
+    check($r['status'] === 409 && !empty($r['json']['outdated']), 'approval of the old content is refused', $r);
+    check(q1('SELECT status FROM dms_reviews WHERE id = ?', [$rid]) === 'outdated', 'review closed as outdated');
+    check((int) q1("SELECT COUNT(*) FROM dms_review_steps WHERE review_id = ? AND state = 'approved'", [$rid]) === 0, 'no decision was recorded on old content');
+    check($notes('fin_con') === $nOwner + 1, 'sender told the review became outdated');
+    check((rv('fin_con', 'doc', ['id' => $RD])['json']['can_start'] ?? null) === true, 'the new version can be sent for review');
+
+    $s = rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'parallel', 'reviewers' => [$USERS['fin_con2'], $USERS['rev']]]);
+    if (!expect($s, 200, 'new version sent for review')) return;
+    $rid = $s['json']['review']['id'];
+    $revStep = (int) q1('SELECT id FROM dms_review_steps WHERE review_id = ? AND reviewer_id = ?', [$rid, $USERS['rev']]);
+    expect(rvpost('rev', 'reassign', ['id' => $rid, 'step_id' => $revStep, 'user_id' => $USERS['fin_view'], 'reason' => 'On leave']), 403, 'a reviewer reassigns their own step');
+    expect(rvpost('fin_con', 'reassign', ['id' => $rid, 'step_id' => $revStep, 'user_id' => $USERS['fin_con2'], 'reason' => 'On leave']), 422, 'reassign to someone already reviewing');
+    expect(rvpost('fin_con', 'reassign', ['id' => $rid, 'step_id' => $revStep, 'user_id' => $USERS['hr_mem'], 'reason' => 'On leave']), 422, 'reassign to a non-member');
+    $nView = $notes('fin_view');
+    expect(rvpost('fin_con', 'reassign', ['id' => $rid, 'step_id' => $revStep, 'user_id' => $USERS['fin_view'], 'reason' => 'Rev is on leave']), 200, 'sender gives the step to someone else');
+    check((int) q1('SELECT reviewer_id FROM dms_review_steps WHERE id = ?', [$revStep]) === $USERS['fin_view'] && $notes('fin_view') === $nView + 1, 'step moved and the new reviewer told');
+    expect(rvpost('rev', 'decide', ['id' => $rid, 'decision' => 'approve']), 403, 'the old reviewer can no longer decide');
+    expect(rvpost('fin_con2', 'decide', ['id' => $rid, 'decision' => 'approve']), 200, 'one parallel reviewer approves');
+    check(q1('SELECT status FROM dms_reviews WHERE id = ?', [$rid]) === 'in_review', 'parallel: still waiting for the other reviewer');
+    expect(rvpost('fin_view', 'decide', ['id' => $rid, 'decision' => 'reject']), 422, 'reject without a reason');
+    $r = rvpost('fin_view', 'decide', ['id' => $rid, 'decision' => 'reject', 'remark' => 'Penalty clause is missing.']);
+    check($r['status'] === 200 && ($r['json']['status'] ?? '') === 'rejected', 'one rejection closes the review', $r);
+
+    // withdraw: only the sender or the Dept Admin
+    $s = rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_con2']]]);
+    $rid = $s['json']['review']['id'] ?? '';
+    expect(rvpost('fin_con2', 'withdraw', ['id' => $rid, 'reason' => 'Not needed']), 403, 'a reviewer withdraws');
+    expect(rvpost('fin_da', 'withdraw', ['id' => $rid, 'reason' => 'no']), 422, 'withdraw without a reason');
+    $n2 = $notes('fin_con2');
+    expect(rvpost('fin_da', 'withdraw', ['id' => $rid, 'reason' => 'Sent by mistake']), 200, 'the Dept Admin withdraws it');
+    check(q1('SELECT status FROM dms_reviews WHERE id = ?', [$rid]) === 'withdrawn' && $notes('fin_con2') === $n2 + 1, 'withdrawn; the waiting reviewer told');
+    check((rv('fin_con', 'doc', ['id' => $RD])['json']['review']['sealed'] ?? null) === true, 'withdrawn record is sealed too');
+
+    // independence: an account the sender created cannot be their reviewer
+    q('UPDATE users SET created_by = ? WHERE id = ?', [$USERS['fin_con'], $USERS['rev']]);
+    $r = rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['rev']]]);
+    expect($r, 422, 'reviewer whose account the sender created');
+    check(str_contains($r['json']['error'] ?? '', 'independent'), 'refusal asks for an independent reviewer', $r);
+    q('UPDATE users SET created_by = NULL WHERE id = ?', [$USERS['rev']]);
+
+    // a reviewer who loses access to the file cannot decide
+    $s = rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['fin_view']]]);
+    $rid = $s['json']['review']['id'] ?? '';
+    expect(post('fin_da', 'acl_set', ['folder_id' => $RF, 'principal_type' => 'user', 'principal' => (string) $USERS['fin_view'], 'effect' => 'deny', 'perms' => ['VIEW']]), 200, 'Dept Admin denies the reviewer this folder');
+    expect(rvpost('fin_view', 'decide', ['id' => $rid, 'decision' => 'approve']), 404, 'reviewer without access decides');
+    check((rv('fin_view', 'summary')['json']['waiting'] ?? null) === 0, 'and it no longer shows in their tasks');
+    check(q1('SELECT status FROM dms_reviews WHERE id = ?', [$rid]) === 'in_review', 'review untouched by the refused decision');
+    expect(rvpost('fin_con', 'withdraw', ['id' => $rid, 'reason' => 'Reviewer lost access']), 200, 'sender withdraws it');
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

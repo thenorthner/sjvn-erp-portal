@@ -26,7 +26,9 @@ $footerMode   = 'app';
 $headExtra    = '<meta name="csrf-token" content="' . dms_h($csrf) . '">' . "\n"
               . dms_theme_head()
               . '<link rel="stylesheet" href="assets/dms.css">' . "\n"
-              . '<script src="assets/dms.js" defer></script>';
+              . '<link rel="stylesheet" href="assets/dms-review.css">' . "\n"
+              . '<script src="assets/dms.js" defer></script>' . "\n"
+              . '<script src="assets/dms-review.js" defer></script>';
 include __DIR__ . '/partials/head.php';
 ?>
 </head>
@@ -55,6 +57,7 @@ include __DIR__ . '/partials/head.php';
     <nav class="dms-nav" aria-label="Document views">
       <button class="app-nav" type="button" data-nav="files" aria-current="page"><?= icon('folder-open') ?>Files</button>
       <button class="app-nav" type="button" data-nav="search"><?= icon('search') ?>Search</button>
+      <button class="app-nav" type="button" data-nav="reviews"><?= icon('clipboard-check') ?>Reviews <span class="dms-count" id="dms-rv-count" hidden></span></button>
       <button class="app-nav" type="button" data-nav="recycle"><?= icon('trash-2') ?>Recycle bin</button>
       <button class="app-nav" type="button" data-nav="members" hidden><?= icon('users') ?>Members</button>
       <button class="app-nav" type="button" data-nav="notifications"><?= icon('bell') ?>Notifications <span class="dms-count" id="dms-unread" hidden></span></button>
@@ -167,6 +170,24 @@ include __DIR__ . '/partials/head.php';
         </section>
       </div>
 
+      <!-- reviews (assets/dms-review.js) -->
+      <div class="app-view app-view--stack" data-view="reviews" hidden>
+        <section class="panel-box" aria-labelledby="dms-rv-wait-h">
+          <div class="dms-row-between">
+            <h2 id="dms-rv-wait-h">Waiting for your decision</h2>
+            <p class="form__note" id="dms-rv-wait-note"></p>
+          </div>
+          <div id="dms-rv-waiting"><p class="form__note">Loading…</p></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-rv-sent-h">
+          <h2 id="dms-rv-sent-h">Sent by you</h2>
+          <div id="dms-rv-sent"></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-rv-done-h">
+          <h2 id="dms-rv-done-h">Decided by you</h2>
+          <div id="dms-rv-done"></div>
+        </section>
+      </div>
       <!-- recycle bin -->
       <div class="app-view app-view--stack" data-view="recycle" hidden>
         <section class="panel-box" aria-labelledby="dms-bin-h">
@@ -231,6 +252,15 @@ include __DIR__ . '/partials/head.php';
   <span data-ic="lock"><?= icon('lock') ?></span>
   <span data-ic="more"><?= icon('ellipsis') ?></span>
   <span data-ic="info"><?= icon('circle-question-mark') ?></span>
+  <span data-ic="check"><?= icon('check') ?></span>
+  <span data-ic="review"><?= icon('clipboard-check') ?></span>
+  <span data-ic="send"><?= icon('send') ?></span>
+  <span data-ic="up"><?= icon('arrow-up') ?></span>
+  <span data-ic="down"><?= icon('arrow-down') ?></span>
+  <span data-ic="x"><?= icon('x') ?></span>
+  <span data-ic="xc"><?= icon('circle-x') ?></span>
+  <span data-ic="undo"><?= icon('undo-2') ?></span>
+  <span data-ic="record"><?= icon('file-check') ?></span>
 </template>
 
 <!-- details of one document -->
@@ -345,6 +375,99 @@ include __DIR__ . '/partials/head.php';
     <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close preview</span></button>
   </div>
   <div class="dms-dialog__body dms-preview-body" id="dms-preview-body"></div>
+</dialog>
+
+<!-- send for review (assets/dms-review.js) -->
+<dialog class="dms-dialog dms-dialog--wide" id="dms-rv-start" aria-labelledby="dms-rv-start-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-rv-start-h">Send for review</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close</span></button>
+  </div>
+  <form class="dms-dialog__body form" id="dms-rv-start-form" novalidate>
+    <p id="dms-rv-start-file" class="dms-rv-file"></p>
+    <div class="dms-rv-pick">
+      <div class="dms-rv-pick__col">
+        <div class="field">
+          <label for="dms-rv-find">Find a member</label>
+          <input id="dms-rv-find" type="search" autocomplete="off" spellcheck="false" maxlength="60" placeholder="Name or employee ID">
+        </div>
+        <ul class="dms-rv-cands" id="dms-rv-cands" role="list" aria-label="Members who can review this file"></ul>
+        <p class="form__note" id="dms-rv-cands-note"></p>
+      </div>
+      <div class="dms-rv-pick__col">
+        <h3 class="dms-sub-h" id="dms-rv-chosen-h">Reviewers <span class="dms-rv-n" id="dms-rv-chosen-n"></span></h3>
+        <ol class="dms-rv-chosen" id="dms-rv-chosen" aria-labelledby="dms-rv-chosen-h"></ol>
+        <p class="form__note" id="dms-rv-chosen-empty">Add one or more reviewers from the list.</p>
+      </div>
+    </div>
+    <fieldset class="dms-rv-mode">
+      <legend>How do they review?</legend>
+      <label class="dms-rv-radio"><input type="radio" name="mode" value="sequential" checked><span><b>One after another</b> in the order above. Each reviewer is asked when the one before has approved.</span></label>
+      <label class="dms-rv-radio"><input type="radio" name="mode" value="parallel"><span><b>All at once.</b> Everyone is asked now.</span></label>
+    </fieldset>
+    <div class="dms-rv-row">
+      <div class="field">
+        <label for="dms-rv-due">Due by (optional)</label>
+        <input id="dms-rv-due" type="date">
+      </div>
+      <div class="field">
+        <label for="dms-rv-note">Message to reviewers (optional)</label>
+        <textarea id="dms-rv-note" rows="3" maxlength="1000"></textarea>
+      </div>
+    </div>
+    <p class="form__note">Every reviewer must approve. One rejection or one return for changes closes the review. A new version uploaded while it is open closes it as outdated.</p>
+    <p class="flash flash--err" id="dms-rv-start-err" role="alert" hidden></p>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-rv-start-ok"><?= icon('send') ?><span>Send for review</span></button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </form>
+</dialog>
+<!-- approve / return / reject (assets/dms-review.js) -->
+<dialog class="dms-dialog" id="dms-rv-act" aria-labelledby="dms-rv-act-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-rv-act-h">Decision</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close</span></button>
+  </div>
+  <form class="dms-dialog__body form" id="dms-rv-act-form" novalidate>
+    <p id="dms-rv-act-text"></p>
+    <div class="field">
+      <label for="dms-rv-remark" id="dms-rv-remark-label">Remark</label>
+      <textarea id="dms-rv-remark" rows="4" maxlength="1000" aria-describedby="dms-rv-remark-hint"></textarea>
+      <span class="form__note" id="dms-rv-remark-hint"></span>
+    </div>
+    <p class="flash flash--err" id="dms-rv-act-err" role="alert" hidden></p>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-rv-act-ok">Confirm</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </form>
+</dialog>
+<!-- give a review step to someone else (assets/dms-review.js) -->
+<dialog class="dms-dialog" id="dms-rv-re" aria-labelledby="dms-rv-re-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-rv-re-h">Give a review step to someone else</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close</span></button>
+  </div>
+  <form class="dms-dialog__body form" id="dms-rv-re-form" novalidate>
+    <div class="field">
+      <label for="dms-rv-re-step">Step</label>
+      <select id="dms-rv-re-step" required></select>
+    </div>
+    <div class="field">
+      <label for="dms-rv-re-user">New reviewer</label>
+      <select id="dms-rv-re-user" required></select>
+    </div>
+    <div class="field">
+      <label for="dms-rv-re-reason">Reason</label>
+      <input id="dms-rv-re-reason" maxlength="200" autocomplete="off" placeholder="For example: on leave until 20 December">
+    </div>
+    <p class="flash flash--err" id="dms-rv-re-err" role="alert" hidden></p>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-rv-re-ok">Give the step</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </form>
 </dialog>
 
 <!-- session ended -->

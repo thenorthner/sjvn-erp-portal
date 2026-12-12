@@ -22,6 +22,7 @@ for f in sql/0[0-9][0-9]_*.sql; do [ "$f" = sql/001_setup.sql ] || mysql -uroot 
 | `011_dms_retention.sql` | DMS retention rules | `dms_retention.sql` |
 | `012_dms_text.sql` | Text extracted from documents, for search inside files | `dms_text.sql` |
 | `013_manual_text.sql` | Text of every user manual page, for search inside manuals (filled by `php cli/manuals_index.php`) | new |
+| `014_dms_reviews.sql` | DMS review and approval workflow: reviews, review steps (see `docs/dms-design.md` 6.3) | new |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 

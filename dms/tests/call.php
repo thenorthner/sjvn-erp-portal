@@ -57,4 +57,4 @@ $_REQUEST = array_merge($_GET, $_POST);
 // app_root: the real project, or a shadow copy made by run.php (DMS_TEST_SHADOW_FIX) to see past a known bug
 $root = (string) ($req['app_root'] ?? dirname(__DIR__, 2));
 chdir($root);
-require $root . '/' . (($req['api'] ?? 'dms') === 'admin' ? 'dms_admin_api.php' : 'dms_api.php');
+require $root . '/' . (['admin' => 'dms_admin_api.php', 'review' => 'dms_review_api.php'][$req['api'] ?? 'dms'] ?? 'dms_api.php');
