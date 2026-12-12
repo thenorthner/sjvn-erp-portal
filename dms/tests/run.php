@@ -1708,6 +1708,56 @@ test(31, 'Compare: text of two versions line by line with word marks; needs PREV
     expect(api('fin_da', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 2)]), 200, 'the Dept Admin can');
 });
 
+/* ══ 32. reports (dms/lib/reports.php) ═══════════════════════════════════════════════════════════════════════ */
+test(32, 'Reports: Dept Admin, project admin and IT only; figures match the tables; bars add up to the totals; a new upload, two opens, a refusal and a stale check-out show up; audited', function () use ($RUN, $AUD0, $FIN_ROOT, $WS_FIN, $WS_HR) {
+    $rep = static fn(string $who, $days = 30, ?string $ws = null) => api($who, 'report', ['workspace_id' => $ws ?? $WS_FIN, 'days' => (string) $days]);
+    // who may see it
+    expect($rep('fin_con'), 404, 'a contributor cannot');
+    expect($rep('fin_view'), 404, 'a viewer cannot');
+    expect($rep('hr_mem'), 404, 'another department cannot');
+    expect($rep('p2_da'), 404, "another project's Dept Admin cannot");
+    expect($rep('pa'), 200, 'the project admin can');
+    expect($rep('sa1'), 200, 'IT can');
+    expect($rep('fin_da', 30, '00000000-0000-4000-8000-000000000000'), 404, 'an unknown workspace');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'report' AND result = 'denied' AND workspace_id = ?", [$AUD0, $WS_FIN]) >= 4, 'refusals audited');
+
+    $a = $rep('fin_da');
+    expect($a, 200, 'the Dept Admin can');
+    $A = $a['json'];
+    check(count($A['bars']) === 30 && $A['period']['per'] === 1, '30 daily bars');
+    check(count($rep('fin_da', 91)['json']['bars'] ?? []) === 13 && count($rep('fin_da', 364)['json']['bars'] ?? []) === 52, '13 and 52 weekly bars');
+    check(($rep('fin_da', 7)['json']['period']['days'] ?? 0) === 30, 'an unknown period falls back to 30 days');
+    check($A['now']['files'] === (int) q1('SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND deleted_at IS NULL', [$WS_FIN]), 'file count matches the table');
+    check(array_sum(array_column($A['by_class'], 'n')) === $A['now']['files'] && array_sum(array_column($A['by_type'], 'n')) === $A['now']['files'], 'type and classification split add up to the files');
+    check(array_column($A['by_class'], 'key') === ['public', 'internal', 'confidential', 'restricted'], 'classifications in a fixed order');
+    check(array_sum(array_column($A['bars'], 'uploads')) === $A['in_period']['uploads'] && array_sum(array_column($A['bars'], 'opens')) === $A['in_period']['opens'], 'bars add up to the totals');
+    check($A['reviews']['open'] === (int) q1("SELECT COUNT(*) FROM dms_reviews WHERE workspace_id = ? AND status = 'in_review'", [$WS_FIN]), 'open reviews match');
+
+    // something happens
+    $D = upload('fin_con', $FIN_ROOT, "Report-$RUN.pdf", pdf("report $RUN"))['json']['document_id'] ?? '';
+    expect(api('fin_view', 'download', ['id' => $D]), 200, 'opened once');
+    expect(api('fin_con2', 'download', ['id' => $D]), 200, 'opened twice');
+    expect(api('hr_mem', 'download', ['id' => $D]), 404, 'a refusal');
+    q('UPDATE dms_documents SET locked_by = ?, locked_at = NOW() - INTERVAL 20 DAY WHERE id = ?', [$GLOBALS['USERS']['fin_con'], $D]);
+    $B = $rep('fin_da')['json'];
+    check($B['now']['files'] === $A['now']['files'] + 1 && $B['in_period']['new_files'] === $A['in_period']['new_files'] + 1, 'the new file is counted');
+    check(end($B['bars'])['uploads'] === end($A['bars'])['uploads'] + 1, 'in the last bar');
+    check($B['in_period']['opens'] === $A['in_period']['opens'] + 2 && end($B['bars'])['opens'] === end($A['bars'])['opens'] + 2, 'two opens counted');
+    $top = array_values(array_filter($B['top_files'], static fn($f) => $f['id'] === $D));
+    check(!$top || ($top[0]['opens'] === 2 && $top[0]['people'] === 2), 'opens and people of the file', $top);
+    check($B['in_period']['refused'] > $A['in_period']['refused'], 'the refusal counted');
+    check(in_array($D, array_column($B['attention']['stale_checkouts'], 'id'), true), 'a check-out older than 14 days is listed');
+    q('UPDATE dms_documents SET locked_by = NULL, locked_at = NULL WHERE id = ?', [$D]);
+    $js = (string) json_encode($B);
+    check(!str_contains($js, 'storage_key') && !str_contains($js, 'wrapped_dek') && !str_contains($js, 'sha256'), 'no storage details in the report');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'report' AND result = 'success' AND workspace_id = ? AND detail = 'last 30 days'", [$AUD0, $WS_FIN]) >= 2, 'viewing the report is audited');
+
+    // another workspace's figures stay apart
+    $H = api('multi', 'report', ['workspace_id' => $WS_HR, 'days' => '30']);
+    expect($H, 200, 'a Dept Admin of two departments sees HR too');
+    check(!in_array($D, array_column($H['json']['top_files'] ?? [], 'id'), true) && ($H['json']['now']['files'] ?? -1) === (int) q1('SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND deleted_at IS NULL', [$WS_HR]), 'HR figures do not include Finance files');
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

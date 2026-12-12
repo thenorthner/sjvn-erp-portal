@@ -23,6 +23,20 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* reports (dms/lib/reports.php) */
+    'Reports': 'रिपोर्ट', 'Loading the figures…': 'आँकड़े लोड हो रहे हैं…', 'Uploads': 'अपलोड', 'Opens': 'खोले गए', 'Reviews in progress': 'चल रही समीक्षाएँ',
+    'Refused attempts': 'अस्वीकृत प्रयास', 'Not allowed by the DMS. Each is in the audit log.': 'DMS ने अनुमति नहीं दी। हर प्रयास ऑडिट लॉग में दर्ज है।',
+    'None overdue': 'कोई भी विलंबित नहीं', '1 overdue': '1 विलंबित', 'by 1 person': '1 व्यक्ति द्वारा',
+    'Uploads per day': 'प्रतिदिन अपलोड', 'Uploads per week': 'प्रति सप्ताह अपलोड', 'Opens per day': 'प्रतिदिन खोले गए', 'Opens per week': 'प्रति सप्ताह खोले गए',
+    'Show as a table': 'तालिका के रूप में देखें', 'Week': 'सप्ताह', 'By document type': 'दस्तावेज़ प्रकार के अनुसार', 'By classification': 'वर्गीकरण के अनुसार',
+    'Other types': 'अन्य प्रकार', 'No type given': 'प्रकार नहीं दिया गया', 'No files yet.': 'अभी कोई फ़ाइल नहीं।',
+    'No review was decided in this period.': 'इस अवधि में किसी समीक्षा पर निर्णय नहीं हुआ।', 'Overdue reviews': 'विलंबित समीक्षाएँ',
+    'Due on': 'नियत तिथि', 'People': 'लोग', 'Since': 'कब से', 'Checked out by': 'किसने चेक आउट किया',
+    'No file was opened in this period.': 'इस अवधि में कोई फ़ाइल नहीं खोली गई।', 'Nothing was uploaded in this period.': 'इस अवधि में कुछ भी अपलोड नहीं हुआ।',
+    'Nothing needs attention.': 'किसी चीज़ पर ध्यान देने की आवश्यकता नहीं है।',
+    '1 file is blocked by the virus scan.': '1 फ़ाइल वायरस जाँच द्वारा अवरुद्ध है।', '1 file is still being scanned.': '1 फ़ाइल की जाँच अभी चल रही है।',
+    '1 file is in the recycle bin and still uses storage.': '1 फ़ाइल रीसायकल बिन में है और अभी भी संग्रहण घेरती है।',
+    '1 file is shared with someone outside the department.': '1 फ़ाइल विभाग के बाहर किसी के साथ साझा है।',
     /* comparing two versions (dms/lib/compare.php) */
     'Compare versions': 'संस्करणों की तुलना करें', 'Older version': 'पुराना संस्करण', 'Newer version': 'नया संस्करण', 'Compare': 'तुलना करें',
     'Compares the text of the two versions, line by line. Pictures, layout and formatting are not compared.': 'दोनों संस्करणों के पाठ की पंक्ति-दर-पंक्ति तुलना करता है। चित्र, लेआउट और फ़ॉर्मेटिंग की तुलना नहीं होती।',
@@ -704,6 +718,23 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* reports */
+    [/^Figures for (.+): files, storage, activity and reviews\.$/, '$1 के आँकड़े: फ़ाइलें, संग्रहण, गतिविधि और समीक्षाएँ।'],
+    [/^From (.+?) to (.+?)\. Figures as of (.+)\.$/, '$1 से $2 तक। आँकड़े $3 के अनुसार।'],
+    [/^([\d,]+) folders, ([\d,]+) versions$/, '$1 फ़ोल्डर, $2 संस्करण'],
+    [/^of (.+) \((\d+)%\)$/, '$1 में से ($2%)'],
+    [/^([\d,]+) new files, ([\d,]+) new versions$/, '$1 नई फ़ाइलें, $2 नए संस्करण'],
+    [/^by ([\d,]+) people$/, '$1 लोगों द्वारा'],
+    [/^([\d,]+) overdue$/, '$1 विलंबित'],
+    [/^Total ([\d,]+)$/, 'कुल $1'],
+    [/^Decided in this period: ([\d,]+) approved, ([\d,]+) rejected, ([\d,]+) returned for changes\. Half were decided within a day\.$/, 'इस अवधि में निर्णय: $1 स्वीकृत, $2 अस्वीकृत, $3 बदलाव के लिए लौटाई गईं। आधी समीक्षाओं पर एक दिन के भीतर निर्णय हुआ।'],
+    [/^Decided in this period: ([\d,]+) approved, ([\d,]+) rejected, ([\d,]+) returned for changes\. Half were decided within ([\d.]+) days\.$/, 'इस अवधि में निर्णय: $1 स्वीकृत, $2 अस्वीकृत, $3 बदलाव के लिए लौटाई गईं। आधी समीक्षाओं पर $4 दिनों के भीतर निर्णय हुआ।'],
+    [/^([\d,]+) files are blocked by the virus scan\.$/, '$1 फ़ाइलें वायरस जाँच द्वारा अवरुद्ध हैं।'],
+    [/^([\d,]+) files are still being scanned\.$/, '$1 फ़ाइलों की जाँच अभी चल रही है।'],
+    [/^Storage is (\d+)% full\. Empty the recycle bin or ask IT for more space\.$/, 'संग्रहण $1% भर चुका है। रीसायकल बिन खाली करें या आईटी से अधिक स्थान माँगें।'],
+    [/^([\d,]+) files are in the recycle bin and still use storage\.$/, '$1 फ़ाइलें रीसायकल बिन में हैं और अभी भी संग्रहण घेरती हैं।'],
+    [/^([\d,]+) files are shared with people outside the department\.$/, '$1 फ़ाइलें विभाग के बाहर के लोगों के साथ साझा हैं।'],
+    [/^Checked out for more than (\d+) days$/, '$1 दिनों से अधिक समय से चेक आउट'],
     /* comparing versions */
     [/^Compare versions of (.+)$/, '$1 के संस्करणों की तुलना'],
     [/^(\d+) lines added$/, '$1 पंक्तियाँ जोड़ी गईं'],

@@ -285,9 +285,9 @@
     var wsChanged = !state.ws || state.ws.id !== ws.id;
     state.ws = ws;
     $('dms-ws').value = ws.id;
-    var views = ['files', 'search', 'mine', 'reviews', 'recycle', 'members', 'notifications'];
+    var views = ['files', 'search', 'mine', 'reviews', 'recycle', 'members', 'reports', 'notifications'];
     var v = views.indexOf(h.v) !== -1 ? h.v : 'files';
-    if (v === 'members' && !isDA()) v = 'files';
+    if ((v === 'members' || v === 'reports') && !isDA()) v = 'files';
     if (v === 'recycle' && !canWriteRole()) v = 'files';
     if (wsChanged) { renderWsChrome(); loadQuota(); refreshCheckoutCount(); }
     var f = UUID.test(h.f || '') ? h.f : ws.root_id;
@@ -311,6 +311,7 @@
       reviews: ['Reviews', 'Documents waiting for your decision, and the reviews you have sent.'],
       recycle: ['Recycle bin', isDA() ? 'Deleted folders and files of this workspace.' : 'Folders and files you deleted.'],
       members: ['Members', 'Who can open ' + (state.ws ? state.ws.label : 'this workspace') + ', and what they can do.'],
+      reports: ['Reports', 'Figures for ' + (state.ws ? state.ws.label : 'this workspace') + ': files, storage, activity and reviews.'],
       notifications: ['Notifications', 'Messages about your documents and access.']
     };
     $('view-h').textContent = heads[v][0];
@@ -319,6 +320,7 @@
     if (v === 'search') { renderSearchIdle(); fillTypeFilter(); }
     if (v === 'recycle') loadBin();
     if (v === 'members') loadMembers();
+    if (v === 'reports') loadReport();
     if (v === 'notifications') loadNotifs();
     if (v === 'mine') loadMine();
     if (v === 'reviews') document.dispatchEvent(new CustomEvent('dms:view', { detail: { view: v } }));
@@ -367,7 +369,7 @@
   $('dms-ws').addEventListener('change', function () {
     var w = state.workspaces.filter(function (x) { return x.id === $('dms-ws').value; })[0];
     if (!w) return;
-    var v = state.view === 'members' && w.role !== 'dept_admin' ? null : (state.view === 'files' ? null : state.view);
+    var v = (state.view === 'members' || state.view === 'reports') && w.role !== 'dept_admin' ? null : (state.view === 'files' ? null : state.view);
     go({ ws: w.id, f: w.root_id, v: v });
   });
 
@@ -378,6 +380,7 @@
     append(eb, [el('b', { text: w.project_code }), el('span', { 'aria-hidden': 'true', text: '·' }), el('span', { text: w.project_name || '' }),
       w.read_only ? [el('span', { 'aria-hidden': 'true', text: '·' }), el('span', { text: 'Read only' })] : null]);
     document.querySelector('[data-nav="members"]').hidden = w.role !== 'dept_admin';
+    document.querySelector('[data-nav="reports"]').hidden = w.role !== 'dept_admin';
     document.querySelector('[data-nav="recycle"]').hidden = !(w.role === 'dept_admin' || w.role === 'contributor');
     var note = $('dms-access-note');
     var msg = '';
@@ -1820,6 +1823,217 @@
     });
     body.appendChild(form);
   }
+
+  /* ── reports: the department's figures (dms/lib/reports.php) ────── */
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs) {
+    var n = document.createElementNS(SVGNS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { if (k === 'text') n.textContent = attrs[k]; else n.setAttribute(k, attrs[k]); });
+    return n;
+  }
+  function fmtN(n) { return Number(n || 0).toLocaleString('en-IN'); }
+  function shortDate(iso) {
+    var d = new Date(iso + 'T00:00:00');
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  }
+  function niceMax(m) {
+    if (m <= 4) return 4;
+    var p = Math.pow(10, Math.floor(Math.log10(m))), f = m / p;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  }
+  function barRange(b, per) { return per === 1 ? shortDate(b.start) : shortDate(b.start) + ' – ' + shortDate(b.end); }
+  function tableView(caption, head, rows) {
+    return el('details', { class: 'dms-chart__table' }, el('summary', { text: 'Show as a table' }),
+      el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl' }, el('caption', { class: 'sr-only', text: caption }),
+        el('thead', null, el('tr', null, head.map(function (h) { return el('th', { scope: 'col', text: h }); }))),
+        el('tbody', null, rows.map(function (r) { return el('tr', null, r.map(function (c, i) { return el(i ? 'td' : 'th', i ? { class: 'num', text: c } : { scope: 'row', text: c }); })); })))));
+  }
+  /* columns over time: one series, so no legend; the tallest column is labelled, the rest are in the tooltip and the table */
+  function columnChart(rep, key, title) {
+    var bars = rep.bars, per = rep.period.per;
+    var unit = per === 1 ? 'per day' : 'per week';
+    var fig = el('figure', { class: 'dms-chart' });
+    fig.appendChild(el('figcaption', null, el('span', { class: 'dms-chart__title', text: title + ' ' + unit }),
+      el('span', { class: 'dms-chart__total', text: 'Total ' + fmtN(rep.in_period[key]) })));
+    var plot = el('div', { class: 'dms-chart__plot' });
+    var tip = el('div', { class: 'dms-chart__tip', role: 'status', hidden: true });
+    fig.appendChild(plot);
+    plot.appendChild(tip);
+    var max = 0, maxI = -1;
+    bars.forEach(function (b, i) { if (b[key] > max) { max = b[key]; maxI = i; } });
+    function draw() {
+      var old = plot.querySelector('svg');
+      if (old) plot.removeChild(old);
+      var W = Math.max(260, plot.clientWidth || 480), H = 170, L = 34, R = 8, T = 18, B = 24;
+      var top = niceMax(max), iw = W - L - R, ih = H - T - B, slot = iw / bars.length;
+      var bw = Math.max(2, Math.min(24, slot - 2));
+      var svg = svgEl('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+        'aria-label': title + ' ' + unit + ', ' + rep.period.from + ' to ' + rep.period.to + ': total ' + rep.in_period[key] + (max ? ', most ' + max + ' in ' + barRange(bars[maxI], per) : '') + '. The table below has every value.' });
+      [0, 0.5, 1].forEach(function (f) {
+        var y = T + ih - f * ih;
+        svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y, y2: y, class: f ? 'dms-chart__grid' : 'dms-chart__base' }));
+        svg.appendChild(svgEl('text', { x: L - 6, y: y + 4, 'text-anchor': 'end', class: 'dms-chart__tick', text: fmtN(top * f) }));
+      });
+      [0, Math.floor((bars.length - 1) / 2), bars.length - 1].forEach(function (i, k) {
+        svg.appendChild(svgEl('text', { x: L + slot * i + slot / 2, y: H - 6, 'text-anchor': k === 0 ? 'start' : k === 2 ? 'end' : 'middle', class: 'dms-chart__tick', text: shortDate(bars[i].start) }));
+      });
+      bars.forEach(function (b, i) {
+        var v = b[key], h = v ? Math.max(2, v / top * ih) : 0, x = L + slot * i + (slot - bw) / 2, y = T + ih - h, r = Math.min(4, bw / 2, h);
+        if (h) svg.appendChild(svgEl('path', { class: 'dms-chart__bar', d: 'M' + x + ',' + (T + ih) + 'V' + (y + r) + 'Q' + x + ',' + y + ' ' + (x + r) + ',' + y +
+          'H' + (x + bw - r) + 'Q' + (x + bw) + ',' + y + ' ' + (x + bw) + ',' + (y + r) + 'V' + (T + ih) + 'Z' }));
+        if (i === maxI && max) svg.appendChild(svgEl('text', { x: x + bw / 2, y: y - 5, 'text-anchor': 'middle', class: 'dms-chart__val', text: fmtN(v) }));
+        var hit = svgEl('rect', { x: L + slot * i, y: T, width: slot, height: ih, class: 'dms-chart__hit' });
+        hit.addEventListener('mouseenter', function () {
+          tip.textContent = barRange(b, per) + ': ' + fmtN(v);
+          tip.hidden = false;
+          var tx = L + slot * i + slot / 2;
+          tip.style.left = Math.min(Math.max(tx, 60), W - 60) + 'px';
+          tip.style.top = Math.max(0, y - 34) + 'px';
+          hit.classList.add('is-on');
+        });
+        hit.addEventListener('mouseleave', function () { tip.hidden = true; hit.classList.remove('is-on'); });
+        svg.appendChild(hit);
+      });
+      plot.insertBefore(svg, tip);
+    }
+    fig.__draw = draw;
+    if (window.ResizeObserver) {
+      var lastW = 0;
+      new ResizeObserver(function () { var w = plot.clientWidth; if (w && Math.abs(w - lastW) > 4) { lastW = w; draw(); } }).observe(plot);
+    }
+    fig.appendChild(tableView(title + ' ' + unit, [per === 1 ? 'Day' : 'Week', title], bars.map(function (b) { return [barRange(b, per), fmtN(b[key])]; })));
+    return fig;
+  }
+  /* one whole split by category: horizontal bars with the count at the tip */
+  function hbarChart(title, rows) {
+    var max = Math.max.apply(null, rows.map(function (r) { return r.n; }).concat([1]));
+    var total = rows.reduce(function (s, r) { return s + r.n; }, 0);
+    var fig = el('figure', { class: 'dms-chart' }, el('figcaption', null, el('span', { class: 'dms-chart__title', text: title })));
+    if (!total) { fig.appendChild(el('p', { class: 'form__note', text: 'No files yet.' })); return fig; }
+    var list = el('ul', { class: 'dms-hbars', role: 'list' });
+    rows.forEach(function (r) {
+      var share = Math.round(r.n / total * 100);
+      list.appendChild(el('li', { class: 'dms-hbars__row', title: r.label + ': ' + fmtN(r.n) + ' (' + share + '%)' },
+        el('span', { class: 'dms-hbars__label' + (r.muted ? ' is-muted' : ''), text: r.label, 'data-no-i18n': r.data ? '' : null }),
+        el('span', { class: 'dms-hbars__track' }, r.n ? el('span', { class: 'dms-hbars__bar' + (r.muted ? ' is-muted' : ''), style: 'width:calc((100% - 48px) * ' + (r.n / max).toFixed(4) + ')' }) : null,
+          el('span', { class: 'dms-hbars__val', text: fmtN(r.n) }))));
+    });
+    fig.appendChild(list);
+    return fig;
+  }
+  function tile(label, value, sub, warn) {
+    return el('div', { class: 'dms-tile' + (warn ? ' is-warn' : '') },
+      el('span', { class: 'dms-tile__label', text: label }),
+      el('span', { class: 'dms-tile__value', text: value }),
+      sub ? el('span', { class: 'dms-tile__sub' }, warn ? icon('warn') : null, el('span', { text: sub })) : null);
+  }
+  function fileButton(rep, f) {
+    return el('button', { type: 'button', class: 'dms-name', onclick: function () { go({ ws: rep.workspace.id, f: f.folder_id, v: 'files', d: f.id || f.document_id }); } },
+      fileIcon(f.name), el('span', null, el('span', { class: 'dms-name__file', 'data-no-i18n': '', text: f.name })));
+  }
+  function smallTable(caption, head, rows, empty) {
+    if (!rows.length) return el('p', { class: 'form__note', text: empty });
+    return el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl' }, el('caption', { class: 'sr-only', text: caption }),
+      el('thead', null, el('tr', null, head.map(function (h, i) { return el('th', { scope: 'col', class: i && typeof rows[0][i] === 'string' && /^[\d,.]+$/.test(rows[0][i]) ? 'num' : null, text: h }); }))),
+      el('tbody', null, rows.map(function (r) { return el('tr', null, r.map(function (c) {
+        return typeof c === 'string' ? el('td', { class: /^[\d,.]+$/.test(c) ? 'num' : null, text: c }) : el('td', null, c); })); }))));
+  }
+  var CLASS_LABEL = { public: 'Public', internal: 'Internal', confidential: 'Confidential', restricted: 'Restricted' };
+  var repSeq = 0;
+  function loadReport() {
+    if (!state.ws) return;
+    var days = $('dms-rep-days').value, seq = ++repSeq;
+    $('dms-rep-note').textContent = 'Loading the figures…';
+    $('dms-rep-csv').disabled = true;
+    api('report', { workspace_id: state.ws.id, days: days }).then(function (rep) {
+      if (seq !== repSeq || state.view !== 'reports') return;
+      state.report = rep;
+      renderReport(rep);
+    }).catch(function (e) { if (seq === repSeq) { $('dms-rep-note').textContent = ''; fail(e); } });
+  }
+  function renderReport(rep) {
+    var now = rep.now, p = rep.in_period, rv = rep.reviews, pct = now.quota_bytes ? Math.round(now.used_bytes / now.quota_bytes * 100) : 0;
+    $('dms-rep-note').textContent = rep.period.from === rep.period.to ? '' : 'From ' + shortDate(rep.period.from) + ' to ' + shortDate(rep.period.to) + '. Figures as of ' + when(rep.generated_at) + '.';
+    $('dms-rep-csv').disabled = false;
+    var tiles = clear($('dms-rep-tiles'));
+    tiles.appendChild(tile('Files', fmtN(now.files), fmtN(now.folders) + ' folders, ' + fmtN(now.versions) + ' versions'));
+    tiles.appendChild(tile('Storage used', now.used, 'of ' + now.quota + ' (' + pct + '%)', pct >= 90));
+    tiles.appendChild(tile('Uploads', fmtN(p.uploads), fmtN(p.new_files) + ' new files, ' + fmtN(p.new_versions) + ' new versions'));
+    tiles.appendChild(tile('Opens', fmtN(p.opens), p.openers === 1 ? 'by 1 person' : 'by ' + fmtN(p.openers) + ' people'));
+    tiles.appendChild(tile('Reviews in progress', fmtN(rv.open), rv.overdue ? (rv.overdue === 1 ? '1 overdue' : fmtN(rv.overdue) + ' overdue') : 'None overdue', rv.overdue > 0));
+    tiles.appendChild(tile('Refused attempts', fmtN(p.refused), 'Not allowed by the DMS. Each is in the audit log.', false));
+
+    var act = clear($('dms-rep-activity'));
+    var c1 = columnChart(rep, 'uploads', 'Uploads'), c2 = columnChart(rep, 'opens', 'Opens');
+    act.appendChild(c1); act.appendChild(c2);
+    c1.__draw(); c2.__draw();
+
+    var kinds = clear($('dms-rep-kinds'));
+    kinds.appendChild(hbarChart('By document type', rep.by_type.map(function (t) {
+      return { label: t.group === 'other' ? 'Other types' : t.group === 'none' ? 'No type given' : t.label, n: t.n, muted: !!t.group, data: !t.group };
+    })));
+    kinds.appendChild(hbarChart('By classification', rep.by_class.map(function (c) { return { label: CLASS_LABEL[c.key], n: c.n }; })));
+
+    var rvOut = clear($('dms-rep-reviews'));
+    var closed = rv.approved + rv.rejected + rv.returned;
+    rvOut.appendChild(el('p', { text: closed
+      ? 'Decided in this period: ' + fmtN(rv.approved) + ' approved, ' + fmtN(rv.rejected) + ' rejected, ' + fmtN(rv.returned) + ' returned for changes. ' + (rv.median_days < 1 ? 'Half were decided within a day.' : 'Half were decided within ' + rv.median_days + ' days.')
+      : 'No review was decided in this period.' }));
+    if (rv.overdue_list.length) {
+      rvOut.appendChild(el('h3', { class: 'dms-sub-h', text: 'Overdue reviews' }));
+      rvOut.appendChild(smallTable('Overdue reviews', ['File', 'Version', 'Due on', 'Sent by'],
+        rv.overdue_list.map(function (r) { return [fileButton(rep, r), 'v' + r.version_no, dateOnly(r.due_on), el('span', { 'data-no-i18n': '', text: r.sent_by })]; }), ''));
+    }
+
+    clear($('dms-rep-top')).appendChild(smallTable('Most opened files', ['File', 'Opens', 'People'],
+      rep.top_files.map(function (f) { return [fileButton(rep, f), fmtN(f.opens), fmtN(f.people)]; }), 'No file was opened in this period.'));
+    clear($('dms-rep-up')).appendChild(smallTable('Who uploaded', ['Person', 'Uploads', 'Files'],
+      rep.uploaders.map(function (x) { return [el('span', { 'data-no-i18n': '', text: x.name + (x.employee_id ? ' (' + x.employee_id + ')' : '') }), fmtN(x.uploads), fmtN(x.files)]; }), 'Nothing was uploaded in this period.'));
+
+    var att = clear($('dms-rep-att')), items = [], a = rep.attention;
+    if (now.quarantined) items.push(now.quarantined === 1 ? '1 file is blocked by the virus scan.' : fmtN(now.quarantined) + ' files are blocked by the virus scan.');
+    if (now.scanning) items.push(now.scanning === 1 ? '1 file is still being scanned.' : fmtN(now.scanning) + ' files are still being scanned.');
+    if (pct >= 90) items.push('Storage is ' + pct + '% full. Empty the recycle bin or ask IT for more space.');
+    if (now.in_bin) items.push(now.in_bin === 1 ? '1 file is in the recycle bin and still uses storage.' : fmtN(now.in_bin) + ' files are in the recycle bin and still use storage.');
+    if (a.active_shares) items.push(a.active_shares === 1 ? '1 file is shared with someone outside the department.' : fmtN(a.active_shares) + ' files are shared with people outside the department.');
+    if (items.length) att.appendChild(el('ul', { class: 'dms-rep-list' }, items.map(function (t) { return el('li', { text: t }); })));
+    if (a.stale_checkouts.length) {
+      att.appendChild(el('h3', { class: 'dms-sub-h', text: 'Checked out for more than ' + a.stale_days + ' days' }));
+      att.appendChild(smallTable('Checked out for more than ' + a.stale_days + ' days', ['File', 'Checked out by', 'Since'],
+        a.stale_checkouts.map(function (f) { return [fileButton(rep, f), el('span', { 'data-no-i18n': '', text: f.by }), dateOnly(f.since)]; }), ''));
+    }
+    if (!items.length && !a.stale_checkouts.length) att.appendChild(el('p', { class: 'form__note', text: 'Nothing needs attention.' }));
+  }
+  $('dms-rep-days').addEventListener('change', loadReport);
+  /* CSV of the same figures. A cell that starts with = + - @ is prefixed with ' so a spreadsheet does not run it as a formula. */
+  function csvCell(v) {
+    var s = String(v === null || v === undefined ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  $('dms-rep-csv').addEventListener('click', function () {
+    var r = state.report;
+    if (!r) return;
+    var rows = [['Section', 'Item', 'Value'], ['Workspace', r.workspace.label, ''], ['Period', r.period.from + ' to ' + r.period.to, r.period.days + ' days'],
+      ['Now', 'Files', r.now.files], ['Now', 'Folders', r.now.folders], ['Now', 'Versions', r.now.versions], ['Now', 'Files in recycle bin', r.now.in_bin],
+      ['Now', 'Storage used (bytes)', r.now.used_bytes], ['Now', 'Storage quota (bytes)', r.now.quota_bytes],
+      ['Period', 'New files', r.in_period.new_files], ['Period', 'New versions', r.in_period.new_versions], ['Period', 'Uploads', r.in_period.uploads],
+      ['Period', 'Opens', r.in_period.opens], ['Period', 'People who opened files', r.in_period.openers], ['Period', 'Files deleted', r.in_period.deleted],
+      ['Period', 'Refused attempts', r.in_period.refused],
+      ['Reviews', 'In progress', r.reviews.open], ['Reviews', 'Overdue', r.reviews.overdue], ['Reviews', 'Approved in period', r.reviews.approved],
+      ['Reviews', 'Rejected in period', r.reviews.rejected], ['Reviews', 'Returned in period', r.reviews.returned], ['Reviews', 'Median days to decide', r.reviews.median_days === null ? '' : r.reviews.median_days]];
+    r.bars.forEach(function (b) { rows.push(['Uploads by ' + (r.period.per === 1 ? 'day' : 'week'), b.start + (b.start === b.end ? '' : ' to ' + b.end), b.uploads]); });
+    r.bars.forEach(function (b) { rows.push(['Opens by ' + (r.period.per === 1 ? 'day' : 'week'), b.start + (b.start === b.end ? '' : ' to ' + b.end), b.opens]); });
+    r.by_type.forEach(function (t) { rows.push(['Document type', t.label, t.n]); });
+    r.by_class.forEach(function (c) { rows.push(['Classification', CLASS_LABEL[c.key], c.n]); });
+    r.top_files.forEach(function (f) { rows.push(['Most opened', f.name, f.opens]); });
+    r.uploaders.forEach(function (x) { rows.push(['Uploads by person', x.name + (x.employee_id ? ' (' + x.employee_id + ')' : ''), x.uploads]); });
+    var csv = '﻿' + rows.map(function (row) { return row.map(csvCell).join(','); }).join('\r\n') + '\r\n';
+    var a = el('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })),
+      download: 'dms-report-' + r.workspace.label.replace(/[^A-Za-z0-9]+/g, '-') + '-' + r.period.to + '.csv' });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
 
   /* ── comparing two versions (dms/lib/compare.php) ───────────────── */
   var COMPARE_EXT = ['pdf', 'docx', 'xlsx', 'pptx', 'txt', 'csv'];

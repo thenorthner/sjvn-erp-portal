@@ -61,6 +61,7 @@ include __DIR__ . '/partials/head.php';
       <button class="app-nav" type="button" data-nav="reviews"><?= icon('clipboard-check') ?>Reviews <span class="dms-count" id="dms-rv-count" hidden></span></button>
       <button class="app-nav" type="button" data-nav="recycle"><?= icon('trash-2') ?>Recycle bin</button>
       <button class="app-nav" type="button" data-nav="members" hidden><?= icon('users') ?>Members</button>
+      <button class="app-nav" type="button" data-nav="reports" hidden><?= icon('chart-line') ?>Reports</button>
       <button class="app-nav" type="button" data-nav="notifications"><?= icon('bell') ?>Notifications <span class="dms-count" id="dms-unread" hidden></span></button>
     </nav>
 
@@ -284,6 +285,54 @@ include __DIR__ . '/partials/head.php';
         </section>
       </div>
 
+      <!-- reports: the department's figures (dms/lib/reports.php) -->
+      <div class="app-view app-view--stack" data-view="reports" hidden>
+        <section class="panel-box" aria-labelledby="dms-rep-h">
+          <div class="dms-row-between dms-rep-head">
+            <h2 id="dms-rep-h">At a glance</h2>
+            <div class="dms-rep-tools">
+              <label for="dms-rep-days">Period</label>
+              <select id="dms-rep-days">
+                <option value="30">Last 30 days</option>
+                <option value="91">Last 13 weeks</option>
+                <option value="364">Last 52 weeks</option>
+              </select>
+              <button class="btn btn--secondary btn--sm" type="button" id="dms-rep-csv" disabled><?= icon('download') ?><span>Download as CSV</span></button>
+            </div>
+          </div>
+          <p class="form__note" id="dms-rep-note" aria-live="polite"></p>
+          <div class="dms-tiles" id="dms-rep-tiles"></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-rep-act-h">
+          <h2 id="dms-rep-act-h">Activity</h2>
+          <p class="form__note">Uploads count every new file and every new version. Opens count downloads, previews and views of Restricted files.</p>
+          <div class="dms-charts" id="dms-rep-activity"></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-rep-kind-h">
+          <h2 id="dms-rep-kind-h">What the files are</h2>
+          <p class="form__note">Files in the workspace now, not counting the recycle bin.</p>
+          <div class="dms-charts" id="dms-rep-kinds"></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-rep-rv-h">
+          <h2 id="dms-rep-rv-h">Reviews</h2>
+          <div id="dms-rep-reviews"></div>
+        </section>
+        <div class="dms-rep-pair">
+          <section class="panel-box" aria-labelledby="dms-rep-top-h">
+            <h2 id="dms-rep-top-h">Most opened files</h2>
+            <div id="dms-rep-top"></div>
+          </section>
+          <section class="panel-box" aria-labelledby="dms-rep-up-h">
+            <h2 id="dms-rep-up-h">Who uploaded</h2>
+            <div id="dms-rep-up"></div>
+          </section>
+        </div>
+        <section class="panel-box" aria-labelledby="dms-rep-att-h">
+          <h2 id="dms-rep-att-h">Needs attention</h2>
+          <div id="dms-rep-att"></div>
+        </section>
+      </div>
+
       <!-- notifications -->
       <div class="app-view app-view--stack" data-view="notifications" hidden>
         <section class="panel-box" aria-labelledby="dms-notif-h">
@@ -320,6 +369,7 @@ include __DIR__ . '/partials/head.php';
   <span data-ic="xc"><?= icon('circle-x') ?></span>
   <span data-ic="undo"><?= icon('undo-2') ?></span>
   <span data-ic="record"><?= icon('file-check') ?></span>
+  <span data-ic="warn"><?= icon('triangle-alert') ?></span>
 </template>
 
 <!-- details of one document -->

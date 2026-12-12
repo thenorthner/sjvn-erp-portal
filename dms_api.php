@@ -10,7 +10,7 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
 const DMS_POST_ACTIONS = ['share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
@@ -138,6 +138,19 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── the department's figures (dms/lib/reports.php) ── */
+    case 'report': {
+        $wsId = $str('workspace_id');
+        $ws = dms_is_uuid($wsId) ? dms_workspace($wsId) : null;
+        if (!$ws) dms_not_found();
+        if (dms_ws_role($u, $wsId) !== 'dept_admin' && !dms_is_project_admin($u, $ws['project_id']) && !$u['is_super']) dms_deny('report', 'workspace', $wsId, $wsId);
+        $days = (int) $str('days');
+        if (!isset(DMS_REPORT_PERIODS[$days])) $days = 30;
+        $rep = dms_report($ws, $days);
+        dms_audit('report', 'workspace', $wsId, $wsId, 'success', "last $days days");
+        dms_json($rep);
     }
 
     /* ── comparing two versions (dms/lib/compare.php) ── */

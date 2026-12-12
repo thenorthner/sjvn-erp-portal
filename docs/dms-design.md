@@ -37,6 +37,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/019_dms_links.sql`, `dms/lib/links.php` | Related files: links between documents and what they mean (section 6.9) |
 | `sql/020_dms_shares.sql`, `dms/lib/shares.php` | Sharing one file with a named employee outside the department, for a fixed time (section 6.10); `dms_doc_perms` asks `dms_share_bits` only when the person has no workspace rights |
 | `dms/lib/compare.php` | Comparing the text of two versions, line by line with word marks (section 6.11); no table: nothing is stored |
+| `dms/lib/reports.php` | The Reports view: a department's figures for its Dept Admin (section 6.12); no table: counted afresh from existing tables |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -416,6 +417,7 @@ Common rules for both endpoints:
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
 | `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `report` | GET | Dept Admin, project admin or Super Admin | `workspace_id`, `days` (30, 91 or 364): the department's figures (6.12); audited as `report` |
 | `compare` | GET | PREVIEW | `id`, `from`, `to` (version ids, either order): both versions' text compared; counts against the download rate limit (6.11) |
 | `shares` | GET | Dept Admin | `id`: active shares, then the last 20 that ended; `blocked` says why the file cannot be shared now (6.10) |
 | `share_add` | POST | Dept Admin | `id`, `who` (employee ID or email), `days` (1–90), `download`, `reason` (5–300): to an active non-member, not IT, not linked by account lineage |
@@ -600,6 +602,19 @@ A file with two or more clean versions has "Compare versions" above its version 
 - **Limits:** each version at most 50 MB. Myers' diff with at most 1,000 lines added plus removed (worst case about 0.05 s and 60 MB). Beyond that the versions are "too different to show line by line". At most 3,000 rows are sent. Words are marked only within a changed line that has a partner.
 - **Who:** someone with PREVIEW. For a Restricted file that is the Dept Admin only: the watermarked page viewer shows pictures of pages, never text. A version being scanned or blocked cannot be compared (`409`).
 - **Rate limit and audit:** one comparison counts as two files against the download limit (`429` and a `denied` row when over). Audited as `compare` ("v1 with v2: +2 -2 lines", "identical files", "too different", or why there was no text). The diff text goes through `textContent` only and is never translated by the Hindi layer.
+
+### 6.12 Reports
+
+The Dept Admin has "Reports" in the side menu. It shows the figures of one department workspace for the last 30 days (a bar per day), the last 13 weeks or the last 52 weeks (a bar per week). Bars are rolling: the last bar always ends today.
+
+- **At a glance:** files, folders and versions now; storage used against the quota (warning at 90%); uploads (new files and new versions); opens (downloads, previews and views of Restricted files) and by how many people; reviews in progress and how many are overdue; refused attempts (audit rows with result `denied` in this workspace).
+- **Activity:** uploads per day or week, and opens per day or week. They are two charts, not one with two scales, because opens usually run far higher than uploads. The tallest bar carries its number; hovering gives each bar's dates and count, and "Show as a table" lists every bar.
+- **What the files are:** files by document type (the eight largest, then "Other types" and "No type given") and by classification, in the fixed order Public, Internal, Confidential, Restricted.
+- **Reviews:** how many were approved, rejected and returned in the period, the median time to decide, and the overdue reviews with a link to each file.
+- **Most opened files** and **who uploaded** (top ten each), and **needs attention:** files blocked by the virus scan or still being scanned, storage over 90%, files in the recycle bin, files shared outside the department, and files checked out for more than 14 days.
+- **Download as CSV:** the same figures, built in the browser. A cell starting with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet does not run a file name as a formula.
+
+Who: the workspace's Dept Admin, the project admin and the Super Admin, the same as the member list. The figures are counts and names of files and people the Dept Admin can already see; no file content, hash or storage key is sent. Nothing is stored: every request counts afresh from documents, versions, reviews, shares and the audit log. Viewing the report is audited as `report` with the period. Charts use one hue (`#3a5ca8`, a lighter step of the navy that keeps 3:1 against white), text stays in the text inks, and under forced colours the bars take the system text colour.
 ---
 
 ## 7. Upload pipeline
@@ -754,7 +769,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **31 / 31 tests pass, 731 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **32 / 32 tests pass, 761 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -793,6 +808,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 29 | Related files: a link is seen from both files and the way round; a viewer cannot add or remove; the same pair the other way, a file to itself, an unknown kind, a long note, missing CSRF and GET are refused; another department cannot list; linking to a file one cannot see is 404 and audited; across departments each side sees the link only if it sees both files, with no "denied" rows; the recycle bin hides a link and restoring brings it back; removal by someone who can edit either file; audited on both files; links go with a purged file (29 checks) | 6.9 |
 | 30 | Sharing: a contributor cannot share (audited) or list shares; the Dept Admin shares with an HR member, who gets read rights on that file only (preview, download audited `[shared]`), not the folder, other files or search, cannot edit, delete or share on; person and owner told; duplicate, oneself, a member, IT, unknown, 0 or 91 days, short reason, missing CSRF, GET and a lineage-linked account refused; Confidential view only; Restricted stops it and blocks new shares, and Internal brings it back; someone with no workspace sees a view-only share; ending by the Dept Admin (told), by the person and by date; ended shares listed; audited (52 checks) | 6.10 |
 | 31 | Compare: a viewer compares two text versions (given in either order), two lines out and two in, the changed word marked, line numbers, audited, no decrypted copy left; the same version twice, a version of another file and another department refused; identical files said so; Word paragraphs compared; a PDF with no text layer gets "no text"; a version being scanned `409`; rate limit `429` audited; a tampered version gives a clean `500` with no copy left; Restricted: the viewer cannot, the Dept Admin can (23 checks) | 6.11 |
+| 32 | Reports: a contributor, a viewer, another department and another project's Dept Admin refused (audited), the project admin and IT allowed; 30 daily, 13 and 52 weekly bars; an unknown period falls back to 30 days; files, types, classifications and open reviews match the tables; bars add up to the totals; a new upload, two opens by two people, a refusal and a 20-day check-out show up; no storage details; viewing audited; HR figures stay apart from Finance (30 checks) | 6.12 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
