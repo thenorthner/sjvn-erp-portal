@@ -1177,6 +1177,63 @@ test(24, 'Doc types: type and expiry filters (permission-filtered) and expiry re
     check($code === 2, 'bad --workspace refused');
 });
 
+/* ══ 25. my documents: recent, starred, checked out (dms/lib/mydocs.php) ═════════════════════════════════ */
+$MF = $fx(post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Mine-$RUN"]), 'my-docs folder')['id'];
+$MD1 = $fx(upload('fin_con', $MF, "Mine-A-$RUN.pdf", pdf("mine a $RUN")), 'my doc 1')['document_id'];
+$MD2 = $fx(upload('fin_con2', $MF, "Mine-B-$RUN.pdf", pdf("mine b $RUN")), 'my doc 2')['document_id'];
+
+test(25, 'My documents: stars need access, recent is per person and permission-filtered, checkouts list and check-in', function () use ($MD1, $MD2, $MF, $USERS) {
+    $ids = static fn(array $r): array => array_column($r['json']['documents'] ?? [], 'id');
+    $mine = static fn($who, string $kind): array => api($who, 'my_docs', ['kind' => $kind]);
+
+    // stars
+    expect(post('fin_view', 'star', ['id' => $MD1, 'on' => '1']), 200, 'viewer stars a file they can see');
+    check((api('fin_view', 'doc', ['id' => $MD1])['json']['document']['starred'] ?? null) === true, 'doc API says starred');
+    check((api('fin_con', 'doc', ['id' => $MD1])['json']['document']['starred'] ?? null) === false, 'a star is personal');
+    check($ids($mine('fin_view', 'starred')) === [$MD1], 'starred list', $mine('fin_view', 'starred'));
+    expect(post('fin_view', 'star', ['id' => $MD1, 'on' => '1']), 200, 'starring twice is harmless');
+    check((int) q1('SELECT COUNT(*) FROM dms_stars WHERE user_id = ?', [$USERS['fin_view']]) === 1, 'still one star');
+    $r = post('hr_mem', 'star', ['id' => $MD1, 'on' => '1']);
+    check($r['status'] === 404 && (int) q1('SELECT COUNT(*) FROM dms_stars WHERE user_id = ?', [$USERS['hr_mem']]) === 0, 'another department cannot star it (404, nothing stored)', $r);
+    expect(api('fin_view', 'star', ['id' => $MD1, 'on' => '0']), 405, 'star over GET');
+    expect(post('fin_view', 'star', ['id' => $MD1, 'on' => '0'], [], ['csrf' => 'none']), 403, 'star without CSRF');
+
+    // recent: own actions only, newest first, other people's actions never show
+    api('fin_view', 'doc', ['id' => $MD2]);
+    usleep(20000);
+    api('fin_view', 'doc', ['id' => $MD1]);
+    $rc = $mine('fin_view', 'recent');
+    expect($rc, 200, 'recent list');
+    check(array_slice($ids($rc), 0, 2) === [$MD1, $MD2], 'newest first', $ids($rc));
+    check(($rc['json']['documents'][0]['last_action'] ?? '') === 'view' && str_ends_with((string) ($rc['json']['documents'][0]['last_at'] ?? ''), 'Z'), 'last action and UTC time', $rc['json']['documents'][0] ?? null);
+    check(!in_array($MD2, $ids($mine('fin_con', 'recent')), true), "someone else's upload is not in my recent list");
+    check(in_array($MD2, $ids($mine('fin_con2', 'recent')), true), 'my own upload is');
+    check(!in_array($MD1, $ids($mine('hr_mem', 'recent')), true), 'a refused open does not count');
+    expect(api('fin_view', 'my_docs', ['kind' => 'bogus']), 200, 'unknown kind falls back to recent');
+
+    // a deny rule hides the file from recent and starred, without deleting the star
+    expect(post('fin_da', 'acl_set', ['folder_id' => $MF, 'principal_type' => 'user', 'principal' => (string) $USERS['fin_view'], 'effect' => 'deny', 'perms' => ['VIEW']]), 200, 'deny the viewer this folder');
+    check(!in_array($MD1, $ids($mine('fin_view', 'recent')), true) && $ids($mine('fin_view', 'starred')) === [], 'hidden from recent and starred');
+    check((int) q1('SELECT COUNT(*) FROM dms_stars WHERE user_id = ?', [$USERS['fin_view']]) === 1, 'star kept for when access returns');
+    $acl = q1("SELECT id FROM dms_acl WHERE folder_id = ? AND principal_type = 'user' AND principal = ?", [$MF, (string) $USERS['fin_view']]);
+    expect(post('fin_da', 'acl_remove', ['folder_id' => $MF, 'id' => $acl]), 200, 'deny lifted');
+    check($ids($mine('fin_view', 'starred')) === [$MD1], 'back in starred');
+
+    // checkouts
+    expect(post('fin_con', 'checkout', ['id' => $MD1]), 200, 'owner checks out');
+    $co = $mine('fin_con', 'checkouts');
+    check($ids($co) === [$MD1] && ($co['json']['counts']['checkouts'] ?? 0) === 1 && ($co['json']['documents'][0]['locked_by_me'] ?? false) === true, 'checkouts list and count', $co['json'] ?? null);
+    check($ids($mine('fin_da', 'checkouts')) === [], "not in the Dept Admin's checkouts");
+    expect(post('fin_con', 'checkin', ['id' => $MD1]), 200, 'check in');
+    check($ids($mine('fin_con', 'checkouts')) === [], 'list empty again');
+
+    // the recycle bin hides it; purge removes the star
+    expect(post('fin_con', 'delete_doc', ['id' => $MD1]), 200, 'file to the recycle bin');
+    check($ids($mine('fin_view', 'starred')) === [] && !in_array($MD1, $ids($mine('fin_view', 'recent')), true), 'deleted file in no list');
+    expect(post('fin_da', 'purge', ['id' => $MD1]), 200, 'Dept Admin purges it');
+    check((int) q1('SELECT COUNT(*) FROM dms_stars WHERE document_id = ?', [$MD1]) === 0, 'star removed with the file');
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

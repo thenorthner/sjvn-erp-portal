@@ -30,6 +30,7 @@ Source files referred to (paths are relative to the project root):
 | `dms/cli/purge.php`, `rescan.php`, `verify_audit.php`, `erp_sync.php` | Scheduled jobs (CLI only; see 11.3). `purge.php` also reaps stale quota reservations and can reconcile quota counters |
 | `sql/014_dms_reviews.sql`, `dms/lib/review.php`, `dms_review_api.php`, `dms_review_record.php`, `assets/dms-review.js`, `assets/dms-review.css` | Review and approval workflow: schema, rules, JSON API, printable sealed approval record, and the UI that plugs into `assets/dms.js` (section 6.3) |
 | `sql/015_dms_doc_types.sql`, `dms/lib/doctypes.php`, `dms/cli/expiry_reminders.php` | Document types and their fields, automatic document numbers, expiry dates, type and expiry search filters, expiry reminders (section 6.4) |
+| `sql/016_dms_my_docs.sql`, `dms/lib/mydocs.php` | My documents: checked out by me, starred, recently opened (section 6.5) |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -409,6 +410,8 @@ Common rules for both endpoints:
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
 | `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `my_docs` | GET | signed in | `kind=recent|starred|checkouts`: one of the My documents lists, at most 50 rows, each permission-checked; `counts` for the badge (6.5) |
+| `star` | POST | VIEW | `on=1|0`: star or unstar a file for yourself (6.5) |
 | `doc_types` | GET | signed in | The standard types with their fields; with `workspace_id` of a workspace the user works in, the number pattern of each series (6.4) |
 | `rename_doc` | POST | RENAME | Name rules (≤200); extension cannot change; duplicate → `409` |
 | `move_doc` | POST | MOVE on document, UPLOAD on target folder | Same workspace only. For anyone but the Dept Admin: refused (`403`, audited) if the caller would have more rights on the file at the target, or if a deny entry or inheritance break on the current folder chain is not also in force on the target chain (`dms_move_lifts_restrictions`) |
@@ -494,6 +497,18 @@ Code in `dms/lib/doctypes.php`; tables in `sql/015_dms_doc_types.sql`.
 | Filters | `search` takes `type=<code>` and `expiring=30|90|expired`, alone or with words. The same permission filter as every other search result applies. The folder list and search results carry `days_left`, and the UI shows a chip from 30 days before the expiry date |
 | Reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]`, daily. It notifies the owner and the workspace's Dept Admins (`kind = 'expiry'`) at 30 days, at 7 days and on or after the date. Each step is sent once per expiry date (`dms_expiry_notices`), and a changed date starts again. A first run that finds a document already inside a later step sends only that step. Files in the recycle bin are skipped. Each reminder is audited (`expiry_reminder`) |
 
+
+### 6.5 My documents
+
+Code in `dms/lib/mydocs.php`; one table in `sql/016_dms_my_docs.sql` (`dms_stars`). The view brings together, from every workspace the person can read:
+
+| List | Source | Rule |
+|---|---|---|
+| Checked out by you | `dms_documents.locked_by` | Oldest first, with a Check in button. The count shows as a badge on the My documents button |
+| Starred | `dms_stars` | Newest star first. Starring needs VIEW on the file; at most 500 stars per person. Stars are personal and not audited. A star stays when access is lost (it reappears if access returns) and goes when the file is purged |
+| Recently opened | `dms_audit_log` | The person's own successful document actions (open, preview, download, watermarked read, upload, new version, edit, rename, check out/in, restore) in the last 90 days, newest first, with the last action. No table is written on each open; the list matches the audit trail exactly and uses the index `ix_user_action` |
+
+Every row goes through `dms_doc_perms` like a search result, and files in the recycle bin are left out, so a list never shows a file the person can no longer see.
 ---
 
 ## 7. Upload pipeline
@@ -647,7 +662,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **24 / 24 tests pass, 509 checks, 0 failed**. The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **25 / 25 tests pass, 539 checks, 0 failed**. The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -679,6 +694,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 22 | Review: a new version outdates an open review (no decision recorded); reassign; parallel review closed by one rejection; withdraw; a reviewer who loses access cannot decide (31 checks) | 6.3 |
 | 23 | Doc types: the number pattern (none for an outsider's workspace); a missing required field, an unknown type or a select value outside the list → `422` with nothing numbered; first and next numbers in sequence; a re-save or a typed number does not change the number; the database refuses a duplicate number; a contributor cannot retype a numbered file (`403`) or remove its type (`409`), while the Dept Admin can and the number stays; an old-style save keeps free text, which later becomes `earlier_number`; contract date and amount checks; `expires_on`; the doc API fields; a viewer cannot edit; each number audited once (31 checks) | 6.4 |
 | 24 | Doc types: type and expiry filters, with and without words, permission-filtered across departments; `days_left` in the folder list; reminders: a dry run sends nothing; owner and Dept Admin only; the same day twice → once; the 7-day and expired steps for a moved date; the recycle bin is skipped; a bad `--workspace` is refused (21 checks) | 6.4 |
+| 25 | My documents: a star needs access (`404` for another department, nothing stored), is personal, idempotent, POST and CSRF only; recent is per person, newest first, with UTC time, and a refused open does not count; a deny rule hides a file from recent and starred but keeps the star; checkouts list, count and check-in; the recycle bin hides a file and a purge removes its star (30 checks) | 6.5 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
@@ -691,7 +707,7 @@ Standalone regression suites (each builds and removes its own fixture; run them 
 
 The review fixture re-adds the user `rev` to Finance before tests 21–22, because test 12 removes that member (before 12.12.2026 tests 21–22 passed only when run on their own).
 
-Not yet covered by an automated test (manual or to be added): the document type form, number display, expiry chips and search filters in the browser (checked by hand on 12.12.2026, English and Hindi); the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
+Not yet covered by an automated test (manual or to be added): the My documents view and star button, the document type form, number display, expiry chips and search filters in the browser (checked by hand on 12.12.2026, English and Hindi); the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
 
 Manual checks before go-live: screen reader and keyboard pass on the three UI pages; ClamAV EICAR test file refused on the production server; `verify_audit.php` OK after a restore drill.
 

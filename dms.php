@@ -57,6 +57,7 @@ include __DIR__ . '/partials/head.php';
     <nav class="dms-nav" aria-label="Document views">
       <button class="app-nav" type="button" data-nav="files" aria-current="page"><?= icon('folder-open') ?>Files</button>
       <button class="app-nav" type="button" data-nav="search"><?= icon('search') ?>Search</button>
+      <button class="app-nav" type="button" data-nav="mine"><?= icon('star') ?>My documents <span class="dms-count" id="dms-co-count" hidden></span></button>
       <button class="app-nav" type="button" data-nav="reviews"><?= icon('clipboard-check') ?>Reviews <span class="dms-count" id="dms-rv-count" hidden></span></button>
       <button class="app-nav" type="button" data-nav="recycle"><?= icon('trash-2') ?>Recycle bin</button>
       <button class="app-nav" type="button" data-nav="members" hidden><?= icon('users') ?>Members</button>
@@ -183,6 +184,28 @@ include __DIR__ . '/partials/head.php';
         </section>
       </div>
 
+      <!-- my documents (dms/lib/mydocs.php) -->
+      <div class="app-view app-view--stack" data-view="mine" hidden>
+        <section class="panel-box" aria-labelledby="dms-my-co-h">
+          <div class="dms-row-between">
+            <h2 id="dms-my-co-h">Checked out by you</h2>
+            <p class="form__note">Nobody else can add a version until you check these in.</p>
+          </div>
+          <div id="dms-my-checkouts"><p class="form__note">Loading…</p></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-my-st-h">
+          <h2 id="dms-my-st-h">Starred</h2>
+          <div id="dms-my-starred"><p class="form__note">Loading…</p></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-my-rc-h">
+          <div class="dms-row-between">
+            <h2 id="dms-my-rc-h">Recently opened</h2>
+            <p class="form__note">Files you opened or changed in the last 90 days, in every workspace you belong to.</p>
+          </div>
+          <div id="dms-my-recent"><p class="form__note">Loading…</p></div>
+        </section>
+      </div>
+
       <!-- reviews (assets/dms-review.js) -->
       <div class="app-view app-view--stack" data-view="reviews" hidden>
         <section class="panel-box" aria-labelledby="dms-rv-wait-h">
@@ -256,6 +279,7 @@ include __DIR__ . '/partials/head.php';
 <!-- icons the script clones into rows (static, trusted markup) -->
 <template id="dms-icons">
   <span data-ic="folder"><?= icon('folder') ?></span>
+  <span data-ic="star"><?= icon('star') ?></span>
   <span data-ic="file"><?= icon('file-text') ?></span>
   <span data-ic="sheet"><?= icon('file-spreadsheet') ?></span>
   <span data-ic="image"><?= icon('image-off') ?></span>

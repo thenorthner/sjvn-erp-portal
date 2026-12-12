@@ -23,6 +23,7 @@ require_once __DIR__ . '/lib/ingest.php';
 require_once __DIR__ . '/lib/setup_csv.php';
 require_once __DIR__ . '/lib/viewpages.php';
 require_once __DIR__ . '/lib/doctypes.php';
+require_once __DIR__ . '/lib/mydocs.php';
 
 /* security headers for every DMS response (download/preview set their own stricter ones) */
 header('X-Content-Type-Options: nosniff');

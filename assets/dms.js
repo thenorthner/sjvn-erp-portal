@@ -284,11 +284,11 @@
     var wsChanged = !state.ws || state.ws.id !== ws.id;
     state.ws = ws;
     $('dms-ws').value = ws.id;
-    var views = ['files', 'search', 'reviews', 'recycle', 'members', 'notifications'];
+    var views = ['files', 'search', 'mine', 'reviews', 'recycle', 'members', 'notifications'];
     var v = views.indexOf(h.v) !== -1 ? h.v : 'files';
     if (v === 'members' && !isDA()) v = 'files';
     if (v === 'recycle' && !canWriteRole()) v = 'files';
-    if (wsChanged) { renderWsChrome(); loadQuota(); }
+    if (wsChanged) { renderWsChrome(); loadQuota(); refreshCheckoutCount(); }
     var f = UUID.test(h.f || '') ? h.f : ws.root_id;
     if (f !== state.folderId) { state.page = 1; state.filter = ''; $('dms-filter').value = ''; }
     state.folderId = f;
@@ -306,6 +306,7 @@
     var heads = {
       files: [state.ws ? state.ws.department : 'Files', state.ws ? 'Folders and files of this department. Only its members can open them.' : ''],
       search: ['Search', 'Find documents across the workspaces you belong to.'],
+      mine: ['My documents', 'Files you have checked out, starred or opened recently, from all your workspaces.'],
       reviews: ['Reviews', 'Documents waiting for your decision, and the reviews you have sent.'],
       recycle: ['Recycle bin', isDA() ? 'Deleted folders and files of this workspace.' : 'Folders and files you deleted.'],
       members: ['Members', 'Who can open ' + (state.ws ? state.ws.label : 'this workspace') + ', and what they can do.'],
@@ -318,6 +319,7 @@
     if (v === 'recycle') loadBin();
     if (v === 'members') loadMembers();
     if (v === 'notifications') loadNotifs();
+    if (v === 'mine') loadMine();
     if (v === 'reviews') document.dispatchEvent(new CustomEvent('dms:view', { detail: { view: v } }));
     if (prev !== v) $('view-h').focus();
   }
@@ -766,6 +768,7 @@
 
     // actions
     var acts = el('div', { class: 'btn-row dms-doc-acts' });
+    acts.appendChild(starButton(doc, false));
     var previewable = doc.previewable && PREVIEWABLE.indexOf(ext(doc.name)) !== -1;
     if (has(p, 'PREVIEW') && previewable) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { preview(doc); } }, icon('eye'), 'Preview'));
     if (has(p, 'DOWNLOAD')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--primary btn--sm', onclick: function () { download(doc.id, doc.name); } }, icon('download'), 'Download'));
@@ -773,11 +776,11 @@
     if (!doc.locked_by && has(p, 'NEW_VERSION')) {
       acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Check out',
         title: 'Lock the file while you edit it, so nobody else adds a version',
-        onclick: function () { post('checkout', { id: doc.id }).then(function () { flash('Checked out. Others cannot add versions until you check it in.'); refreshDoc(); loadList(); }).catch(fail); } }));
+        onclick: function () { post('checkout', { id: doc.id }).then(function () { flash('Checked out. Others cannot add versions until you check it in.'); refreshDoc(); loadList(); refreshCheckoutCount(); }).catch(fail); } }));
     }
     if (doc.locked_by && (doc.locked_by_me || isDA())) {
       acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: doc.locked_by_me ? 'Check in' : 'Release check-out',
-        onclick: function () { post('checkin', { id: doc.id }).then(function () { flash('Checked in.'); refreshDoc(); loadList(); }).catch(fail); } }));
+        onclick: function () { post('checkin', { id: doc.id }).then(function () { flash('Checked in.'); refreshDoc(); loadList(); refreshCheckoutCount(); }).catch(fail); } }));
     }
     if (has(p, 'NEW_VERSION')) acts.appendChild(newVersionPicker(doc));
     if (has(p, 'RENAME')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Rename', onclick: function () { renameDoc(doc, refreshDoc); } }));
@@ -1299,6 +1302,81 @@
   });
   $('dms-drop-target').addEventListener('drop', function () { $('dms-drop-hint').hidden = true; });
   $('dms-drop-target').addEventListener('dragleave', function (e) { if (!this.contains(e.relatedTarget)) $('dms-drop-hint').hidden = true; });
+
+  /* ── my documents: checked out, starred, recent (dms/lib/mydocs.php) ── */
+  function starButton(d, small) {
+    var b = el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-star' + (small ? ' dms-icbtn' : ''), 'aria-pressed': d.starred ? 'true' : 'false',
+      title: d.starred ? 'Remove the star' : 'Star this file to find it quickly under My documents' },
+      icon('star'), small ? el('span', { class: 'sr-only', text: (d.starred ? 'Remove the star from ' : 'Star ') + d.name }) : el('span', { text: d.starred ? 'Starred' : 'Star' }));
+    b.addEventListener('click', function () {
+      b.disabled = true;
+      post('star', { id: d.id, on: d.starred ? '0' : '1' }).then(function (r) {
+        d.starred = r.starred;
+        var nb = starButton(d, small);
+        b.replaceWith(nb);
+        nb.focus();
+        flash(r.starred ? '"' + d.name + '" starred.' : 'Star removed from "' + d.name + '".');
+        if (state.view === 'mine') loadMine();
+      }).catch(function (ex) { b.disabled = false; fail(ex); });
+    });
+    return b;
+  }
+
+  function myTable(holder, docs, kind, empty) {
+    clear(holder);
+    if (!docs.length) { holder.appendChild(el('p', { class: 'dms-empty', text: empty })); return; }
+    var ACT = { view: 'Opened', preview: 'Previewed', download: 'Downloaded', view_page: 'Read (watermarked)', upload: 'Uploaded',
+                new_version: 'New version', edit_metadata: 'Edited details', rename: 'Renamed', checkout: 'Checked out',
+                checkin: 'Checked in', restore_version: 'Restored a version' };
+    var tb = el('tbody');
+    docs.forEach(function (d) {
+      var href = 'dms.php' + hashFor({ ws: d.workspace_id, f: d.folder_id, d: d.id });
+      var whenCell = kind === 'recent' ? [el('span', { text: ACT[d.last_action] || 'Opened' }), el('br'), el('span', { class: 'form__note', text: when(d.last_at) })]
+        : kind === 'checkouts' ? [el('span', { text: 'Since ' + when(d.locked_at) })]
+        : [el('span', { text: when(d.updated_at) })];
+      var acts = el('div', { class: 'row-actions' }, starButton(d, true));
+      if (kind === 'checkouts') acts.insertBefore(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Check in',
+        onclick: function () { post('checkin', { id: d.id }).then(function () { flash('"' + d.name + '" checked in.'); loadMine(); }).catch(fail); } }), acts.firstChild);
+      tb.appendChild(el('tr', null,
+        el('td', null, el('a', { href: href, class: 'dms-name' }, fileIcon(d.name),
+          el('span', null, el('span', { class: 'dms-name__file', text: d.name }), d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null,
+            d.doc_number ? el('small', { class: 'dms-docno', lang: 'en', text: d.doc_number }) : null)),
+          el('div', { class: 'dms-chips' }, expiryChip(d.days_left))),
+        el('td', null, el('span', { text: d.workspace }), el('br'), el('a', { href: 'dms.php' + hashFor({ ws: d.workspace_id, f: d.folder_id }), text: 'Folder: ' + d.folder_name })),
+        el('td', null, classBadge(d.classification, d.perms)),
+        el('td', { class: 'num' }, whenCell),
+        el('td', null, acts)));
+    });
+    var whenH = kind === 'recent' ? 'Last used' : kind === 'checkouts' ? 'Checked out' : 'Updated';
+    holder.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl dms-my-tbl' },
+      el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Document' }), el('th', { scope: 'col', text: 'Where' }),
+        el('th', { scope: 'col', text: 'Classification' }), el('th', { scope: 'col', text: whenH }), el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Actions' })))), tb)));
+  }
+
+  function loadMine() {
+    var parts = [['checkouts', 'dms-my-checkouts', 'You have no files checked out.'],
+                 ['starred', 'dms-my-starred', 'No starred files yet. Open a file and choose Star to keep it here.'],
+                 ['recent', 'dms-my-recent', 'Files you open will appear here.']];
+    return Promise.all(parts.map(function (p) {
+      return api('my_docs', { kind: p[0] }).then(function (r) {
+        myTable($(p[1]), r.documents || [], p[0], p[2]);
+        if (p[0] === 'checkouts') showCheckoutCount(r.counts);
+      }).catch(function (ex) {
+        if (ex && ex.sessionEnded) return;
+        clear($(p[1])).appendChild(el('p', { class: 'flash flash--err', text: ex.message }));
+      });
+    }));
+  }
+  function refreshCheckoutCount() {
+    api('my_docs', { kind: 'checkouts' }).then(function (r) { showCheckoutCount(r.counts); }).catch(function () {});
+  }
+  function showCheckoutCount(c) {
+    var b = $('dms-co-count');
+    if (!b || !c) return;
+    b.hidden = !c.checkouts;
+    b.textContent = c.checkouts ? String(c.checkouts) : '';
+    b.title = c.checkouts ? c.checkouts + ' checked out by you' : '';
+  }
 
   /* ── search ────────────────────────────────────────────────────── */
   function fillTypeFilter() {

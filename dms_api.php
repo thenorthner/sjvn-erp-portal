@@ -11,8 +11,8 @@ $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const DMS_GET_ACTIONS  = ['workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
-                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types'];
-const DMS_POST_ACTIONS = ['mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
+const DMS_POST_ACTIONS = ['star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -120,6 +120,7 @@ try {
             'days_left' => dms_days_left($d['expires_on'] ?? null),
             'numbered' => ($d['numbered_at'] ?? null) !== null,
             'is_dept_admin' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
+            'starred' => dms_is_starred($u, $d['id']),
         ], 'versions' => $vers]);
     }
 
@@ -131,6 +132,21 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── my documents (dms/lib/mydocs.php): recent, starred, checked out by me ── */
+    case 'my_docs': {
+        $kind = $str('kind');
+        if (!in_array($kind, DMS_MY_KINDS, true)) $kind = 'recent';
+        $docs = array_map(static function ($r) use ($utcIso) { $r['last_at'] = $utcIso($r['last_at']); return $r; }, dms_my_docs($u, $kind));
+        dms_json(['kind' => $kind, 'documents' => $docs, 'counts' => dms_my_counts($u)]);
+    }
+
+    case 'star': {
+        if (!dms_stars_available()) dms_json(['error' => 'Stars are not set up yet (sql/016_dms_my_docs.sql).'], 503);
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        $on = dms_star_set($u, $d, $str('on') !== '0');
+        dms_json(['ok' => true, 'starred' => $on]);
     }
 
     case 'view_info':

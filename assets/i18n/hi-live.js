@@ -12,6 +12,15 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* my documents (dms/lib/mydocs.php) */
+    'My documents': 'मेरे दस्तावेज़', 'Starred': 'तारांकित', 'Star': 'तारांकित करें',
+    'Remove the star': 'तारांकन हटाएँ', 'Star this file to find it quickly under My documents': 'इस फ़ाइल को तारांकित करें, ताकि यह "मेरे दस्तावेज़" में जल्दी मिले',
+    'Files you have checked out, starred or opened recently, from all your workspaces.': 'आपके सभी कार्यक्षेत्रों से वे फ़ाइलें जिन्हें आपने चेक आउट, तारांकित या हाल में खोला है।',
+    'You have no files checked out.': 'आपकी कोई फ़ाइल चेक आउट नहीं है।',
+    'No starred files yet. Open a file and choose Star to keep it here.': 'अभी कोई तारांकित फ़ाइल नहीं है। फ़ाइल खोलें और उसे यहाँ रखने के लिए "तारांकित करें" चुनें।',
+    'Files you open will appear here.': 'आप जो फ़ाइलें खोलेंगे, वे यहाँ दिखेंगी।',
+    'Last used': 'अंतिम उपयोग', 'Checked out': 'चेक आउट', 'Opened': 'खोली गई', 'Previewed': 'पूर्वावलोकन किया', 'Read (watermarked)': 'पढ़ी गई (वॉटरमार्क सहित)',
+    'Uploaded': 'अपलोड की गई', 'Edited details': 'विवरण बदला', 'Renamed': 'नाम बदला', 'Checked in': 'चेक इन की गई', 'Restored a version': 'संस्करण बहाल किया',
     /* document types, numbers and expiry (dms/lib/doctypes.php) */
     'Drawing': 'ड्रॉइंग', 'Contract': 'अनुबंध', 'Bank guarantee': 'बैंक गारंटी', 'Minutes of meeting': 'बैठक का कार्यवृत्त',
     'Letter': 'पत्र', 'Office note': 'कार्यालय टिप्पणी', 'Report': 'रिपोर्ट', 'Certificate or licence': 'प्रमाणपत्र या लाइसेंस',
@@ -601,6 +610,15 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* my documents */
+    [/^"(.+)" starred\.$/, '"$1" तारांकित की गई।'],
+    [/^Star removed from "(.+)"\.$/, '"$1" से तारांकन हटाया गया।'],
+    [/^"(.+)" checked in\.$/, '"$1" चेक इन की गई।'],
+    [/^Remove the star from (.+)$/, '$1 से तारांकन हटाएँ'],
+    [/^Star (.+)$/, '$1 को तारांकित करें'],
+    [/^Since (.+)$/, '$1 से'],
+    [/^(\d+) checked out by you$/, 'आपके द्वारा $1 चेक आउट'],
+    [/^You can star at most (\d+) files\. Remove some stars first\.$/, 'आप अधिकतम $1 फ़ाइलें तारांकित कर सकते हैं। पहले कुछ तारांकन हटाएँ।'],
     /* document types, numbers and expiry */
     [/^Expires in (\d+) days$/, '$1 दिनों में समाप्त'],
     [/^Expires within (\d+) days$/, '$1 दिनों के भीतर समाप्त'],
