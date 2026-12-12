@@ -252,6 +252,8 @@
     if (d.status === 'quarantined') out.push(el('span', { class: 'dms-chip dms-chip--bad', text: 'Blocked by antivirus' }));
     if (d.locked_by_me) out.push(el('span', { class: 'dms-chip dms-chip--lock' }, icon('lock'), 'Checked out by you'));
     else if (d.locked || d.locked_by) out.push(el('span', { class: 'dms-chip dms-chip--lock' }, icon('lock'), d.locked_by ? 'Checked out by ' + d.locked_by : 'Checked out'));
+    var x = expiryChip(d.days_left);
+    if (x) out.push(x);
     return out;
   }
 
@@ -312,7 +314,7 @@
     $('view-h').textContent = heads[v][0];
     $('view-line').textContent = heads[v][1];
     if (v !== 'files') { $('dms-new-folder').hidden = true; $('dms-upload-open').hidden = true; }
-    if (v === 'search') { renderSearchIdle(); }
+    if (v === 'search') { renderSearchIdle(); fillTypeFilter(); }
     if (v === 'recycle') loadBin();
     if (v === 'members') loadMembers();
     if (v === 'notifications') loadNotifs();
@@ -504,7 +506,8 @@
   function docRowEl(d) {
     var open = el('button', { type: 'button', class: 'dms-name', onclick: function () { openDoc(d.id); } },
       fileIcon(d.name), el('span', null, el('span', { class: 'dms-name__file', text: d.name }),
-        d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null));
+        d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null,
+        d.doc_number ? el('small', { class: 'dms-docno', lang: 'en', text: d.doc_number }) : null));
     var actions = el('div', { class: 'row-actions' });
     if (has(d.perms, 'PREVIEW') && PREVIEWABLE.indexOf(ext(d.name)) !== -1) {
       actions.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-icbtn', title: 'Preview', onclick: function () { preview(d); } },
@@ -841,56 +844,181 @@
     document.dispatchEvent(new CustomEvent('dms:doc', { detail: { doc: doc } }));
   }
 
+  /* ── document types, automatic numbers and type fields (dms/lib/doctypes.php) ── */
+  var typeCache = {};   // workspace id → promise of the types list
+  function docTypes() {
+    var ws = state.ws ? state.ws.id : '';
+    if (!typeCache[ws]) typeCache[ws] = api('doc_types', { workspace_id: ws }).then(function (r) { return r.types || []; })
+      .catch(function (e) { delete typeCache[ws]; throw e; });
+    return typeCache[ws];
+  }
+  function expiryChip(days) {
+    if (days === null || days === undefined) return null;
+    if (days < 0) return el('span', { class: 'dms-chip dms-chip--bad', text: 'Expired' });
+    if (days === 0) return el('span', { class: 'dms-chip dms-chip--bad', text: 'Expires today' });
+    if (days <= 30) return el('span', { class: 'dms-chip dms-chip--warn', text: days === 1 ? 'Expires tomorrow' : 'Expires in ' + days + ' days' });
+    return null;
+  }
+  function fieldValueText(f, v) {
+    if (v === undefined || v === null || v === '') return '—';
+    if (f.kind === 'date') return dateText(v);
+    if (f.kind === 'money') return '₹ ' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    return String(v);
+  }
+  function dateText(v) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '');
+    return m ? m[3] + '.' + m[2] + '.' + m[1] : (v || '');
+  }
+
   function metaSection(doc, editable) {
     var sec = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-meta-h' }, el('h3', { id: 'dms-meta-h', class: 'dms-sub-h', text: 'Details' }));
-    var fields = [
-      ['title', 'Title', 250, 'text'], ['doc_number', 'Document number', 80, 'text'], ['doc_type', 'Document type', 60, 'text'],
-      ['doc_date', 'Document date', 0, 'date'], ['tags', 'Tags (separate with commas)', 500, 'text']
-    ];
-    if (!editable) {
-      var dl = el('dl', { class: 'dms-meta' });
-      fields.forEach(function (f) {
-        dl.appendChild(el('dt', { text: f[1].replace(/ \(.*\)$/, '') }));
-        dl.appendChild(el('dd', { text: doc[f[0]] || '—' }));
-      });
-      sec.appendChild(dl);
-      return sec;
-    }
-    var form = el('form', { class: 'form dms-meta-form', novalidate: true });
-    fields.forEach(function (f) {
-      var id = 'dms-m-' + f[0];
-      form.appendChild(el('div', { class: 'field' }, el('label', { for: id, text: f[1] }),
-        el('input', { id: id, name: f[0], type: f[3], maxlength: f[2] || null, value: doc[f[0]] || '', autocomplete: 'off' })));
+    var holder = el('div', null, el('p', { class: 'form__note', text: 'Loading…' }));
+    sec.appendChild(holder);
+    docTypes().then(function (types) { clear(holder); holder.appendChild(editable ? metaForm(doc, types) : metaList(doc, types)); })
+      .catch(function () { clear(holder); holder.appendChild(editable ? metaForm(doc, []) : metaList(doc, [])); });
+    return sec;
+  }
+
+  function typeOf(doc, types) { return types.filter(function (t) { return t.code === doc.type_code; })[0] || null; }
+
+  function metaList(doc, types) {
+    var t = typeOf(doc, types), dl = el('dl', { class: 'dms-meta' });
+    function row(k, v, en) { dl.appendChild(el('dt', { text: k })); dl.appendChild(el('dd', en ? { lang: 'en', text: v } : { text: v })); }
+    row('Title', doc.title || '—', !!doc.title);
+    row('Document type', doc.doc_type || '—');
+    dl.appendChild(el('dt', { text: 'Document number' }));
+    dl.appendChild(el('dd', null, doc.doc_number ? el('span', { class: 'dms-docno', lang: 'en', text: doc.doc_number }) : '—'));
+    if (t) t.fields.forEach(function (f) {
+      var v = doc.type_fields ? doc.type_fields[f.key] : null;
+      dl.appendChild(el('dt', { text: f.label }));
+      dl.appendChild(el('dd', null, el('span', { lang: f.kind === 'text' ? 'en' : null, text: fieldValueText(f, v) }), f.expiry && v ? [' ', expiryChip(doc.days_left)] : null));
     });
+    if (doc.type_fields && doc.type_fields.earlier_number) row('Earlier number', doc.type_fields.earlier_number, true);
+    row('Document date', doc.doc_date ? dateText(doc.doc_date) : '—');
+    row('Tags', doc.tags || '—', !!doc.tags);
+    return dl;
+  }
+
+  function metaForm(doc, types) {
+    var form = el('form', { class: 'form dms-meta-form', novalidate: true });
+    var legacy = doc.doc_type && !doc.type_code;   // a free-text type from before the standard types
+    var canRetype = !doc.numbered || doc.is_dept_admin;
+
+    form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-title', text: 'Title' }),
+      el('input', { id: 'dms-m-title', name: 'title', type: 'text', maxlength: 250, value: doc.title || '', autocomplete: 'off' })));
+
+    // type
+    var tsel = el('select', { id: 'dms-m-type', name: 'type_code', 'aria-describedby': 'dms-m-type-hint', disabled: canRetype ? null : true });
+    if (!doc.numbered) tsel.appendChild(el('option', { value: '', text: '(No type)' }));
+    if (legacy) tsel.appendChild(el('option', { value: '=legacy', text: doc.doc_type + ' (old free-text type)', selected: true }));
+    types.forEach(function (t) { tsel.appendChild(el('option', { value: t.code, text: t.label, selected: t.code === doc.type_code ? true : null })); });
+    var thint = el('span', { class: 'form__note', id: 'dms-m-type-hint' });
+    form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-type', text: 'Document type' }), tsel, thint));
+
+    // number: given automatically for a typed document, typed in by hand otherwise
+    var numBox = el('div', { class: 'field' });
+    form.appendChild(numBox);
+    var fieldsBox = el('div', { class: 'dms-typefields' });
+    form.appendChild(fieldsBox);
+
+    form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-date', text: 'Document date' }),
+      el('input', { id: 'dms-m-date', name: 'doc_date', type: 'date', value: doc.doc_date || '' })));
+    form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-tags', text: 'Tags (separate with commas)' }),
+      el('input', { id: 'dms-m-tags', name: 'tags', type: 'text', maxlength: 500, value: doc.tags || '', autocomplete: 'off' })));
+
     var sel = el('select', { id: 'dms-m-class', name: 'classification', 'aria-describedby': 'dms-m-class-hint' });
     ['public', 'internal', 'confidential', 'restricted'].forEach(function (c) {
       sel.appendChild(el('option', { value: c, text: CLASS_LABEL[c], selected: c === doc.classification ? true : null }));
     });
     form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-class', text: 'Classification' }), sel,
       el('span', { class: 'form__note', id: 'dms-m-class-hint', text: isDA() ? 'Restricted files can be opened only by the Dept Admin; others see the details only.' : 'Only the Dept Admin can lower a classification.' })));
+
+    var current = function () { return types.filter(function (t) { return t.code === tsel.value; })[0] || null; };
+    function draw() {
+      var t = current();
+      clear(numBox); clear(fieldsBox);
+      // the hint under the type
+      if (doc.numbered && !canRetype) thint.textContent = 'This document has a number, so only the Dept Admin can change its type.';
+      else if (doc.numbered) thint.textContent = 'Changing the type keeps the number ' + doc.doc_number + '.';
+      else if (t) thint.textContent = 'When you save, this file gets the next number of its series' + (t.pattern ? ': ' + t.pattern : '.') + ' The number never changes afterwards.';
+      else thint.textContent = 'Choose a type to give this file an automatic number and its own fields.';
+      // the number
+      if (doc.numbered) {
+        numBox.appendChild(el('span', { class: 'field__label', text: 'Document number' }));
+        numBox.appendChild(el('p', { class: 'dms-docno dms-docno--big', lang: 'en', text: doc.doc_number }));
+        numBox.appendChild(el('span', { class: 'form__note', text: 'Given automatically. It cannot be changed.' }));
+      } else if (t) {
+        numBox.appendChild(el('span', { class: 'field__label', text: 'Document number' }));
+        numBox.appendChild(el('p', { class: 'form__note', text: doc.doc_number ? 'Given when you save. The number entered earlier (' + doc.doc_number + ') is kept as "Earlier number".' : 'Given when you save.' }));
+      } else {
+        numBox.appendChild(el('label', { for: 'dms-m-number', text: 'Document number (from outside, optional)' }));
+        numBox.appendChild(el('input', { id: 'dms-m-number', name: 'doc_number', type: 'text', maxlength: 80, value: doc.doc_number || '', autocomplete: 'off' }));
+      }
+      // the type's own fields
+      if (!t) return;
+      var vals = doc.type_fields || {};
+      fieldsBox.appendChild(el('p', { class: 'dms-typefields__h', text: t.label + ' details' }));
+      t.fields.forEach(function (f) {
+        var id = 'dms-tf-' + f.key, v = vals[f.key] || '', input;
+        if (f.kind === 'select') {
+          input = el('select', { id: id, name: 'f_' + f.key, 'aria-required': f.required ? 'true' : null });
+          input.appendChild(el('option', { value: '', text: f.required ? '(Choose)' : '(None)' }));
+          (f.options || []).forEach(function (o) { input.appendChild(el('option', { value: o, text: o, selected: o === v ? true : null })); });
+        } else {
+          input = el('input', { id: id, name: 'f_' + f.key, value: v, autocomplete: 'off', 'aria-required': f.required ? 'true' : null,
+            type: f.kind === 'date' ? 'date' : 'text', inputmode: f.kind === 'money' || f.kind === 'number' ? 'decimal' : null,
+            maxlength: f.kind === 'text' ? 200 : null });
+        }
+        var err = el('span', { class: 'field__error', id: id + '-err', hidden: true });
+        input.setAttribute('aria-describedby', id + '-err');
+        fieldsBox.appendChild(el('div', { class: 'field' + (f.expiry ? ' dms-typefields__expiry' : '') },
+          el('label', { for: id }, f.label, f.required ? el('abbr', { title: 'required', class: 'req', text: ' *' }) : null), input,
+          f.expiry ? el('span', { class: 'form__note', text: 'Reminders go to the owner and the Dept Admin 30 days and 7 days before this date, and when it passes.' }) : null,
+          err));
+      });
+    }
+    tsel.addEventListener('change', draw);
+    draw();
+
     var status = el('p', { class: 'form__status', role: 'status' });
     form.appendChild(el('div', { class: 'btn-row' }, el('button', { type: 'submit', class: 'btn btn--primary btn--sm', text: 'Save details' })));
     form.appendChild(status);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      var body = { id: doc.id };
-      fields.forEach(function (f) { body[f[0]] = form.elements[f[0]].value; });
-      body.classification = sel.value;
+      var t = current();
+      var body = { id: doc.id, title: form.elements.title.value, doc_date: form.elements.doc_date.value, tags: form.elements.tags.value, classification: sel.value };
+      if (tsel.value === '=legacy') { body.doc_type = doc.doc_type; body.doc_number = form.elements.doc_number ? form.elements.doc_number.value : (doc.doc_number || ''); }
+      else {
+        body.type_code = tsel.value;
+        if (form.elements.doc_number) body.doc_number = form.elements.doc_number.value;
+        body.fields = {};
+        if (t) t.fields.forEach(function (f) { body.fields[f.key] = form.elements['f_' + f.key].value; });
+      }
+      fieldsBox.querySelectorAll('.field__error').forEach(function (x) { x.hidden = true; x.textContent = ''; });
+      fieldsBox.querySelectorAll('[aria-invalid]').forEach(function (x) { x.removeAttribute('aria-invalid'); });
       var btn = form.querySelector('[type="submit"]');
       btn.disabled = true;
       status.textContent = 'Saving…';
-      post('update_meta', body).then(function () {
-        status.textContent = 'Details saved.';
-        flash('Details of "' + doc.name + '" saved.');
+      post('update_meta', body).then(function (r) {
+        status.textContent = r.new_number ? 'Details saved. Number given: ' + r.doc_number : 'Details saved.';
+        flash(r.new_number ? '"' + doc.name + '" is now ' + r.doc_number + '.' : 'Details of "' + doc.name + '" saved.');
         loadList();
-        if (sel.value !== doc.classification) refreshDoc();
+        refreshDoc();
       }).catch(function (ex) {
         if (ex && ex.sessionEnded) return;
         status.textContent = ex.message;
+        var errs = (ex.data && ex.data.fields) || {};
+        var first = null;
+        Object.keys(errs).forEach(function (k) {
+          var inp = $('dms-tf-' + k), er = $('dms-tf-' + k + '-err');
+          if (!inp || !er) return;
+          inp.setAttribute('aria-invalid', 'true'); er.textContent = errs[k]; er.hidden = false;
+          if (!first) first = inp;
+        });
+        if (first) first.focus();
       }).then(function () { btn.disabled = false; });
     });
-    sec.appendChild(form);
-    return sec;
+    return form;
   }
 
   function renderHistory(holder, events) {
@@ -1173,6 +1301,14 @@
   $('dms-drop-target').addEventListener('dragleave', function (e) { if (!this.contains(e.relatedTarget)) $('dms-drop-hint').hidden = true; });
 
   /* ── search ────────────────────────────────────────────────────── */
+  function fillTypeFilter() {
+    var s = $('dms-q-type');
+    if (!s || s.options.length > 1) return;
+    docTypes().then(function (types) {
+      if (s.options.length > 1) return;
+      types.forEach(function (t) { s.appendChild(el('option', { value: t.code, text: t.label })); });
+    }).catch(function () {});
+  }
   function renderSearchIdle() {
     var out = $('dms-search-results');
     if (!out.firstChild) out.appendChild(el('p', { class: 'form__note', text: 'Results appear here.' }));
@@ -1180,14 +1316,16 @@
   $('dms-search-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var q = $('dms-q').value.trim();
+    var ftype = $('dms-q-type').value, fexp = $('dms-q-exp').value;
     var out = clear($('dms-search-results'));
-    if (q.length < 2) { out.appendChild(el('p', { class: 'field__error', text: 'Type at least two characters.' })); $('dms-q').focus(); return; }
+    if (q.length < 2 && !ftype && !fexp) { out.appendChild(el('p', { class: 'field__error', text: 'Type at least two characters, or choose a type or an expiry filter.' })); $('dms-q').focus(); return; }
     out.appendChild(el('p', { class: 'form__note', role: 'status', text: 'Searching…' }));
     var scope = $('dms-q-scope').value === 'current' && state.ws ? state.ws.id : null;
-    api('search', { q: q, workspace_id: scope }).then(function (r) {
+    api('search', { q: q.length >= 2 ? q : '', workspace_id: scope, type: ftype, expiring: fexp }).then(function (r) {
       clear(out);
       var res = r.results || [];
-      out.appendChild(el('p', { class: 'form__note', role: 'status', text: res.length ? res.length + (res.length >= 100 ? '+ ' : ' ') + 'documents found for "' + q + '".' : 'No documents found for "' + q + '".' }));
+      var what = q.length >= 2 ? 'for "' + q + '"' : 'with these filters';
+      out.appendChild(el('p', { class: 'form__note', role: 'status', text: res.length ? res.length + (res.length >= 100 ? '+ ' : ' ') + 'documents found ' + what + '.' : 'No documents found ' + what + '.' }));
       if (!res.length) return;
       var tb = el('tbody');
       res.forEach(function (d) {
@@ -1198,13 +1336,14 @@
           el('td', null, el('a', { href: href, class: 'dms-name' }, fileIcon(d.name),
             el('span', null, el('span', { class: 'dms-name__file', text: d.name }), d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null,
               d.snippet ? el('small', { class: 'dms-name__snip', text: 'In the file: ' + d.snippet }) : null))),
-          el('td', { text: d.doc_number || '' }),
+          el('td', null, d.doc_number ? el('span', { class: 'dms-docno', lang: 'en', text: d.doc_number }) : null,
+            d.doc_type ? el('small', { class: 'dms-doctype', text: d.doc_type }) : null, expiryChip(d.days_left)),
           el('td', null, el('span', { text: d.workspace }), el('br'), el('a', { href: 'dms.php' + hashFor({ ws: wsId, f: d.folder_id }), text: 'Folder: ' + d.folder_name })),
           el('td', null, classBadge(d.classification, d.perms)),
           el('td', { class: 'num', text: when(d.updated_at) })));
       });
       out.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
-        el('caption', { class: 'sr-only', text: 'Search results for ' + q }),
+        el('caption', { class: 'sr-only', text: 'Search results ' + what }),
         el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Document' }), el('th', { scope: 'col', text: 'Number' }),
           el('th', { scope: 'col', text: 'Where' }), el('th', { scope: 'col', text: 'Classification' }), el('th', { scope: 'col', text: 'Updated' }))), tb)));
     }).catch(function (ex) { clear(out); fail(ex); });

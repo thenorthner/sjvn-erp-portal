@@ -154,7 +154,20 @@ include __DIR__ . '/partials/head.php';
           <form class="dms-search" id="dms-search-form" role="search">
             <div class="field">
               <label for="dms-q">Name, title, document number, type or tag</label>
-              <input id="dms-q" type="search" minlength="2" maxlength="100" autocomplete="off" required>
+              <input id="dms-q" type="search" maxlength="100" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="dms-q-type">Document type</label>
+              <select id="dms-q-type"><option value="">All types</option></select>
+            </div>
+            <div class="field">
+              <label for="dms-q-exp">Expiry</label>
+              <select id="dms-q-exp">
+                <option value="">Any</option>
+                <option value="30">Expires within 30 days</option>
+                <option value="90">Expires within 90 days</option>
+                <option value="expired">Already expired</option>
+              </select>
             </div>
             <div class="field">
               <label for="dms-q-scope">Look in</label>
@@ -165,7 +178,7 @@ include __DIR__ . '/partials/head.php';
             </div>
             <button class="btn btn--primary" type="submit"><?= icon('search') ?><span>Search</span></button>
           </form>
-          <p class="form__note">Type at least two characters. You see only documents you are allowed to open.</p>
+          <p class="form__note">Type at least two characters, or choose a type or an expiry filter on its own. You see only documents you are allowed to open.</p>
           <div id="dms-search-results"></div>
         </section>
       </div>

@@ -1,8 +1,43 @@
 /* Hindi for text that scripts write into the page (DMS, DMS administration, audit log, manual viewer).
    exact: whole strings. prefix: the start of a string that a script joins with a name or number. Loaded only on
    Hindi pages, before assets/i18n-live.js. Names, file names, numbers and e-mail addresses stay as they are. */
+/* labels inside messages: "Vendor or contractor", "contract", and a type label at the start of "Contract "x.pdf" …" */
+function hiLabel(a) {
+  var E = window.I18N_HI.exact;
+  return E[a] || E[a.charAt(0).toUpperCase() + a.slice(1)] || a;
+}
+function hiLead(a) {
+  var E = window.I18N_HI.exact, m = /^([A-Z][A-Za-z ]+?) (".*)$/.exec(a);
+  return m && E[m[1]] ? E[m[1]] + ' ' + m[2] : a;
+}
 window.I18N_HI = {
   exact: {
+    /* document types, numbers and expiry (dms/lib/doctypes.php) */
+    'Drawing': 'ड्रॉइंग', 'Contract': 'अनुबंध', 'Bank guarantee': 'बैंक गारंटी', 'Minutes of meeting': 'बैठक का कार्यवृत्त',
+    'Letter': 'पत्र', 'Office note': 'कार्यालय टिप्पणी', 'Report': 'रिपोर्ट', 'Certificate or licence': 'प्रमाणपत्र या लाइसेंस',
+    'Revision': 'संशोधन', 'Sheet number': 'शीट संख्या', 'Discipline': 'विधा', 'Drawing status': 'ड्रॉइंग की स्थिति',
+    'Civil': 'सिविल', 'Electrical': 'विद्युत', 'Mechanical': 'यांत्रिक', 'Hydro-mechanical': 'हाइड्रो-मैकेनिकल', 'Instrumentation': 'इंस्ट्रुमेंटेशन', 'Other': 'अन्य',
+    'For approval': 'अनुमोदन हेतु', 'Approved for construction': 'निर्माण हेतु अनुमोदित', 'As built': 'निर्मित अनुसार', 'Superseded': 'अधिक्रमित',
+    'Vendor or contractor': 'विक्रेता या ठेकेदार', 'Contract or LoA reference': 'अनुबंध या LoA संदर्भ', 'Contract value (₹)': 'अनुबंध मूल्य (₹)',
+    'Start date': 'आरंभ तिथि', 'End date': 'समाप्ति तिथि',
+    'Guarantee number': 'गारंटी संख्या', 'Issuing bank': 'जारीकर्ता बैंक', 'Amount (₹)': 'राशि (₹)', 'Against contract': 'किस अनुबंध के लिए',
+    'Valid until': 'वैध तिथि तक', 'Claim period ends': 'दावा अवधि समाप्ति',
+    'Meeting date': 'बैठक की तिथि', 'Chaired by': 'अध्यक्षता', 'Venue': 'स्थान',
+    'Incoming or outgoing': 'आवक या जावक', 'Incoming': 'आवक', 'Outgoing': 'जावक', 'Their reference number': 'उनकी संदर्भ संख्या', 'From or to': 'प्रेषक या प्राप्तकर्ता',
+    'File number': 'फ़ाइल संख्या', 'Subject': 'विषय', 'Period covered': 'अवधि', 'Prepared by': 'तैयारकर्ता',
+    'Issued by': 'जारीकर्ता', 'Certificate number': 'प्रमाणपत्र संख्या',
+    '(No type)': '(कोई प्रकार नहीं)', '(Choose)': '(चुनें)', '(None)': '(कोई नहीं)', 'required': 'आवश्यक',
+    'Tags': 'टैग', 'Earlier number': 'पहले की संख्या', 'Document number (from outside, optional)': 'दस्तावेज़ संख्या (बाहर से, वैकल्पिक)',
+    'Given when you save.': 'सहेजने पर दी जाएगी।', 'Given automatically. It cannot be changed.': 'स्वतः दी गई। इसे बदला नहीं जा सकता।',
+    'Choose a type to give this file an automatic number and its own fields.': 'इस फ़ाइल को स्वतः संख्या और उसके अपने फ़ील्ड देने के लिए प्रकार चुनें।',
+    'This document has a number, so only the Dept Admin can change its type.': 'इस दस्तावेज़ की संख्या दी जा चुकी है, इसलिए केवल डिपार्टमेंट एडमिन इसका प्रकार बदल सकते हैं।',
+    'Reminders go to the owner and the Dept Admin 30 days and 7 days before this date, and when it passes.': 'इस तिथि से 30 दिन और 7 दिन पहले, और तिथि बीतने पर, स्वामी और डिपार्टमेंट एडमिन को अनुस्मारक भेजे जाते हैं।',
+    'Expired': 'समाप्त', 'Expires today': 'आज समाप्त', 'Expires tomorrow': 'कल समाप्त',
+    'All types': 'सभी प्रकार', 'Expiry': 'समाप्ति', 'Any': 'कोई भी', 'Already expired': 'पहले ही समाप्त',
+    'Type at least two characters, or choose a type or an expiry filter.': 'कम से कम दो अक्षर लिखें, या प्रकार या समाप्ति फ़िल्टर चुनें।',
+    'Choose a document type from the list.': 'सूची से दस्तावेज़ का प्रकार चुनें।',
+    'The end date is before the start date.': 'समाप्ति तिथि आरंभ तिथि से पहले है।',
+    'The claim period cannot end before the guarantee does.': 'दावा अवधि गारंटी से पहले समाप्त नहीं हो सकती।',
     '(Choose a department)': '(विभाग चुनें)',
     '(Choose a project)': '(परियोजना चुनें)',
     'A file with this name is already in the folder. Upload it as a new version of that file, or skip it.': 'इस नाम की फ़ाइल फ़ोल्डर में पहले से है। इसे उस फ़ाइल के नए संस्करण के रूप में अपलोड करें, या छोड़ दें।',
@@ -566,6 +601,30 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* document types, numbers and expiry */
+    [/^Expires in (\d+) days$/, '$1 दिनों में समाप्त'],
+    [/^Expires within (\d+) days$/, '$1 दिनों के भीतर समाप्त'],
+    [/^(.+) details$/, function (m, a) { return hiLabel(a) + ' का विवरण'; }],
+    [/^When you save, this file gets the next number of its series: (.+) The number never changes afterwards\.$/, 'सहेजने पर इस फ़ाइल को इसकी शृंखला की अगली संख्या मिलेगी: $1 इसके बाद संख्या कभी नहीं बदलती।'],
+    [/^When you save, this file gets the next number of its series\. The number never changes afterwards\.$/, 'सहेजने पर इस फ़ाइल को इसकी शृंखला की अगली संख्या मिलेगी। इसके बाद संख्या कभी नहीं बदलती।'],
+    [/^Changing the type keeps the number (.+)\.$/, 'प्रकार बदलने पर भी संख्या $1 वही रहेगी।'],
+    [/^Given when you save\. The number entered earlier \((.+)\) is kept as "Earlier number"\.$/, 'सहेजने पर दी जाएगी। पहले दर्ज संख्या ($1) "पहले की संख्या" के रूप में रखी जाएगी।'],
+    [/^Details saved\. Number given: (.+)$/, 'विवरण सहेजा गया। दी गई संख्या: $1'],
+    [/^"(.+)" is now (.+)\.$/, '"$1" की संख्या अब $2 है।'],
+    [/^(.+) \(old free-text type\)$/, '$1 (पुराना मुक्त-पाठ प्रकार)'],
+    [/^(\d+)\+? documents found with these filters\.$/, 'इन फ़िल्टरों से $1 दस्तावेज़ मिले।'],
+    [/^No documents found with these filters\.$/, 'इन फ़िल्टरों से कोई दस्तावेज़ नहीं मिला।'],
+    [/^Search results with these filters$/, 'इन फ़िल्टरों के खोज परिणाम'],
+    [/^(.+) is required for a (.+)\.$/, function (m, a, b) { return hiLabel(b) + ' के लिए ' + hiLabel(a) + ' आवश्यक है।'; }],
+    [/^(.+) is not a valid date\.$/, function (m, a) { return hiLabel(a) + ' मान्य तिथि नहीं है।'; }],
+    [/^(.+) must be an amount in rupees, for example 1250000\.50\.$/, function (m, a) { return hiLabel(a) + ' रुपये में राशि होनी चाहिए, जैसे 1250000.50।'; }],
+    [/^(.+) must be a number\.$/, function (m, a) { return hiLabel(a) + ' एक संख्या होनी चाहिए।'; }],
+    [/^Choose one of the listed values for (.+)\.$/, function (m, a) { return hiLabel(a) + ' के लिए सूची में से एक मान चुनें।'; }],
+    [/^This document has the number (.+), so it must keep a type\.$/, 'इस दस्तावेज़ की संख्या $1 है, इसलिए इसका कोई प्रकार होना चाहिए।'],
+    [/^This document already has the number (.+)\. Only the Dept Admin can change its type; the number stays\.$/, 'इस दस्तावेज़ की संख्या $1 पहले से है। केवल डिपार्टमेंट एडमिन इसका प्रकार बदल सकते हैं; संख्या वही रहेगी।'],
+    [/^(.+) expires on (\d{2}\.\d{2}\.\d{4}), in (\d+) days?\.$/, function (m, a, d, n) { return hiLead(a) + ' ' + d + ' को, ' + n + ' दिन में समाप्त होगा।'; }],
+    [/^(.+) expires today \((\d{2}\.\d{2}\.\d{4})\)\.$/, function (m, a, d) { return hiLead(a) + ' आज (' + d + ') समाप्त हो रहा है।'; }],
+    [/^(.+) expired on (\d{2}\.\d{2}\.\d{4}), (\d+) days? ago\.$/, function (m, a, d, n) { return hiLead(a) + ' ' + d + ' को समाप्त हो गया, ' + n + ' दिन पहले।'; }],
     /* review and approval */
     [/^(\d+) of (\d+) approved$/, '$2 में से $1 स्वीकृत'],
     [/^(\d+) of (\d+) approved · waiting for (.+)$/, '$2 में से $1 स्वीकृत · $3 की प्रतीक्षा'],

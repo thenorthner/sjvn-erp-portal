@@ -1053,6 +1053,130 @@ test(22, 'Review: a new version outdates it, reassign, parallel reject, withdraw
     expect(rvpost('fin_con', 'withdraw', ['id' => $rid, 'reason' => 'Reviewer lost access']), 200, 'sender withdraws it');
 });
 
+/* ══ 23–24. document types, automatic numbers, type fields, expiry (dms/lib/doctypes.php) ═════════════ */
+$TF = $fx(post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Types-$RUN"]), 'types folder')['id'];
+$TD1 = $fx(upload('fin_con', $TF, "Drawing-A-$RUN.pdf", pdf("drawing a $RUN")), 'typed doc 1')['document_id'];
+$TD2 = $fx(upload('fin_con', $TF, "Drawing-B-$RUN.pdf", pdf("drawing b $RUN")), 'typed doc 2')['document_id'];
+$TC  = $fx(upload('fin_con', $TF, "Contract-$RUN.pdf", pdf("contract $RUN")), 'contract doc')['document_id'];
+$PCODE = (string) q1('SELECT p.code FROM dms_workspaces w JOIN dms_projects p ON p.id = w.project_id WHERE w.id = ?', [$WS_FIN]);
+$meta = static fn(string $id, array $extra = []): array => ['id' => $id, 'title' => '', 'doc_date' => '', 'tags' => '', 'classification' => 'internal'] + $extra;
+
+test(23, 'Doc types: automatic numbers in sequence, never changed, required fields, Dept Admin retype, old clients', function () use ($TD1, $TD2, $TC, $WS_FIN, $PCODE, $meta, $AUD0) {
+    $year = (int) (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y');
+    $types = api('fin_con', 'doc_types', ['workspace_id' => $WS_FIN]);
+    expect($types, 200, 'types list');
+    $drg = array_values(array_filter($types['json']['types'] ?? [], static fn($t) => $t['code'] === 'DRG'))[0] ?? null;
+    check($drg !== null && $drg['pattern'] === "SJVN/$PCODE/FIN/DRG/$year/####", 'pattern shows the series', $drg);
+    $ot = api('outsider', 'doc_types', ['workspace_id' => $WS_FIN])['json']['types'] ?? [];
+    check($ot && array_key_exists('pattern', $ot[0]) && $ot[0]['pattern'] === null, 'outsider gets no pattern for a workspace not theirs', $ot[0] ?? null);
+
+    // required field missing → 422 naming the field, nothing numbered
+    $r = post('fin_con', 'update_meta', $meta($TD1, ['type_code' => 'DRG', 'fields' => ['sheet_no' => '3']]));
+    expect($r, 422, 'drawing without its revision');
+    check(isset($r['json']['fields']['revision']), 'error names the revision field', $r);
+    check(q1('SELECT numbered_at FROM dms_documents WHERE id = ?', [$TD1]) === null, 'no number given on a refused save');
+    expect(post('fin_con', 'update_meta', $meta($TD1, ['type_code' => 'XYZ'])), 422, 'unknown type code');
+    expect(post('fin_con', 'update_meta', $meta($TD1, ['type_code' => 'DRG', 'fields' => ['revision' => 'R0', 'discipline' => 'Astrology']])), 422, 'select value not in the list');
+
+    // first number, then the next one, then a hand-typed number is ignored
+    $r1 = post('fin_con', 'update_meta', $meta($TD1, ['type_code' => 'DRG', 'doc_number' => 'HAND-1', 'fields' => ['revision' => 'R0', 'sheet_no' => '1 of 4', 'discipline' => 'Civil']]));
+    expect($r1, 200, 'drawing typed');
+    $n1 = $r1['json']['doc_number'] ?? '';
+    check(preg_match('#^SJVN/' . preg_quote($PCODE, '#') . "/FIN/DRG/$year/(\\d{4})$#", $n1, $m1) === 1 && ($r1['json']['new_number'] ?? false) === true, 'number in the SJVN format', $r1);
+    $r2 = post('fin_con', 'update_meta', $meta($TD2, ['type_code' => 'DRG', 'fields' => ['revision' => 'R1']]));
+    $n2 = $r2['json']['doc_number'] ?? '';
+    check(preg_match('#/(\d{4})$#', $n2, $m2) === 1 && (int) $m2[1] === (int) ($m1[1] ?? -9) + 1, 'second drawing gets the next number', [$n1, $n2]);
+    $again = post('fin_con', 'update_meta', $meta($TD1, ['type_code' => 'DRG', 'doc_number' => 'CHANGED', 'fields' => ['revision' => 'R1']]));
+    expect($again, 200, 're-save with a new revision');
+    check(q1('SELECT doc_number FROM dms_documents WHERE id = ?', [$TD1]) === $n1 && ($again['json']['new_number'] ?? true) === false, 'number unchanged by re-save and by a typed number');
+    $f = json_decode((string) q1('SELECT type_fields FROM dms_documents WHERE id = ?', [$TD1]), true);
+    check(($f['revision'] ?? '') === 'R1' && !isset($f['discipline']), 'fields replaced by what was sent', $f);
+
+    // the number is unique in the database even if someone bypasses the counter
+    $dup = false;
+    try { q("UPDATE dms_documents SET numbered_at = UTC_TIMESTAMP(), doc_number = ? WHERE id = ?", [$n1, $TC]); } catch (Throwable $e) { $dup = true; }
+    check($dup, 'database refuses a second document with the same given number');
+
+    // type changes on a numbered document
+    $r = post('fin_con', 'update_meta', $meta($TD1, ['type_code' => 'RPT']));
+    expect($r, 403, 'contributor changes the type of a numbered document');
+    expect(post('fin_con', 'update_meta', $meta($TD1, ['type_code' => ''])), 409, 'numbered document cannot lose its type');
+    $r = post('fin_da', 'update_meta', $meta($TD1, ['type_code' => 'RPT', 'fields' => ['period' => 'Q3']]));
+    expect($r, 200, 'Dept Admin corrects the type');
+    check(q1('SELECT doc_number FROM dms_documents WHERE id = ?', [$TD1]) === $n1 && q1('SELECT doc_type FROM dms_documents WHERE id = ?', [$TD1]) === 'Report', 'type changed, number kept');
+
+    // a client that does not know about types (no type_code) keeps the old free-text behaviour
+    expect(post('fin_con', 'update_meta', $meta($TC, ['doc_number' => 'EXT/77', 'doc_type' => 'Misc paper'])), 200, 'old-style save');
+    check(q1('SELECT doc_number FROM dms_documents WHERE id = ?', [$TC]) === 'EXT/77' && q1('SELECT numbered_at FROM dms_documents WHERE id = ?', [$TC]) === null, 'free text kept, nothing numbered');
+    // typing it later keeps the outside number as "earlier number"
+    $r = post('fin_con', 'update_meta', $meta($TC, ['type_code' => 'CON', 'fields' => ['vendor' => 'Acme Hydro Pvt Ltd', 'contract_value' => '12,50,000.50', 'start_date' => '2026-01-01', 'end_date' => '2025-12-31']]));
+    expect($r, 422, 'contract that ends before it starts');
+    check(isset($r['json']['fields']['end_date']), 'error on the end date', $r);
+    expect(post('fin_con', 'update_meta', $meta($TC, ['type_code' => 'CON', 'fields' => ['vendor' => 'Acme', 'contract_value' => 'lots']])), 422, 'money that is not a number');
+    $r = post('fin_con', 'update_meta', $meta($TC, ['type_code' => 'CON', 'fields' => ['vendor' => 'Acme Hydro Pvt Ltd', 'contract_value' => '12,50,000.50', 'start_date' => '2026-01-01', 'end_date' => '2030-03-31']]));
+    expect($r, 200, 'contract typed');
+    $f = json_decode((string) q1('SELECT type_fields FROM dms_documents WHERE id = ?', [$TC]), true);
+    check(($f['earlier_number'] ?? '') === 'EXT/77' && ($f['contract_value'] ?? '') === '1250000.50', 'earlier number kept, amount normalised', $f);
+    check(q1('SELECT expires_on FROM dms_documents WHERE id = ?', [$TC]) === '2030-03-31', 'end date copied to expires_on');
+
+    $d = api('fin_view', 'doc', ['id' => $TC])['json']['document'] ?? [];
+    check(($d['type_code'] ?? '') === 'CON' && ($d['numbered'] ?? false) === true && ($d['type_fields']['vendor'] ?? '') === 'Acme Hydro Pvt Ltd' && is_int($d['days_left'] ?? null), 'doc API returns type, fields and days left', $d);
+    $r = post('fin_view', 'update_meta', $meta($TC, ['type_code' => 'CON', 'fields' => ['vendor' => 'X']]));
+    check(in_array($r['status'], [403, 404], true) && json_decode((string) q1('SELECT type_fields FROM dms_documents WHERE id = ?', [$TC]), true)['vendor'] === 'Acme Hydro Pvt Ltd', 'viewer cannot edit fields', $r);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'doc_number' AND object_id IN (?, ?, ?)", [$AUD0, $TD1, $TD2, $TC]) === 3, 'each number given is audited once');
+});
+
+test(24, 'Doc types: type and expiry filters (permission-filtered) and expiry reminders told once per step', function () use ($TD1, $TC, $TF, $WS_FIN, $WS_HR, $USERS, $meta, $ROOT) {
+    $today = new DateTimeImmutable('today', new DateTimeZone('Asia/Kolkata'));
+    $soon = $today->modify('+20 days')->format('Y-m-d');
+    expect(post('fin_con', 'update_meta', $meta($TC, ['type_code' => 'CON', 'fields' => ['vendor' => 'Acme Hydro Pvt Ltd', 'end_date' => $soon]])), 200, 'contract ends in 20 days');
+
+    $ids = static fn(array $r): array => array_column($r['json']['results'] ?? [], 'id');
+    $r = api('fin_view', 'search', ['q' => '', 'type' => 'CON']);
+    expect($r, 200, 'filter by type with no words');
+    check(in_array($TC, $ids($r), true) && !in_array($TD1, $ids($r), true), 'only contracts', $ids($r));
+    check(in_array($TC, $ids(api('fin_view', 'search', ['q' => '', 'expiring' => '30'])), true), 'expiring within 30 days finds it');
+    check(!in_array($TC, $ids(api('fin_view', 'search', ['q' => '', 'expiring' => 'expired'])), true), 'not in "already expired"');
+    check(in_array($TC, $ids(api('fin_view', 'search', ['q' => 'acme', 'type' => 'CON'])), true) || in_array($TC, $ids(api('fin_view', 'search', ['q' => 'Contract', 'type' => 'CON'])), true), 'words and filter together');
+    check(!in_array($TC, $ids(api('fin_view', 'search', ['q' => 'Contract', 'type' => 'DRG'])), true), 'words with another type exclude it');
+    check(!in_array($TC, $ids(api('hr_mem', 'search', ['q' => '', 'type' => 'CON'])), true), 'HR member never sees Finance contracts through the filter');
+    expect(api('fin_view', 'search', ['q' => '']), 200, 'no words and no filter');
+    check((api('fin_view', 'search', ['q' => ''])['json']['results'] ?? [1]) === [], 'returns nothing');
+    $list = api('fin_view', 'list', ['folder_id' => $TF]);
+    $row = array_values(array_filter($list['json']['documents'] ?? [], static fn($x) => $x['id'] === $TC))[0] ?? [];
+    check(($row['days_left'] ?? null) === 20 && ($row['doc_number'] ?? '') !== '', 'folder list shows days left and the number', $row);
+
+    // reminders
+    $cli = static function (array $args) use ($ROOT): array {
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$ROOT/dms/cli/expiry_reminders.php") . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
+        return [$code, implode("\n", $out)];
+    };
+    $n = static fn(string $k): int => (int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'expiry'", [$USERS[$k]]);
+    [$code, $out] = $cli(['--dry-run', "--workspace=$WS_FIN"]);
+    check($code === 0 && str_contains($out, 'in 20 days') && $n('fin_con') === 0, 'dry run prints and sends nothing', $out);
+    [$code] = $cli(['--quiet', "--workspace=$WS_FIN"]);
+    check($code === 0 && $n('fin_con') === 1 && $n('fin_da') === 1, 'owner and Dept Admin told at the 30-day step');
+    check($n('fin_view') === 0 && $n('hr_mem') === 0, 'nobody else told');
+    $cli(['--quiet', "--workspace=$WS_FIN"]);
+    check($n('fin_con') === 1, 'second run the same day tells nothing new');
+    // the date moves into the 7-day window → told again; past → expired
+    q('UPDATE dms_documents SET expires_on = ? WHERE id = ?', [$today->modify('+5 days')->format('Y-m-d'), $TC]);
+    $cli(['--quiet', "--workspace=$WS_FIN"]);
+    check($n('fin_con') === 2, '7-day step told for the new date');
+    q('UPDATE dms_documents SET expires_on = ? WHERE id = ?', [$today->modify('-1 day')->format('Y-m-d'), $TC]);
+    $cli(['--quiet', "--workspace=$WS_FIN"]);
+    $msg = (string) q1("SELECT message FROM dms_notifications WHERE user_id = ? AND kind = 'expiry' ORDER BY id DESC LIMIT 1", [$USERS['fin_con']]);
+    check($n('fin_con') === 3 && str_contains($msg, 'expired on') && str_contains($msg, '1 day ago'), 'expired step told', $msg);
+    check(in_array($TC, $ids(api('fin_view', 'search', ['q' => '', 'expiring' => 'expired'])), true), 'now under "already expired"');
+    // the recycle bin is skipped
+    expect(post('fin_con', 'delete_doc', ['id' => $TC]), 200, 'contract to the recycle bin');
+    q('UPDATE dms_documents SET expires_on = ? WHERE id = ?', [$today->modify('+3 days')->format('Y-m-d'), $TC]);
+    $cli(['--quiet', "--workspace=$WS_FIN"]);
+    check($n('fin_con') === 3, 'no reminder for a deleted file');
+    [$code] = $cli(['--workspace=nope']);
+    check($code === 2, 'bad --workspace refused');
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

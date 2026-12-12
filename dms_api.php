@@ -11,7 +11,7 @@ $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const DMS_GET_ACTIONS  = ['workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
-                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page'];
+                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types'];
 const DMS_POST_ACTIONS = ['mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
@@ -114,7 +114,23 @@ try {
             'retention_until' => dms_retention_until($d),
             'can_hold' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
             'view_pages' => dms_view_pages_ok($u, $d, dms_folder_perms($u, dms_fetch_folder($d['folder_id']))),
+            'type_code' => (dms_doc_type_for_label($d['doc_type']) ?? [])['code'] ?? null,
+            'type_fields' => dms_doc_types_available() ? (object) dms_type_fields_of($d) : (object) [],
+            'expires_on' => $d['expires_on'] ?? null,
+            'days_left' => dms_days_left($d['expires_on'] ?? null),
+            'numbered' => ($d['numbered_at'] ?? null) !== null,
+            'is_dept_admin' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
         ], 'versions' => $vers]);
+    }
+
+    /* ── the standard document types, their fields, and what the next number of each series looks like ── */
+    case 'doc_types': {
+        $ws = $str('workspace_id');
+        $mine = array_column(dms_content_workspaces($u), 'id');
+        $w = dms_is_uuid($ws) && in_array($ws, $mine, true) ? dms_workspace($ws) : null;
+        $out = [];
+        foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
+        dms_json(['types' => $out]);
     }
 
     case 'view_info':
@@ -160,8 +176,13 @@ try {
 
     case 'search': {
         $ws = $str('workspace_id');
-        $res = dms_search($u, mb_substr($str('q'), 0, 100), dms_is_uuid($ws) ? $ws : null);
-        dms_audit('search', null, null, dms_is_uuid($ws) ? $ws : null, 'success', 'q=' . mb_substr($str('q'), 0, 100) . ' hits=' . count($res));
+        $type = $str('type');
+        $exp = $str('expiring');
+        $filters = ['type' => isset(dms_doc_types()[$type]) ? $type : null,
+                    'expiring' => dms_doc_types_available() && in_array($exp, ['30', '90', 'expired'], true) ? $exp : null];
+        $res = dms_search($u, mb_substr($str('q'), 0, 100), dms_is_uuid($ws) ? $ws : null, $filters);
+        dms_audit('search', null, null, dms_is_uuid($ws) ? $ws : null, 'success', 'q=' . mb_substr($str('q'), 0, 100)
+                  . ($filters['type'] ? ' type=' . $filters['type'] : '') . ($filters['expiring'] ? ' expiring=' . $filters['expiring'] : '') . ' hits=' . count($res));
         dms_json(['results' => $res]);
     }
 
@@ -705,6 +726,7 @@ try {
     /* ── documents ──────────────────────────────────────────────── */
     case 'update_meta': {
         $d = dms_doc_for($u, $str('id'), DMS_P_EDIT_METADATA);
+        $isDA  = dms_ws_role($u, $d['workspace_id']) === 'dept_admin';
         $title = mb_substr(trim($str('title')), 0, 250) ?: null;
         $num   = mb_substr(trim($str('doc_number')), 0, 80) ?: null;
         $type  = mb_substr(trim($str('doc_type')), 0, 60) ?: null;
@@ -715,25 +737,95 @@ try {
         if (!in_array($cls, ['public', 'internal', 'confidential', 'restricted'], true)) $cls = $d['classification'];
         // lowering a classification is a Dept Admin decision
         $rank = ['public' => 0, 'internal' => 1, 'confidential' => 2, 'restricted' => 3];
-        if ($rank[$cls] < $rank[$d['classification']] && dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') {
+        if ($rank[$cls] < $rank[$d['classification']] && !$isDA) {
             dms_json(['error' => 'Only the Dept Admin can lower a classification.'], 403);
+        }
+
+        /* document types (dms/lib/doctypes.php). A client that sends type_code uses the standard types; one that does
+           not (older scripts, bulk tools) keeps the free-text doc_type and doc_number exactly as before. */
+        $typed = dms_doc_types_available() && array_key_exists('type_code', $in);
+        $numbered = dms_doc_types_available() && $d['numbered_at'] !== null;
+        $fields = dms_doc_types_available() ? dms_type_fields_of($d) : [];
+        $expires = $d['expires_on'] ?? null;
+        $giveNumber = null;
+        if ($numbered) $num = $d['doc_number'];          // a given number never changes
+        if ($typed) {
+            $code = $str('type_code');
+            $types = dms_doc_types();
+            $t = $code === '' ? null : ($types[$code] ?? null);
+            if ($code !== '' && !$t) dms_json(['error' => 'Choose a document type from the list.'], 422);
+            $oldType = dms_doc_type_for_label($d['doc_type']);
+            if ($numbered && !$t) dms_json(['error' => 'This document has the number ' . $d['doc_number'] . ', so it must keep a type.'], 409);
+            if ($numbered && $t && (!$oldType || $oldType['code'] !== $t['code']) && !$isDA) {
+                dms_json(['error' => 'This document already has the number ' . $d['doc_number'] . '. Only the Dept Admin can change its type; the number stays.'], 403);
+            }
+            $posted = $in['fields'] ?? [];
+            if (!is_array($posted)) $posted = [];
+            if ($t) {
+                [$fields, $expires, $errs] = dms_type_fields_clean($t, $posted);
+                if ($errs) dms_json(['error' => reset($errs), 'fields' => $errs], 422);
+                $type = $t['label'];
+                if (!$numbered) {
+                    if ($d['doc_number'] !== null && $d['doc_number'] !== '') $fields['earlier_number'] = mb_substr($d['doc_number'], 0, 80);
+                    $giveNumber = $t['code'];
+                }
+            } else {
+                // no standard type: a free-text number may still be recorded (a number from outside, for example)
+                $fields = [];
+                $expires = null;
+                $type = ($d['doc_type'] !== null && !dms_doc_type_for_label($d['doc_type'])) ? $d['doc_type'] : null;   // keep an old free-text type
+            }
         }
         // type and date decide retention: while a file is held or under retention only the Dept Admin may change them
         $retNow = dms_delete_block($d) !== null;
-        if ($retNow && (mb_strtolower((string) $type) !== mb_strtolower((string) $d['doc_type']) || $date !== $d['doc_date'])
-            && dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') {
+        if ($retNow && (mb_strtolower((string) $type) !== mb_strtolower((string) $d['doc_type']) || $date !== $d['doc_date']) && !$isDA) {
             dms_json(['error' => 'This file is under legal hold or a retention rule: only the Dept Admin can change its type or date.'], 403);
         }
-        $st = $conn->prepare('UPDATE dms_documents SET title = ?, doc_number = ?, doc_type = ?, tags = ?, doc_date = ?, classification = ? WHERE id = ?');
-        $st->bind_param('sssssss', $title, $num, $type, $tags, $date, $cls, $d['id']);
-        $st->execute();
+
+        $conn->begin_transaction();
+        try {
+            $numberedAt = $d['numbered_at'] ?? null;
+            if ($giveNumber !== null) {
+                // re-read under lock: two people saving the same file at once must not both number it
+                $st = $conn->prepare('SELECT numbered_at, doc_number FROM dms_documents WHERE id = ? FOR UPDATE');
+                $st->bind_param('s', $d['id']);
+                $st->execute();
+                $now = $st->get_result()->fetch_assoc();
+                if ($now['numbered_at'] !== null) {
+                    $num = $now['doc_number'];
+                    $numberedAt = $now['numbered_at'];
+                    $giveNumber = null;
+                } else {
+                    $num = dms_next_number(dms_workspace($d['workspace_id']), $giveNumber);
+                    $numberedAt = gmdate('Y-m-d H:i:s');
+                }
+            }
+            if (dms_doc_types_available()) {
+                $fj = $fields ? json_encode($fields, JSON_UNESCAPED_UNICODE) : null;
+                $st = $conn->prepare('UPDATE dms_documents SET title = ?, doc_number = ?, doc_type = ?, tags = ?, doc_date = ?, classification = ?,
+                                             type_fields = ?, expires_on = ?, numbered_at = ? WHERE id = ?');
+                $st->bind_param('ssssssssss', $title, $num, $type, $tags, $date, $cls, $fj, $expires, $numberedAt, $d['id']);
+            } else {
+                $st = $conn->prepare('UPDATE dms_documents SET title = ?, doc_number = ?, doc_type = ?, tags = ?, doc_date = ?, classification = ? WHERE id = ?');
+                $st->bind_param('sssssss', $title, $num, $type, $tags, $date, $cls, $d['id']);
+            }
+            $st->execute();
+            $conn->commit();
+        } catch (Throwable $e) {
+            $conn->rollback();
+            throw $e;
+        }
         if (in_array($cls, ['confidential', 'restricted'], true) && dms_text_index_available()) {
             $st = $conn->prepare('DELETE FROM dms_doc_text WHERE document_id = ?');   // never keep plain text of a confidential file
             $st->bind_param('s', $d['id']);
             $st->execute();
         }
-        dms_audit('edit_metadata', 'document', $d['id'], $d['workspace_id'], 'success', $cls !== $d['classification'] ? "classification {$d['classification']} → $cls" : null);
-        dms_json(['ok' => true]);
+        $note = [];
+        if ($cls !== $d['classification']) $note[] = "classification {$d['classification']} → $cls";
+        if ((string) $type !== (string) $d['doc_type']) $note[] = 'type ' . ($d['doc_type'] ?? '—') . ' → ' . ($type ?? '—');
+        dms_audit('edit_metadata', 'document', $d['id'], $d['workspace_id'], 'success', $note ? implode('; ', $note) : null);
+        if ($giveNumber !== null) dms_audit('doc_number', 'document', $d['id'], $d['workspace_id'], 'success', 'number ' . $num . ' given (type ' . $giveNumber . ')');
+        dms_json(['ok' => true, 'doc_number' => $num, 'numbered' => $numberedAt !== null, 'new_number' => $giveNumber !== null]);
     }
 
     case 'rename_doc': {

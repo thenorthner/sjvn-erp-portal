@@ -160,6 +160,16 @@
 .page-dms .dms-chip--bad { color: var(--d-err); background: var(--d-err-soft); box-shadow: inset 0 0 0 1px rgb(163 48 43 / .2); }
 .page-dms .dms-chip--ok { color: var(--d-ok); background: var(--d-ok-soft); box-shadow: inset 0 0 0 1px rgb(44 106 76 / .2); }
 .page-dms .dms-chip--lock { color: var(--d-accent); background: var(--d-accent-soft); box-shadow: inset 0 0 0 1px rgb(29 58 124 / .12); }
+.page-dms .dms-chip--warn { color: #7a4a00; background: #fff4d6; box-shadow: inset 0 0 0 1px rgb(199 134 28 / .35); }
+/* document numbers (dms/lib/doctypes.php) */
+.page-dms .dms-docno { display: block; margin-top: 2px; font: 500 12px/16px var(--d-mono); color: var(--d-ink-2); letter-spacing: 0; overflow-wrap: anywhere; }
+.page-dms .dms-doctype { display: block; margin: 2px 0 4px; font: 400 13px/18px var(--d-sans); color: var(--d-ink-3); }
+.page-dms .dms-docno--big { margin: 2px 0 0; font-size: 14px; line-height: 20px; color: var(--d-ink); }
+.page-dms .dms-typefields { display: grid; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--d-sunk); box-shadow: inset 0 0 0 1px var(--d-line); }
+.page-dms .dms-typefields:empty { display: none; }
+.page-dms .dms-typefields__h { margin: 0; font: 600 13px/18px var(--d-sans); color: var(--d-ink-2); }
+.page-dms .dms-typefields .req { text-decoration: none; color: var(--d-err); }
+.page-dms .dms-search { flex-wrap: wrap; }
 
 /* row "More" menu (details/summary) */
 .page-dms .dms-menu { position: relative; }

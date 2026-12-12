@@ -29,6 +29,7 @@ Source files referred to (paths are relative to the project root):
 | `dms/cli/setup.php` | One-time setup from a terminal (`--new-key`, `--keys-only`; see 11.1) |
 | `dms/cli/purge.php`, `rescan.php`, `verify_audit.php`, `erp_sync.php` | Scheduled jobs (CLI only; see 11.3). `purge.php` also reaps stale quota reservations and can reconcile quota counters |
 | `sql/014_dms_reviews.sql`, `dms/lib/review.php`, `dms_review_api.php`, `dms_review_record.php`, `assets/dms-review.js`, `assets/dms-review.css` | Review and approval workflow: schema, rules, JSON API, printable sealed approval record, and the UI that plugs into `assets/dms.js` (section 6.3) |
+| `sql/015_dms_doc_types.sql`, `dms/lib/doctypes.php`, `dms/cli/expiry_reminders.php` | Document types and their fields, automatic document numbers, expiry dates, type and expiry search filters, expiry reminders (section 6.4) |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -407,7 +408,8 @@ Common rules for both endpoints:
 | `set_inherit` | POST | MANAGE_PERMISSIONS and Dept Admin | `inherit` boolean; others `403` (audited `permission_change` denied); audited `permission_change` |
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
-| `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited |
+| `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `doc_types` | GET | signed in | The standard types with their fields; with `workspace_id` of a workspace the user works in, the number pattern of each series (6.4) |
 | `rename_doc` | POST | RENAME | Name rules (≤200); extension cannot change; duplicate → `409` |
 | `move_doc` | POST | MOVE on document, UPLOAD on target folder | Same workspace only. For anyone but the Dept Admin: refused (`403`, audited) if the caller would have more rights on the file at the target, or if a deny entry or inheritance break on the current folder chain is not also in force on the target chain (`dms_move_lifts_restrictions`) |
 | `delete_doc` | POST | DELETE | Refused if checked out by someone else; soft delete (`deleted_by` recorded), releases own lock |
@@ -476,6 +478,21 @@ Rules checked on the server for every request:
 | `reassign` | POST | Sender or Dept Admin | Gives an undecided step to another eligible member, with a reason; both people are told. Audited `review_reassign` |
 
 Every refusal is audited with result `denied`. The printable **approval record** (`dms_review_record.php?id=`) is shown to anyone who can see the document (others get the same `404` as a missing record, and the attempt is audited); opening it is audited `review_record`. It lists the version, content fingerprint (DOWNLOAD only), every decision with remark and time (IST), and the seal check. The UI is `assets/dms-review.js`, which plugs into `assets/dms.js` only through `window.DMS` and the events `dms:doc`, `dms:list` and `dms:view`. Hindi: server-rendered text in `lang/hi_pages.php`, script text in `assets/i18n/hi-live.js`.
+
+### 6.4 Document types, automatic numbers and expiry
+
+Code in `dms/lib/doctypes.php`; tables in `sql/015_dms_doc_types.sql`.
+
+| Item | Rule |
+|---|---|
+| Types | `dms_doc_types`: code (used in the number), label (stored in `dms_documents.doc_type`, so retention rules keep matching by type name), and a JSON list of fields. Each field has a kind (`text`, `number`, `money`, `date`, `select`), and may be required or marked as the expiry date. Shipped types: Drawing (DRG), Contract (CON), Bank guarantee (BG), Minutes of meeting (MOM), Letter (LTR), Office note (NOTE), Report (RPT), Certificate or licence (CERT). No admin screen yet: change them in the table |
+| Number | `SJVN/<project code>/<department code>/<type code>/<year>/<nnnn>`, for example `SJVN/NJHPS/CIV/DRG/2026/0042`. The year is the calendar year in IST when the number is given. The running number counts per project, department code, type and year (`dms_doc_counters`) and is taken with one atomic `INSERT … ON DUPLICATE KEY UPDATE last_no = LAST_INSERT_ID(last_no + 1)` inside the save transaction, under a `FOR UPDATE` lock on the document. A unique key on the generated column `dms_documents.auto_number` is the second guard. Numbers are audited (`doc_number`) |
+| Department code | `dms_workspaces.dept_code`. The migration fills known department names (Finance → FIN, Civil → CIV …). For any other name, the code is made on first use from its initials (or its first three letters) and stored. Two departments with the same code share one series, so their numbers still never repeat |
+| When | A document gets its number the first time it is saved with a standard type. The number never changes afterwards: a typed-in `doc_number` is ignored, and the type cannot be removed (`409`). Only the Dept Admin may change the type of a numbered document (`403` for others); the number stays. A number typed in before the type was chosen is kept in the fields as `earlier_number` |
+| Fields | Validated on the server: required fields, real dates (1950–2100), amounts in rupees (commas and ₹ removed), select values from the list, text ≤ 200 characters without control characters, end date not before start date, BG claim date not before validity. Errors come back as `422` with `fields: {key: message}`. The values are stored in `dms_documents.type_fields` (JSON). The date field marked as expiry is copied into `expires_on` |
+| Old clients | A save without `type_code` (bulk import, older scripts) keeps the free-text `doc_type` and `doc_number` as before. The UI shows such a type as "(old free-text type)" until someone picks a standard type |
+| Filters | `search` takes `type=<code>` and `expiring=30|90|expired`, alone or with words. The same permission filter as every other search result applies. The folder list and search results carry `days_left`, and the UI shows a chip from 30 days before the expiry date |
+| Reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]`, daily. It notifies the owner and the workspace's Dept Admins (`kind = 'expiry'`) at 30 days, at 7 days and on or after the date. Each step is sent once per expiry date (`dms_expiry_notices`), and a changed date starts again. A first run that finds a document already inside a later step sends only that step. Files in the recycle bin are skipped. Each reminder is audited (`expiry_reminder`) |
 
 ---
 
@@ -630,7 +647,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **22 / 22 tests pass, 458 checks, 0 failed**. The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **24 / 24 tests pass, 509 checks, 0 failed**. The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -660,6 +677,8 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 20 | Super Admin cannot appoint Dept Admins (`403`) or add members (`404`); lineage blocks grants (Project Admin to an account he created, Super Admin to an auditor he created, shared creator); a Contributor cannot move even his own folder, set inheritance or set a whole-role rule (database checked unchanged); a Dept Admin can move a folder (17 checks) | F1, F2, F3 |
 | 21 | Review, sequential: owner sends to two reviewers; a non-owner Contributor and a Viewer cannot send (`403`); another department cannot see the panel; sender, other departments and Super Admins are refused as reviewers (owner too, even when the Dept Admin sends); duplicate reviewer, past due date, unknown mode, missing CSRF, GET → refused with nothing created; review bound to the version's SHA-256; only the reviewer whose turn it is is notified; second open review `409`; turn order; short remark refused; sealed record; a database edit breaks the seal; audit rows (44 checks) | 6.3 |
 | 22 | Review: a new version outdates an open review (no decision recorded); reassign; parallel review closed by one rejection; withdraw; a reviewer who loses access cannot decide (31 checks) | 6.3 |
+| 23 | Doc types: the number pattern (none for an outsider's workspace); a missing required field, an unknown type or a select value outside the list → `422` with nothing numbered; first and next numbers in sequence; a re-save or a typed number does not change the number; the database refuses a duplicate number; a contributor cannot retype a numbered file (`403`) or remove its type (`409`), while the Dept Admin can and the number stays; an old-style save keeps free text, which later becomes `earlier_number`; contract date and amount checks; `expires_on`; the doc API fields; a viewer cannot edit; each number audited once (31 checks) | 6.4 |
+| 24 | Doc types: type and expiry filters, with and without words, permission-filtered across departments; `days_left` in the folder list; reminders: a dry run sends nothing; owner and Dept Admin only; the same day twice → once; the 7-day and expired steps for a moved date; the recycle bin is skipped; a bad `--workspace` is refused (21 checks) | 6.4 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
@@ -672,7 +691,7 @@ Standalone regression suites (each builds and removes its own fixture; run them 
 
 The review fixture re-adds the user `rev` to Finance before tests 21–22, because test 12 removes that member (before 12.12.2026 tests 21–22 passed only when run on their own).
 
-Not yet covered by an automated test (manual or to be added): the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
+Not yet covered by an automated test (manual or to be added): the document type form, number display, expiry chips and search filters in the browser (checked by hand on 12.12.2026, English and Hindi); the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
 
 Manual checks before go-live: screen reader and keyboard pass on the three UI pages; ClamAV EICAR test file refused on the production server; `verify_audit.php` OK after a restore drill.
 
@@ -729,6 +748,7 @@ Built (CLI only, each refuses a web request and takes a `GET_LOCK` so only one c
 | AV re-scan | `php dms/cli/rescan.php [--dry-run] [--limit=N] [--workspace=UUID]` | Every 15 min | Decrypts each `pending` version to a 0600 temp file, scans, deletes it. Clean → document available only if it is still the latest version, decided under a `FOR UPDATE` lock with a conditional update (F10; a quarantined document is not released automatically). Infected → version `infected`, document `quarantined`, Dept Admins notified, audit `av_quarantine`. Scanner error → stays pending, exit 1 |
 | Audit verify + anchor | `php dms/cli/verify_audit.php --quiet` | Daily (or hourly) | Recomputes the chain; on success writes `audit head rows=<n> hash=<h>` to syslog; on a break prints the row id to stderr, exit 1 (cron mails on failure) |
 | HR/ERP sync | `php dms/cli/erp_sync.php [--dry-run] <hr_export.csv>` | Nightly | **Stub** reading a CSV (`employee_id,status,department,project_code`). Leavers: all DMS roles, user ACLs and locks removed (`erp_separation`). Movers: workspace roles that no longer match removed (`erp_transfer`); new access never granted automatically, Dept Admins of the new workspace notified |
+| Expiry reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]` | Daily (06:30 IST) | Notifies owners and Dept Admins at 30 days, 7 days and on expiry of contracts, bank guarantees and certificates, once per step per date (6.4) |
 | ClamAV signatures | `freshclam` | Hourly | — |
 
 Example crontab for the PHP-FPM user (replace `/srv/sjvn` with the install folder and the HR feed path with the real one; cron mails any output to the operator, and `--quiet` keeps `verify_audit.php` silent unless the chain is broken):
@@ -739,6 +759,7 @@ Example crontab for the PHP-FPM user (replace `/srv/sjvn` with the install folde
 */15 * * * * cd /srv/sjvn && php dms/cli/rescan.php
 15 1 * * *   cd /srv/sjvn && php dms/cli/verify_audit.php --quiet
 0 23 * * *   cd /srv/sjvn && php dms/cli/erp_sync.php /srv/hr-feed/hr_export.csv
+30 6 * * *   cd /srv/sjvn && php dms/cli/expiry_reminders.php --quiet
 ```
 
 Not built yet [Phase 2]:
