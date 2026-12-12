@@ -571,7 +571,17 @@ try {
     case 'audit_verify': {
         if (!dms_is_auditor($u) && !$u['is_super']) { dms_audit('audit_verify', null, null, null, 'denied'); dms_denied_watch($u['id']); dms_not_found(); }
         $r = dms_audit_verify();
-        dms_audit('audit_verify', null, null, null, 'success', json_encode($r));
+        // the last anchor written outside the database by verify_audit.php (read only here; never written from the web)
+        require_once __DIR__ . '/dms/lib/anchor.php';
+        $af = dms_anchor_file();
+        $r['anchor'] = ['state' => 'none', 'at' => null];
+        if ($r['ok'] && $af !== '' && is_readable($af)) {
+            [$last, $problem] = dms_anchor_read($af);
+            if ($last) $problem ??= dms_anchor_compare($last, $r);
+            $r['anchor'] = ['state' => $problem !== null ? 'mismatch' : ($last ? 'ok' : 'none'), 'at' => $last['ts'] ?? null];
+            if ($problem !== null) $r['anchor']['problem'] = $problem;
+        }
+        dms_audit('audit_verify', null, null, null, $r['anchor']['state'] === 'mismatch' ? 'error' : 'success', json_encode($r));
         dms_json($r);
     }
     }

@@ -21,6 +21,7 @@ $ENV = array_merge(getenv(), [
     'DMS_STORAGE_DIR' => "$TMP/storage",
     'DMS_AV_REQUIRED' => 'false',
     'DMS_MAX_UPLOAD_MB' => '50',   // the size checks below use 50 MB (the default is 500 MB)
+    'DMS_AUDIT_ANCHOR_FILE' => "$TMP/anchors/audit-heads.log",   // never the developer's own anchor file
 ]);
 $RUN = strtoupper(bin2hex(random_bytes(2)));
 
@@ -2176,6 +2177,76 @@ test(37, 'Blocked files: only a Dept Admin reviews them; scan again (threat agai
     } finally {
         $ENV = $saved;
     }
+});
+
+/* ══ 38. audit head anchors (dms/lib/anchor.php, verify_audit.php) ════════════════════════════════════════ */
+test(38, 'Audit anchors: each verify run anchors the head outside the DB; the next run sees a log cut short, a rewritten row, or an altered anchor file; exit 3, Super Admins told, no new anchor', function () use ($RUN, $ROOT, $TMP, $USERS, $FIN_ROOT) {
+    global $ENV;
+    $file = "$TMP/anchors/audit-heads.log";
+    @unlink($file);
+    $run = static function () use ($ROOT, &$ENV): array {
+        $p = proc_open([PHP_BINARY, "$ROOT/dms/cli/verify_audit.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV);
+        $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        return [proc_close($p), $o];
+    };
+    $lines = static fn() => array_values(array_filter(explode("\n", (string) @file_get_contents($file))));
+    $k1 = getenv('DMS_MASTER_KEY') ?: trim((string) @file_get_contents(dirname($ROOT) . '/sjvn_dms_keys/master.key'));
+    $key = hash_hmac('sha256', 'sjvn-dms-audit-anchor-v1', base64_decode($k1, true), true);
+    $forge = static function (array $a) use ($key): string {   // a line someone holding k1 could write
+        $a['mac'] = hash_hmac('sha256', implode('|', [$a['ts'], (int) $a['id'], (int) $a['rows'], $a['head'], $a['prev']]), $key);
+        return json_encode($a, JSON_UNESCAPED_SLASHES);
+    };
+
+    [$c, $o] = $run();
+    check($c === 0 && str_contains($o, 'First anchor') && count($lines()) === 1 && (fileperms($file) & 0777) === 0600, 'first run: one anchor, 0600', $o);
+    api('fin_con', 'list', ['folder_id' => $FIN_ROOT]);   // the log grows (list is audited)
+    [$c, $o] = $run();
+    $L = $lines();
+    $a1 = json_decode($L[0], true); $a2 = json_decode($L[1] ?? '{}', true);
+    check($c === 0 && str_contains($o, 'Matches the anchor') && count($L) === 2 && $a2['id'] > $a1['id'] && $a2['prev'] === $a1['mac'], 'second run: matches, grows, chained to the first', $o);
+    $good = (string) file_get_contents($file);
+    $sa = (int) $USERS['sa1'];
+    $n0 = (int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'security_alert'", [$sa]);
+
+    // an anchor line edited by hand (no key): seen
+    file_put_contents($file, str_replace($a2['head'], str_repeat('a', 64), $good));
+    [$c, $o] = $run();
+    check($c === 3 && str_contains($o, 'altered at line 2'), 'an edited anchor line is seen', $o);
+    // an anchor line removed from the middle: seen
+    file_put_contents($file, $L[1] . "\n");
+    [$c, $o] = $run();
+    check($c === 3 && str_contains($o, 'altered at line 1'), 'a removed anchor line is seen', $o);
+
+    // log cut short: the last anchor names rows that are gone (forged with the key, as a stand-in for deleted rows)
+    $cut = ['ts' => gmdate('Y-m-d\TH:i:s\Z'), 'id' => $a2['id'] + 100000, 'rows' => $a2['rows'] + 100000, 'head' => $a2['head'], 'prev' => $a2['mac']];
+    file_put_contents($file, $good . $forge($cut) . "\n");
+    [$c, $o] = $run();
+    check($c === 3 && str_contains($o, 'shorter than at the last anchor'), 'a log cut short is seen', $o);
+    // a rewritten row: the anchored row now has another hash
+    $rw = ['ts' => gmdate('Y-m-d\TH:i:s\Z'), 'id' => $a2['id'], 'rows' => $a2['rows'], 'head' => str_repeat('b', 64), 'prev' => $a2['mac']];
+    file_put_contents($file, $good . $forge($rw) . "\n");
+    [$c, $o] = $run();
+    check($c === 3 && str_contains($o, 'was rewritten'), 'a rewritten log is seen', $o);
+    check(count($lines()) === 3, 'no new anchor is written over a mismatch');
+    check((int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'security_alert'", [$sa]) >= $n0 + 4, 'every Super Admin is told each time');
+
+    // back to the real file: fine again
+    file_put_contents($file, $good);
+    [$c, $o] = $run();
+    check($c === 0 && count($lines()) === 3, 'with the true anchors it matches again', $o);
+    $v = admin('aud', 'audit_verify');
+    check(($v['json']['anchor']['state'] ?? '') === 'ok' && count($lines()) === 3, 'the Auditor sees the anchor match; the web never writes anchors', $v['json']['anchor'] ?? $v['status']);
+    file_put_contents($file, $good . $forge($rw) . "\n");
+    $v = admin('aud', 'audit_verify');
+    file_put_contents($file, $good);
+    check(($v['json']['anchor']['state'] ?? '') === 'mismatch', 'and sees a mismatch', $v['json']['anchor'] ?? null);
+    $ENV2 = $ENV;
+    [$c, $o] = (function () use ($ROOT, $ENV2) {
+        $p = proc_open([PHP_BINARY, "$ROOT/dms/cli/verify_audit.php", '--bogus'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV2);
+        $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        return [proc_close($p), $o];
+    })();
+    check($c === 2 && str_contains($o, 'unknown option'), 'an unknown option is refused', $o);
 });
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */

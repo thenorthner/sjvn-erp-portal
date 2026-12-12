@@ -17,6 +17,9 @@ $cfg = [
     'key_file'         => $env('DMS_KEY_FILE', dirname(__DIR__, 2) . '/sjvn_dms_keys/master.key'),   // NOT inside storage_dir: back them up separately
     // Key management (dms/lib/keys.php, docs/dms-design.md 6.14). key_active: the key that wraps new file keys
     // (k1, k2, … local; v:<name> a HashiCorp Vault Transit key, which may sit on an HSM). Empty = keyring.json, then k1.
+    // Where verify_audit.php writes the audit head after each run (6.16). Put it on another machine or a
+    // write-once share; ship it to the SIEM. Empty = no anchors.
+    'audit_anchor_file' => $env('DMS_AUDIT_ANCHOR_FILE', dirname(__DIR__, 2) . '/sjvn_dms_anchors/audit-heads.log'),
     'key_active'       => $env('DMS_KEY_ACTIVE', ''),
     'master_key_wrapped_file' => $env('DMS_MASTER_KEY_WRAPPED_FILE', ''),   // k1 kept wrapped by Vault instead of in the key file
     'vault_addr'       => $env('DMS_VAULT_ADDR', ''),                      // https://vault.sjvn.local:8200

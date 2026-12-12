@@ -87,6 +87,7 @@ function dms_audit_verify(): array
     global $conn;
     $prev = str_repeat('0', 64);
     $n = 0;
+    $lastId = 0;
     $seenV2 = false;
     $res = $conn->query('SELECT * FROM dms_audit_log ORDER BY id ASC', MYSQLI_USE_RESULT);
     while ($r = $res->fetch_assoc()) {
@@ -101,9 +102,10 @@ function dms_audit_verify(): array
             return ['ok' => false, 'checked' => $n, 'broken_at' => (int) $r['id'], 'head' => $prev];
         }
         $prev = $r['hash'];
+        $lastId = (int) $r['id'];
     }
     $res->free();
-    return ['ok' => true, 'checked' => $n, 'broken_at' => null, 'head' => $prev];
+    return ['ok' => true, 'checked' => $n, 'broken_at' => null, 'head' => $prev, 'last_id' => $lastId];
 }
 
 /** The current user without forcing a load (audit may run before or during login checks). */

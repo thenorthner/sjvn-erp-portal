@@ -658,6 +658,15 @@ Every file version and preview copy has its own random AES-256 key (DEK). The DE
 - **Otherwise:** move the file to the recycle bin (the normal delete); purging it removes the blocked content.
 - The other Dept Admins of the workspace get a `security_alert` notification when a file is released or cleared by a new scan.
 
+### 6.16 Audit head anchors
+
+The hash chain (D12) shows a row edited or removed in the middle, but not rows cut from the end, nor a chain rebuilt by someone with the key and database rights. So `php dms/cli/verify_audit.php` (`dms/lib/anchor.php`) also anchors the head **outside the database**:
+
+- After a good check it appends `{ts, id, rows, head, prev, mac}` to `DMS_AUDIT_ANCHOR_FILE` (default `../sjvn_dms_anchors/audit-heads.log`, 0600). Each line is chained to the one before by an HMAC keyed from k1 (`sjvn-dms-audit-anchor-v1`). Put the file on another machine or a write-once share, and ship it to the SIEM with the syslog head line.
+- The next run first checks every anchor line (an edited, removed or re-ordered line is seen), then compares the log with the last anchor: its row must still exist, with the same hash, and the log may only have grown. Otherwise: exit 3, a `LOG_ALERT` syslog line, a `security_alert` to every Super Admin, and **no new anchor** (so the evidence is not overwritten). A broken chain (exit 1) raises the same alarm.
+- **Audit log → Check integrity** also shows whether the log matches the last anchor, or that none has been written yet. The web only reads the anchor file, never writes it.
+- `--no-anchor` skips the anchor (for a restore drill on a copy). Unknown options are refused.
+
 ## 7. Upload pipeline
 
 ```mermaid
@@ -770,7 +779,7 @@ Residual risks summary for sign-off:
 |---|---|---|
 | R1 | No watermark; Confidential previews/downloads and the Dept Admin's Restricted copy leave the system unmarked | Phase 2: watermark, server-rendered page images |
 | R2 | Collusion between independent people (two Super Admins, or a Super Admin and a Project Admin); lineage depends on `created_by` / `role_changed_by` (`NULL` for older accounts, editable by a DBA); project flag is one-person. Side effect of the lineage rule: a single-root-admin deployment cannot appoint Project Admins or auditors or approve break-glass until an independent Super Admin exists (11.1) | Phase 2: accounts only from HRMS, two-person approval of the flag; review `user_create` + `role_grant` pairs weekly; go-live check in 11.1 |
-| R3 | Audit chain anchoring needs `verify_audit.php` scheduled and the syslog line shipped off-box and compared; triggers can be dropped by a DBA | Schedule it; forward syslog to SIEM; alert on head mismatch |
+| R3 | Audit anchors (6.16) need `verify_audit.php` scheduled and the anchor file kept off this server (another host or write-once share, and the SIEM); triggers can be dropped by a DBA | Schedule it daily; mount the anchor file from another host; forward syslog to SIEM |
 | R4 | Master key is a file on the application server unless file keys are wrapped by Vault / HSM and k1 is kept wrapped (6.14); key holder + DB write can forge content and audit | Vault Transit / HSM (6.14); audit key id [Phase 2] |
 | R5 | `db.php` uses MariaDB `root` with an **empty password** | Create a least-privilege DB user (T5) and read credentials from the environment **before go-live** |
 | R5b | `php -S` used in development | Production on Apache/Nginx + PHP-FPM with TLS only |
@@ -918,7 +927,7 @@ Built (CLI only, each refuses a web request and takes a `GET_LOCK` so only one c
 | Quota reconciliation report | `php dms/cli/purge.php --reconcile` | Weekly | Recomputes `used_bytes` (every stored version, recycle bin included) and `reserved_bytes` (open reservation rows) per workspace and prints differences. Report only: implies `--dry-run` (nothing purged, reaped or written) |
 | Quota reconciliation fix | `php dms/cli/purge.php --reconcile --apply [--workspace=UUID]` | By hand, after reviewing the weekly report | Runs the normal purge and reaping, then writes the recomputed counters (audit `quota_reconcile` per changed workspace). `--apply` without `--reconcile`, or with `--dry-run`, is refused |
 | AV re-scan | `php dms/cli/rescan.php [--dry-run] [--limit=N] [--workspace=UUID]` | Every 15 min | Decrypts each `pending` version to a 0600 temp file, scans, deletes it. Clean → document available only if it is still the latest version, decided under a `FOR UPDATE` lock with a conditional update (F10; a quarantined document is not released automatically). Infected → version `infected`, document `quarantined`, Dept Admins notified, audit `av_quarantine`. Scanner error → stays pending, exit 1 |
-| Audit verify + anchor | `php dms/cli/verify_audit.php --quiet` | Daily (or hourly) | Recomputes the chain; on success writes `audit head rows=<n> hash=<h>` to syslog; on a break prints the row id to stderr, exit 1 (cron mails on failure) |
+| Audit verify + anchor | `php dms/cli/verify_audit.php --quiet` | Daily (or hourly) | Recomputes the chain; on success writes `audit head rows=<n> hash=<h>` to syslog, compares with the last anchor in `DMS_AUDIT_ANCHOR_FILE` and appends the new one (6.16); on a break prints the row id to stderr, exit 1; on an anchor mismatch exit 3; both alert the Super Admins (cron mails on failure) |
 | HR/ERP sync | `php dms/cli/erp_sync.php [--dry-run] <hr_export.csv>` | Nightly | **Stub** reading a CSV (`employee_id,status,department,project_code`). Leavers: all DMS roles, user ACLs and locks removed (`erp_separation`). Movers: workspace roles that no longer match removed (`erp_transfer`); new access never granted automatically, Dept Admins of the new workspace notified |
 | Email and scanner intake | `php dms/cli/intake.php [--quiet]` | Every minute | Reads the intake Maildir and the active scanners' drop folders and stores what arrived through `dms_ingest()` (6.13). Exit 2 if another run is still working |
 | Key check | `php dms/cli/keys.php status` | Daily | Shows the active key and how many files each key wraps, and wraps and unwraps a test key with the active key. Exit 1 if the active key does not work (cron mails on failure), so a Vault outage is seen before uploads fail (6.14) |
@@ -941,7 +950,6 @@ Not built yet [Phase 2]:
 
 | Job | Frequency | What |
 |---|---|---|
-| Audit head comparison | Daily | Compare the DB head with the last head in the SIEM and alert on a mismatch or a shorter chain |
 | Break-glass and admin-grant review | Weekly | Report every approved break-glass window and every `user_create` + `role_grant` by a Super Admin to the CISO |
 
 ### 11.4 Key rotation plan
@@ -970,5 +978,5 @@ Effort is for one experienced PHP developer unless stated; estimates are rough (
 |---|---|---|
 | **1 (built)** | Schema, workspace isolation, roles, folder ACLs with deny/inheritance, upload validation (incl. OOXML hardening), DMS2 chunked envelope encryption, ClamAV hook, quotas, versions, check-out, recycle bin, search on metadata, break-glass (two-person, 7-day approver), HMAC-chained audit with verify, head anchoring and CSV export, admin APIs, UI pages, hardened portal session/CSRF and audited user administration, CLI jobs (purge, rescan, verify_audit, erp_sync stub), 20-test suite. Round 2: Super Admin content-role lockout and account lineage rule, Dept-Admin-only permission-structure actions, sha256 behind DOWNLOAD, IST audit display, parser-based OOXML checks, lock-checked purge / restore / rescan, quota reservation rows with reaper and reconciliation, safe key setup, OTP lockout and replay protection, POST sign-out, admin-only user directory, last-admin guards, four regression suites | done |
 | **1.1 (before go-live)** | Least-privilege DB user replacing `root` with empty password (R5); delete `config.local.php`; production web server with TLS (no `php -S`); ClamAV installed + EICAR test; cron entries and syslog forwarding to SIEM; `session.cookie_secure=1` behind the proxy; two independent Super Admins and the lineage go-live check (11.1); `created_by` for accounts that existed before round 2 reviewed; tests for the uncovered items in 10; restore drill | 2–3 weeks |
-| **2** | `kek_id` + audit key id + KMS/HSM integration; automated audit head comparison in the SIEM; dynamic watermark on previews and downloads (name, employee id, time) for Confidential; server-rendered watermarked page images for Restricted (view without handing over the file); real HRMS/ERP feed for `erp_sync.php` and accounts only from HRMS; two-person approval for role grants made by Super Admins and for the project flag | 8–10 weeks + HSM procurement |
+| **2** | `kek_id` + audit key id + KMS/HSM integration; dynamic watermark on previews and downloads (name, employee id, time) for Confidential; server-rendered watermarked page images for Restricted (view without handing over the file); real HRMS/ERP feed for `erp_sync.php` and accounts only from HRMS; two-person approval for role grants made by Super Admins and for the project flag | 8–10 weeks + HSM procurement |
 | **3** | Full-text search with OCR (Hindi + English) of PDFs and scans; retention schedules and legal hold; controlled cross-workspace sharing with approval and expiry (if open question 8 says yes); digital signature (DSC / eSign) verification; NIC eOffice integration (link a DMS document to an e-File); content disarm and reconstruction for Office/PDF; DLP integration; mobile-friendly read-only view | 4–6 months, 2 developers |
