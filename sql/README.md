@@ -1,0 +1,27 @@
+# Database migrations
+
+Run each file once, in file-name order. Every file is idempotent (`IF NOT EXISTS` / `INSERT IGNORE`), so a re-run is safe.
+
+```bash
+mysql -uroot < sql/001_setup.sql          # creates the sjvn database
+for f in sql/0[0-9][0-9]_*.sql; do [ "$f" = sql/001_setup.sql ] || mysql -uroot sjvn < "$f"; done
+```
+
+| File | What it adds | Was |
+|---|---|---|
+| `001_setup.sql` | Database, base `users` table, **two local test logins** (password `123456`: remove on a real server) | `setup.sql` |
+| `002_dms_setup.sql` | Document Management System schema, audit-log triggers, extra `users` columns | `dms_setup.sql` |
+| `003_portal_2fa.sql` | Two-factor (2FA) backup codes | `portal_2fa.sql` |
+| `004_portal_login_limits.sql` | Failed sign-in throttling | `portal_login_limits.sql` |
+| `005_portal_password_reset.sql` | Password reset tokens | `portal_password_reset.sql` |
+| `006_portal_notices.sql` | Notice board | `portal_notices.sql` |
+| `007_portal_manuals.sql` | Saved manuals and manual feedback | `portal_manuals.sql` |
+| `008_portal_user_status.sql` | Account deactivation | `portal_user_status.sql` |
+| `009_portal_directory.sql` | Employee directory fields | `portal_directory.sql` |
+| `010_dms_bulk.sql` | DMS bulk import runs, resumable uploads, full-text index on document metadata | `dms_bulk.sql` |
+| `011_dms_retention.sql` | DMS retention rules | `dms_retention.sql` |
+| `012_dms_text.sql` | Text extracted from documents, for search inside files | `dms_text.sql` |
+
+Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
+
+`php dms/cli/setup.php` applies `002_dms_setup.sql` itself, along with the DMS storage and key folders.

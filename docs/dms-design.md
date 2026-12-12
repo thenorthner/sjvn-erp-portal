@@ -10,7 +10,7 @@ Source files referred to (paths are relative to the project root):
 
 | File | What it is |
 |---|---|
-| `dms_setup.sql` | Database schema (12 tables incl. `dms_quota_reservations`, 2 triggers) plus additive columns: `users.role_changed_at`, `users.created_by`, `users.role_changed_by`, `users.otp_failures`, `users.otp_locked_until`, `users.otp_last_step`, `dms_audit_log.alg` |
+| `sql/002_dms_setup.sql` | Database schema (12 tables incl. `dms_quota_reservations`, 2 triggers) plus additive columns: `users.role_changed_at`, `users.created_by`, `users.role_changed_by`, `users.otp_failures`, `users.otp_locked_until`, `users.otp_last_step`, `dms_audit_log.alg` |
 | `dms/config.php` | Settings; every value can come from an environment variable |
 | `dms/config.local.php` | Developer-machine override (turns the antivirus requirement off). Must not exist on a server |
 | `partials/session.php` | The **one** place a session is started, for portal pages and the DMS: cookie flags, strict mode, shared CSRF token (`portal_csrf_token`, `portal_csrf_ok`) |
@@ -649,7 +649,7 @@ Manual checks before go-live: screen reader and keyboard pass on the three UI pa
 2. Web server: Apache or Nginx with PHP-FPM, TLS only (HSTS). **Not `php -S`.**
 3. Create a least-privilege MariaDB account for the portal and replace the `root` / empty password in `db.php` with values read from the environment (see T5, R5). Keep a separate DBA account for schema changes.
 4. Set `DMS_STORAGE_DIR` (outside the web root, on an encrypted volume if possible), and either `DMS_MASTER_KEY` or `DMS_KEY_FILE`. The default key file is `../sjvn_dms_keys/master.key`, deliberately **not** inside the storage directory; keep it readable only by the PHP-FPM user.
-5. Run `php dms/cli/setup.php` from a terminal (`--help` lists the options). It creates the storage directory (0700) and the key directory (0700, re-applied if it exists), warns if storage is inside the web root, and applies `dms_setup.sql` (it calls `mysql -uroot sjvn`; on a server run the SQL with the DBA account instead, and use `--keys-only` so the script only handles the folders and the key). Master key handling (F12):
+5. Run `php dms/cli/setup.php` from a terminal (`--help` lists the options). It creates the storage directory (0700) and the key directory (0700, re-applied if it exists), warns if storage is inside the web root, and applies `sql/002_dms_setup.sql` (it calls `mysql -uroot sjvn`; on a server run the SQL with the DBA account instead, and use `--keys-only` so the script only handles the folders and the key). Master key handling (F12):
    - `DMS_MASTER_KEY` set: used, no file is written.
    - Key file present: kept, permissions tightened to 0600.
    - Key file missing but a key at the old place `<storage_dir>/master.key`: **moved** to the key file, never replaced.

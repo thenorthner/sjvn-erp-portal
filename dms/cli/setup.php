@@ -8,7 +8,7 @@
        * neither: a new key is created ONLY when no stored file versions (and no keyed audit rows) exist, or with
          --new-key. A new key makes every stored file unreadable, so this is refused by default.
        New keys are written atomically with umask 0077 and fopen 'xb' (never visible with wider permissions).
-   - applies dms_setup.sql (skipped with --keys-only)
+   - applies sql/002_dms_setup.sql (skipped with --keys-only)
    - refuses to run from a web request
    Exit code: 0 = ok, 1 = refused or failed. */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -103,7 +103,7 @@ if (str_starts_with(realpath($keyDir) ?: $keyDir, realpath($root) . '/')) {
 }
 
 if ($keysOnly) { echo "schema: skipped (--keys-only)\n"; exit(0); }
-$sql = escapeshellarg($root . '/dms_setup.sql');
+$sql = escapeshellarg($root . '/sql/002_dms_setup.sql');
 passthru("mysql -uroot sjvn < $sql", $code);
 echo $code === 0 ? "schema: applied\n" : "schema: FAILED (exit $code)\n";
 exit($code === 0 ? 0 : 1);

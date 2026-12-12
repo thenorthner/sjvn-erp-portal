@@ -1,5 +1,6 @@
 -- Local dev setup for sjvn (schema inferred from the PHP code)
--- Test logins (password from hash.php): admin@sjvn.test / 123456, user@sjvn.test / 123456
+-- Local dev test logins only: admin@sjvn.test and user@sjvn.test, password 123456. Never load this seed on a real server.
+-- (To make a hash: php -r "echo password_hash('your-password', PASSWORD_DEFAULT);")
 CREATE DATABASE IF NOT EXISTS sjvn CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE sjvn;
 CREATE TABLE IF NOT EXISTS users (

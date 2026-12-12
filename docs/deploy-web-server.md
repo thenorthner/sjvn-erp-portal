@@ -24,7 +24,7 @@ server {
     error_page 500 502 503 504 /500.html;
 
     # internal folders and files are never served
-    location ~ ^/(partials|lang|dms|docs|shots|\.taste-skill|\.git|\.claude)(/|$) { return 404; }
+    location ~ ^/(partials|lang|dms|docs|config|sql|shots|\.taste-skill|\.git|\.claude)(/|$) { return 404; }
     location ~ \.(sql|md|lock|log|ini|sh|bak|dist|env)$                          { return 404; }
     location ~ ^/(db|hash|totp|header|footer|demo_login)\.php$                     { return 404; }
     location ~ /\.                                                                  { return 404; }
@@ -72,7 +72,7 @@ Set two environment variables for PHP (Apache `SetEnv`, Nginx/PHP-FPM `env[...]`
 PHP's `mail()` must reach SJVN's mail relay (sendmail/postfix on the server, or `sendmail_path` in php.ini).
 On the local `php -S` dev server mail is not sent; each message is written to `../sjvn_dev_mail/`.
 
-Run `portal_2fa.sql`, `portal_login_limits.sql`, `portal_password_reset.sql`, `portal_notices.sql`, `portal_manuals.sql`, `portal_user_status.sql`, `portal_directory.sql`, `dms_bulk.sql`, `dms_retention.sql` and `dms_text.sql` once on the production database. Notice times are India time: keep the database server on IST (Asia/Kolkata).
+Run the migrations in `sql/` once on the production database, in file-name order (see `sql/README.md`). `001_setup.sql` also inserts two test logins with a known password: delete those rows (or leave out its INSERT) on a real server. Notice times are India time: keep the database server on IST (Asia/Kolkata).
 
 ## Documents at organisation scale
 

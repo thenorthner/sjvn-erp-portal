@@ -6,5 +6,6 @@ shots/
 
 # dev-only files: never commit
 dms/config.local.php
+config/database.local.php
 demo_login.php
 _preview*
