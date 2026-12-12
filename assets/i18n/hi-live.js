@@ -23,6 +23,30 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* sharing one file outside the department (dms/lib/shares.php) */
+    'Shared with you': 'आपके साथ साझा', 'Shared outside the department': 'विभाग के बाहर साझा',
+    'Share outside the department': 'विभाग के बाहर साझा करें', 'Share with someone outside the department': 'विभाग के बाहर किसी के साथ साझा करें',
+    'Not shared with anyone outside the department.': 'विभाग के बाहर किसी के साथ साझा नहीं।',
+    'The person can open this one file until the end date; nothing else in the workspace. You can end it at any time.': 'वह व्यक्ति अंतिम तिथि तक केवल यही फ़ाइल खोल सकेगा; कार्यक्षेत्र में और कुछ नहीं। आप इसे कभी भी समाप्त कर सकते हैं।',
+    'Employee ID or email': 'कर्मचारी आईडी या ईमेल', 'For how long': 'कितने समय के लिए', 'Allow download': 'डाउनलोड की अनुमति दें',
+    'Without this, the person can only view the file in the browser.': 'इसके बिना वह व्यक्ति फ़ाइल को केवल ब्राउज़र में देख सकेगा।',
+    'Confidential files can only be viewed, not downloaded, when shared.': 'साझा करने पर गोपनीय फ़ाइलें केवल देखी जा सकती हैं, डाउनलोड नहीं की जा सकतीं।',
+    'Why it is shared': 'साझा करने का कारण', 'The person sees this, and it is kept in the audit log.': 'वह व्यक्ति इसे देखेगा, और यह ऑडिट लॉग में रखा जाएगा।',
+    'Share': 'साझा करें', '7 days': '7 दिन', '14 days': '14 दिन', '30 days': '30 दिन', '60 days': '60 दिन', '90 days': '90 दिन',
+    'View only': 'केवल देखें', 'View and download': 'देखें और डाउनलोड करें', 'End': 'समाप्त करें', 'End share': 'साझा समाप्त करें',
+    'End this share?': 'यह साझा समाप्त करें?', 'Share ended.': 'साझा समाप्त किया गया।', 'Shared. The person has been told.': 'साझा किया गया। उस व्यक्ति को सूचित किया गया है।',
+    'Remove from my list': 'मेरी सूची से हटाएँ', 'Remove this file from your list?': 'यह फ़ाइल अपनी सूची से हटाएँ?',
+    'You will no longer be able to open it. Only its Dept Admin can share it with you again.': 'आप इसे फिर नहीं खोल पाएँगे। केवल इसका डिपार्टमेंट एडमिन इसे दोबारा आपके साथ साझा कर सकता है।',
+    "Files another department's Dept Admin shared with you, until the date shown.": 'दूसरे विभाग के डिपार्टमेंट एडमिन द्वारा आपके साथ साझा की गई फ़ाइलें, दिखाई गई तिथि तक।',
+    'Enter the employee ID or email of the person.': 'व्यक्ति की कर्मचारी आईडी या ईमेल लिखें।',
+    'Say why the file is shared (at least 5 characters).': 'बताएँ कि फ़ाइल क्यों साझा की जा रही है (कम से कम 5 अक्षर)।',
+    'No active employee has that employee ID or email.': 'इस कर्मचारी आईडी या ईमेल का कोई सक्रिय कर्मचारी नहीं है।',
+    'You cannot share a file with yourself.': 'आप फ़ाइल अपने साथ साझा नहीं कर सकते।',
+    'Only the Dept Admin can share a file outside the department.': 'केवल डिपार्टमेंट एडमिन ही फ़ाइल विभाग के बाहर साझा कर सकता है।',
+    'Restricted files cannot be shared outside the department.': 'प्रतिबंधित फ़ाइलें विभाग के बाहर साझा नहीं की जा सकतीं।',
+    'The file can be shared once its virus scan is clean.': 'वायरस जाँच साफ़ होने के बाद फ़ाइल साझा की जा सकती है।',
+    'That share was not found, or it has already ended.': 'वह साझा नहीं मिला, या पहले ही समाप्त हो चुका है।',
+    'Only the Dept Admin can see who a file is shared with.': 'केवल डिपार्टमेंट एडमिन देख सकता है कि फ़ाइल किसके साथ साझा है।',
     /* related files (dms/lib/links.php) */
     'Related files': 'संबंधित फ़ाइलें', 'No related files.': 'कोई संबंधित फ़ाइल नहीं।', 'Link a related file': 'संबंधित फ़ाइल जोड़ें',
     'Related to': 'संबंधित', 'Replaces': 'इसकी जगह लेती है', 'Replaced by': 'इससे बदली गई', 'Amends': 'संशोधित करती है', 'Amended by': 'इससे संशोधित',
@@ -671,6 +695,23 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* sharing */
+    [/^Shared with you by (.+?) until (.+?)\. Reason: ([\s\S]*)$/, '$1 ने आपके साथ $2 तक साझा किया। कारण: $3'],
+    [/^Until (\d.*)$/, '$1 तक'],
+    [/^From (.+?):$/, '$1 से:'],
+    [/^Shared by (.+)$/, '$1 ने साझा किया'],
+    [/^Ended by (.+) on (\d.*)$/, '$1 ने $2 को समाप्त किया'],
+    [/^Ended on (\d.*)$/, '$1 को समाप्त'],
+    [/^1 ended share$/, '1 समाप्त साझा'],
+    [/^(\d+) ended shares$/, '$1 समाप्त साझा'],
+    [/^End the share with (.+)$/, '$1 के साथ साझा समाप्त करें'],
+    [/^(.+) will no longer be able to open this file, and will be told\.$/, '$1 यह फ़ाइल फिर नहीं खोल पाएँगे, और उन्हें सूचित किया जाएगा।'],
+    [/^Removed\. You can no longer open "(.+)"\.$/, 'हटाया गया। अब आप "$1" नहीं खोल सकते।'],
+    [/^(.+?) shared "(.+?)" with you until (\S+) \((you can download it|view only)\): ([\s\S]*)$/, function (m, a, f, d, k, r) { return a + ' ने "' + f + '" आपके साथ ' + d + ' तक साझा की (' + (k === 'view only' ? 'केवल देखने के लिए' : 'आप इसे डाउनलोड कर सकते हैं') + '): ' + r; }],
+    [/^(.+?) shared your file "(.+?)" with (.+?) until (\S+): ([\s\S]*)$/, '$1 ने आपकी फ़ाइल "$2" $3 के साथ $4 तक साझा की: $5'],
+    [/^(.+?) ended your access to "(.+)"\.$/, '$1 ने "$2" तक आपकी पहुँच समाप्त कर दी।'],
+    [/^The file is already shared with (.+)\. End that share first to change it\.$/, 'फ़ाइल पहले से $1 के साथ साझा है। बदलने के लिए पहले वह साझा समाप्त करें।'],
+    [/^(.+) is already a member of this department's workspace\. Use folder permissions for members\.$/, '$1 पहले से इस विभाग के कार्यक्षेत्र के सदस्य हैं। सदस्यों के लिए फ़ोल्डर अनुमतियाँ उपयोग करें।'],
     /* related files */
     [/^Linked to "(.+)"\.$/, '"$1" से जोड़ा गया।'],
     [/^(\d+) files found\.$/, '$1 फ़ाइलें मिलीं।'],

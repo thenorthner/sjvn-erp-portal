@@ -162,6 +162,19 @@
 .page-dms .dms-chip--lock { color: var(--d-accent); background: var(--d-accent-soft); box-shadow: inset 0 0 0 1px rgb(29 58 124 / .12); }
 .page-dms .dms-chip--warn { color: #7a4a00; background: #fff4d6; box-shadow: inset 0 0 0 1px rgb(199 134 28 / .35); }
 /* document numbers (dms/lib/doctypes.php) */
+.page-dms .dms-check { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; }
+.page-dms .dms-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--d-accent); }
+.page-dms .dms-check input:disabled + label { color: var(--d-ink-3); }
+.page-dms .dms-notice--share { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.page-dms .dms-notice--share p { margin: 0; flex: 1 1 260px; }
+.page-dms .dms-link.is-ended { background: var(--d-sunk); }
+.page-dms .dms-share-ended summary { cursor: pointer; font-size: 13px; color: var(--d-ink-2); margin: 4px 0 8px; }
+.page-dms .dms-share__who { display: inline; overflow-wrap: anywhere; }
+.page-dms .dms-shared { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.page-dms .dms-shared__item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; border: 1px solid var(--d-line);
+  border-radius: var(--d-r-card); padding: 10px 14px; }
+.page-dms .dms-shared__main { min-width: 0; flex: 1 1 280px; }
+.page-dms .dms-shared__until { font-size: 13px; color: var(--d-ink-2); white-space: nowrap; }
 .page-dms .dms-links { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
 .page-dms .dms-link { display: grid; grid-template-columns: minmax(96px, auto) 1fr auto; align-items: start; gap: 4px 12px;
   border: 1px solid var(--d-line); border-radius: var(--d-r-card); padding: 8px 12px; }

@@ -107,6 +107,10 @@ include __DIR__ . '/partials/head.php';
         <?php else: ?>
         <p>You are not a member of any department document workspace. Ask your department's Dept Admin to add you.</p>
         <?php endif; ?>
+        <div id="dms-none-shared" hidden>
+          <h3 class="dms-sub-h" id="dms-none-shared-h">Shared with you</h3>
+          <div id="dms-none-shared-list"></div>
+        </div>
       </section>
 
       <!-- files -->
@@ -203,6 +207,13 @@ include __DIR__ . '/partials/head.php';
             <p class="form__note">Nobody else can add a version until you check these in.</p>
           </div>
           <div id="dms-my-checkouts"><p class="form__note">Loading…</p></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-my-sh-h" id="dms-my-shared-box" hidden>
+          <div class="dms-my-head">
+            <h2 id="dms-my-sh-h">Shared with you</h2>
+            <p class="form__note">Files another department's Dept Admin shared with you, until the date shown.</p>
+          </div>
+          <div id="dms-my-shared"></div>
         </section>
         <section class="panel-box" aria-labelledby="dms-my-st-h">
           <h2 id="dms-my-st-h">Starred</h2>
@@ -387,6 +398,42 @@ include __DIR__ . '/partials/head.php';
       <button class="btn btn--secondary" type="button" data-close>Cancel</button>
     </div>
   </div>
+</dialog>
+
+<!-- share one file with someone outside the department (dms/lib/shares.php) -->
+<dialog class="dms-dialog dms-dialog--sm" id="dms-share-d" aria-labelledby="dms-share-h">
+  <form class="dms-dialog__body form" id="dms-share-form" novalidate>
+    <h2 id="dms-share-h">Share outside the department</h2>
+    <p class="form__note">The person can open this one file until the end date; nothing else in the workspace. You can end it at any time.</p>
+    <div class="field">
+      <label for="dms-share-who">Employee ID or email</label>
+      <input type="text" id="dms-share-who" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="dms-share-days">For how long</label>
+      <select id="dms-share-days">
+        <option value="7">7 days</option>
+        <option value="14">14 days</option>
+        <option value="30" selected>30 days</option>
+        <option value="60">60 days</option>
+        <option value="90">90 days</option>
+      </select>
+    </div>
+    <div class="dms-check">
+      <input type="checkbox" id="dms-share-dl" aria-describedby="dms-share-dl-note">
+      <label for="dms-share-dl">Allow download</label>
+    </div>
+    <p class="form__note" id="dms-share-dl-note">Without this, the person can only view the file in the browser.</p>
+    <div class="field">
+      <label for="dms-share-reason">Why it is shared</label>
+      <textarea id="dms-share-reason" rows="2" maxlength="300" aria-describedby="dms-share-reason-note"></textarea>
+      <span class="form__note" id="dms-share-reason-note">The person sees this, and it is kept in the audit log.</span>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-share-ok">Share</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </form>
 </dialog>
 
 <!-- related files: link this file to another (dms/lib/links.php) -->

@@ -10,9 +10,9 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
-const DMS_POST_ACTIONS = ['link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+const DMS_POST_ACTIONS = ['share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -122,6 +122,11 @@ try {
             'numbered' => ($d['numbered_at'] ?? null) !== null,
             'is_dept_admin' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
             'starred' => dms_is_starred($u, $d['id']),
+            'shared_with_me' => (static function () use ($u, $d) {
+                if (dms_ws_role($u, $d['workspace_id']) !== null) return null;
+                $s = dms_share_active($u, $d['id']);
+                return $s ? ['id' => (int) $s['id'], 'by' => $s['by_name'], 'until' => dms_share_iso($s['expires_at']), 'reason' => $s['reason']] : null;
+            })(),
         ], 'versions' => $vers]);
     }
 
@@ -133,6 +138,31 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── sharing one file with someone outside the department (dms/lib/shares.php) ── */
+    case 'shared_with_me': {
+        if (!dms_shares_available()) dms_json(['documents' => []]);
+        dms_json(['documents' => dms_shared_with_me($u)]);
+    }
+    case 'shares':
+    case 'share_add':
+    case 'share_revoke': {
+        if (!dms_shares_available()) dms_json(['error' => 'Sharing is not set up yet (run sql/020_dms_shares.sql).'], 503);
+        $d = dms_doc_for($u, $action === 'shares' ? $str('id') : (string) ($in['id'] ?? ''), DMS_P_VIEW);
+        if ($action === 'shares') {
+            if (dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') dms_json(['error' => 'Only the Dept Admin can see who a file is shared with.'], 403);
+            dms_json(['shares' => dms_share_list($d), 'blocked' => dms_share_block($u, $d), 'max_days' => DMS_SHARE_MAX_DAYS,
+                      'download_allowed' => $d['classification'] !== 'confidential']);
+        }
+        if ($action === 'share_add') {
+            [$id, $err] = dms_share_add($u, $d, (string) ($in['who'] ?? ''), (int) ($in['days'] ?? 0), !empty($in['download']), (string) ($in['reason'] ?? ''));
+            if ($err) dms_json(['error' => $err[0]], $err[1]);
+            dms_json(['id' => $id]);
+        }
+        $err = dms_share_revoke($u, $d, (int) ($in['share_id'] ?? 0));
+        if ($err) dms_json(['error' => $err[0]], $err[1]);
+        dms_json(['ok' => true]);
     }
 
     /* ── related documents (dms/lib/links.php) ── */
@@ -378,7 +408,7 @@ try {
             $copy = ' (PDF copy)';
         }
 
-        dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $v['version_no'] . $copy . ($d['perms'] && dms_ws_role($u, $d['workspace_id']) === null ? ' [' . (dms_break_glass_active($u, $d['workspace_id']) ? 'BREAK-GLASS' : 'policy') . ']' : ''));
+        dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $v['version_no'] . $copy . ($d['perms'] && dms_ws_role($u, $d['workspace_id']) === null ? ' [' . (dms_break_glass_active($u, $d['workspace_id']) ? 'BREAK-GLASS' : (dms_share_active($u, $d['id']) ? 'shared' : 'policy')) . ']' : ''));
         if (dms_ws_role($u, $d['workspace_id']) === null && dms_break_glass_active($u, $d['workspace_id'])) {
             // break-glass reads are told to the owning Dept Admins every time
             $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");

@@ -222,6 +222,9 @@ function dms_folder_perms(array $u, array $folder): int
 function dms_doc_perms(array $u, array $doc, array $folder): int
 {
     $bits = dms_folder_perms($u, $folder);
+    // no rights through the workspace: a file shared with this person on its own (dms/lib/shares.php) gives VIEW
+    // and PREVIEW (and DOWNLOAD if chosen) on this one document; the rules below still apply on top
+    if (!$bits && function_exists('dms_share_bits')) $bits = dms_share_bits($u, $doc);
     if (!$bits) return 0;
     $wsRole = dms_ws_role($u, $doc['workspace_id']);
     // Restricted: metadata only for everyone but the Dept Admin. A browser preview hands over the full file, so

@@ -344,6 +344,7 @@
         sel.appendChild(el('option', { value: '', text: 'No workspace' }));
         $('dms-role-line').textContent = 'No document workspace';
         $('dms-none').hidden = false;
+        loadShared();
         document.querySelectorAll('[data-nav]').forEach(function (b) { b.disabled = true; });
         $('view-h').textContent = 'Documents';
         $('view-line').textContent = '';
@@ -920,6 +921,16 @@
         ? 'Restricted document: you can read it as page images marked with your name. It cannot be downloaded or printed from here.'
         : 'Restricted document: only the Dept Admin can open or download it. Everyone else sees its details only.' }));
     }
+    if (doc.shared_with_me) {
+      var sw = doc.shared_with_me;
+      body.appendChild(el('div', { class: 'dms-notice dms-notice--share' },
+        el('p', { text: 'Shared with you by ' + (sw.by || 'the Dept Admin') + ' until ' + when(sw.until) + '. Reason: ' + sw.reason }),
+        el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Remove from my list', onclick: function () {
+          confirmBox('Remove this file from your list?', 'You will no longer be able to open it. Only its Dept Admin can share it with you again.', 'Remove', true).then(function (ok) {
+            if (ok) post('share_revoke', { id: doc.id, share_id: sw.id }).then(function () { $('dms-doc').close(); flash('Removed. You can no longer open "' + doc.name + '".'); loadShared(); }).catch(fail);
+          });
+        } })));
+    }
     if (doc.legal_hold) {
       body.appendChild(el('p', { class: 'dms-notice dms-notice--hold' }, icon('lock'),
         el('span', { text: 'Legal hold since ' + when(doc.legal_hold.at) + ': ' + (doc.legal_hold.reason || '') + '. It cannot be deleted or given new versions until the Dept Admin lifts the hold.' })));
@@ -963,6 +974,7 @@
     // metadata
     body.appendChild(metaSection(doc, has(p, 'EDIT_METADATA')));
     body.appendChild(linksSection(doc));
+    if (doc.is_dept_admin) body.appendChild(sharesSection(doc));
 
     // versions
     var vs = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-ver-h' }, el('h3', { id: 'dms-ver-h', class: 'dms-sub-h', text: 'Versions' }));
@@ -1517,6 +1529,7 @@
   }
 
   function loadMine() {
+    loadShared();
     var parts = [['checkouts', 'dms-my-checkouts', 'You have no files checked out.'],
                  ['starred', 'dms-my-starred', 'No starred files yet. Open a file and choose Star to keep it here.'],
                  ['recent', 'dms-my-recent', 'Files you open will appear here.']];
@@ -1802,6 +1815,102 @@
       }).catch(function (ex) { if (!(ex && ex.sessionEnded)) status.textContent = ex.message; });
     });
     body.appendChild(form);
+  }
+
+  /* ── sharing one file outside the department (dms/lib/shares.php) ── */
+  function dateOnly(iso) { return iso ? when(iso).replace(/,.*$/, '') : ''; }
+  /** "Shared with you": in My documents, and on its own for someone with no workspace. */
+  function loadShared() {
+    return api('shared_with_me').then(function (r) {
+      var docs = r.documents || [];
+      var noWs = !state.workspaces.length;
+      var box = noWs ? $('dms-none-shared') : $('dms-my-shared-box');
+      var holder = clear(noWs ? $('dms-none-shared-list') : $('dms-my-shared'));
+      box.hidden = !docs.length;
+      if (!docs.length) return;
+      var ul = el('ul', { class: 'dms-shared', role: 'list' });
+      docs.forEach(function (d) {
+        ul.appendChild(el('li', { class: 'dms-shared__item' },
+          el('div', { class: 'dms-shared__main' },
+            el('button', { type: 'button', class: 'dms-link__name', 'data-no-i18n': '', text: d.name, onclick: function () { openDoc(d.id); } }),
+            el('span', { class: 'dms-link__meta' }, el('span', { 'data-no-i18n': '', text: d.workspace }), classBadge(d.classification),
+              el('span', { text: has(d.perms, 'DOWNLOAD') ? 'View and download' : 'View only' })),
+            el('p', { class: 'dms-link__note' }, el('span', { text: 'From ' + (d.by || 'the Dept Admin') + ': ' }), el('span', { 'data-no-i18n': '', text: d.reason }))),
+          el('span', { class: 'dms-shared__until', text: 'Until ' + dateOnly(d.expires_at) })));
+      });
+      holder.appendChild(ul);
+    }).catch(function () {});
+  }
+  function sharesSection(doc) {
+    var sec = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-share-sh' },
+      el('h3', { id: 'dms-share-sh', class: 'dms-sub-h', text: 'Shared outside the department' }));
+    var list = el('ul', { class: 'dms-links', role: 'list' });
+    var note = el('p', { class: 'form__note', text: 'Loading…' });
+    sec.append(note, list);
+    var addBtn = null;
+    function load() {
+      return api('shares', { id: doc.id }).then(function (r) {
+        var all = r.shares || [], act = all.filter(function (s) { return s.active; }), ended = all.filter(function (s) { return !s.active; });
+        clear(list);
+        note.textContent = r.blocked ? r.blocked : (act.length ? '' : 'Not shared with anyone outside the department.');
+        note.hidden = !r.blocked && act.length > 0;
+        act.forEach(function (s) { list.appendChild(shareRow(s)); });
+        if (ended.length) {
+          var det = el('details', { class: 'dms-share-ended' }, el('summary', { text: ended.length === 1 ? '1 ended share' : ended.length + ' ended shares' }));
+          var ul = el('ul', { class: 'dms-links', role: 'list' });
+          ended.forEach(function (s) { ul.appendChild(shareRow(s)); });
+          det.appendChild(ul);
+          list.appendChild(el('li', null, det));
+        }
+        if (!r.blocked && !addBtn) {
+          addBtn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Share with someone outside the department', onclick: function () { shareDialog(doc, r, load); } });
+          sec.appendChild(addBtn);
+        }
+      });
+    }
+    function shareRow(s) {
+      var state_ = s.active ? 'Until ' + dateOnly(s.expires_at)
+        : s.revoked ? 'Ended by ' + (s.revoked.by || 'someone') + ' on ' + dateOnly(s.revoked.at) : 'Ended on ' + dateOnly(s.expires_at);
+      return el('li', { class: 'dms-link' + (s.active ? '' : ' is-ended') },
+        el('span', { class: 'dms-link__kind', text: s.can_download ? 'View and download' : 'View only' }),
+        el('div', { class: 'dms-link__main' },
+          el('span', { class: 'dms-share__who' }, el('strong', { 'data-no-i18n': '', text: s.name }), ' ',
+            el('span', { class: 'dms-link__num', 'data-no-i18n': '', text: s.employee_id || '' }), s.department ? el('span', { 'data-no-i18n': '', text: ' · ' + s.department }) : null),
+          el('span', { class: 'dms-link__meta' }, el('span', { text: state_ }), s.by ? el('span', { text: 'Shared by ' + s.by }) : null),
+          el('p', { class: 'dms-link__note', 'data-no-i18n': '', text: s.reason })),
+        s.active ? el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () {
+          confirmBox('End this share?', s.name + ' will no longer be able to open this file, and will be told.', 'End share', true).then(function (ok) {
+            if (ok) post('share_revoke', { id: doc.id, share_id: s.id }).then(function () { flash('Share ended.'); load(); }).catch(fail);
+          });
+        } }, el('span', { 'aria-hidden': 'true', text: 'End' }), el('span', { class: 'sr-only', text: 'End the share with ' + s.name })) : null);
+    }
+    load().catch(function (e) { if (e && e.sessionEnded) return; note.textContent = e.message; });
+    return sec;
+  }
+  function shareDialog(doc, info, reload) {
+    var d = $('dms-share-d'), dl = $('dms-share-dl');
+    $('dms-share-who').value = '';
+    $('dms-share-reason').value = '';
+    $('dms-share-days').value = '30';
+    dl.checked = false;
+    dl.disabled = !info.download_allowed;
+    $('dms-share-dl-note').textContent = info.download_allowed ? 'Without this, the person can only view the file in the browser.'
+      : 'Confidential files can only be viewed, not downloaded, when shared.';
+    $('dms-share-form').onsubmit = function (e) {
+      e.preventDefault();
+      var who = $('dms-share-who').value.trim(), why = $('dms-share-reason').value.trim();
+      if (!who) { flash('Enter the employee ID or email of the person.', true); $('dms-share-who').focus(); return; }
+      if (why.length < 5) { flash('Say why the file is shared (at least 5 characters).', true); $('dms-share-reason').focus(); return; }
+      var ok = $('dms-share-ok');
+      ok.disabled = true;
+      post('share_add', { id: doc.id, who: who, days: parseInt($('dms-share-days').value, 10), download: dl.checked, reason: why }).then(function () {
+        d.close();
+        flash('Shared. The person has been told.');
+        return reload();
+      }).catch(fail).then(function () { ok.disabled = false; });
+    };
+    openDialog(d);
+    $('dms-share-who').focus();
   }
 
   /* ── related files (dms/lib/links.php) ──────────────────────────── */

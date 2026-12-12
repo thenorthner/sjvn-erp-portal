@@ -641,6 +641,8 @@ return [
         'My documents' => 'मेरे दस्तावेज़',
         '{svg}<span>Download as ZIP</span>' => '{svg}<span>ZIP के रूप में डाउनलोड करें</span>',
         'Move' => 'स्थानांतरित करें',
+        'Shared with you' => 'आपके साथ साझा',
+        "Files another department's Dept Admin shared with you, until the date shown." => 'दूसरे विभाग के डिपार्टमेंट एडमिन द्वारा आपके साथ साझा की गई फ़ाइलें, दिखाई गई तिथि तक।',
         'Delete' => 'हटाएँ',
         'Change classification' => 'वर्गीकरण बदलें',
         'Clear selection' => 'चयन हटाएँ',

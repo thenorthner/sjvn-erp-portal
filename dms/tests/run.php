@@ -1535,6 +1535,94 @@ test(29, 'Related files: linking needs edit rights here and sight of the other f
     check($n0 === 1 && (int) q1('SELECT COUNT(*) FROM dms_doc_links WHERE from_id = ? OR to_id = ?', [$LK['C'], $LK['C']]) === 0, 'links go with a purged file');
 });
 
+/* ══ 30. sharing one file outside the department (dms/lib/shares.php) ═══════════════════════════════════════ */
+$SH = $fx(upload('fin_con', $FIN_ROOT, "Share-$RUN.pdf", pdf("share $RUN")), 'shared doc')['document_id'];
+$SH2 = $fx(upload('fin_con', $FIN_ROOT, "NotShared-$RUN.pdf", pdf("not shared $RUN")), 'unshared doc')['document_id'];
+
+test(30, 'Sharing: Dept Admin only, to a named non-member with a reason and an end date; read access to that one file only; Confidential view only, Restricted never; ends on expiry, revoke or by the person; audited', function () use ($SH, $SH2, $RUN, $AUD0, $FIN_ROOT) {
+    global $USERS;
+    $emp = static fn(string $k) => (string) q1('SELECT employee_id FROM users WHERE id = ?', [$USERS[$k]]);
+    $share = static fn(string $by, string $to, array $x = []) => post($by, 'share_add', $x + ['id' => $SH, 'who' => $emp($to), 'days' => 30, 'download' => true, 'reason' => 'Audit query 2026/14']);
+
+    expect(api('hr_mem', 'doc', ['id' => $SH]), 404, 'before sharing: HR cannot see it');
+    $r = $share('fin_con', 'hr_mem');
+    check($r['status'] === 403 && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'share' AND result = 'denied' AND object_id = ?", [$AUD0, $SH]) === 1, 'a contributor cannot share (audited)', $r['status']);
+    expect(api('fin_con', 'shares', ['id' => $SH]), 403, 'a contributor cannot see who it is shared with');
+
+    expect($share('fin_da', 'hr_mem'), 200, 'the Dept Admin shares it with an HR member for 30 days, with download');
+    $doc = api('hr_mem', 'doc', ['id' => $SH]);
+    check($doc['status'] === 200 && ($doc['json']['document']['shared_with_me']['reason'] ?? '') === 'Audit query 2026/14', 'HR now sees it, and why', $doc['status']);
+    check(array_values(array_diff($doc['json']['document']['perms'] ?? [], ['VIEW', 'PREVIEW', 'DOWNLOAD'])) === [], 'read rights only', $doc['json']['document']['perms'] ?? null);
+    expect(api('hr_mem', 'preview', ['id' => $SH]), 200, 'preview');
+    $dl = api('hr_mem', 'download', ['id' => $SH]);
+    check($dl['status'] === 200 && $dl['body'] === pdf("share $RUN"), 'download');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'download' AND object_id = ? AND user_id = ? AND detail LIKE '%[shared]%'", [$AUD0, $SH, $USERS['hr_mem']]) === 1, 'the download is audited as through a share');
+    expect(api('hr_mem', 'doc', ['id' => $SH2]), 404, 'another file in the same folder stays hidden');
+    expect(api('hr_mem', 'list', ['folder_id' => $FIN_ROOT]), 404, 'the folder stays hidden');
+    check(!in_array($SH, array_column(api('hr_mem', 'search', ['q' => "Share-$RUN"])['json']['results'] ?? [], 'id'), true), 'search does not find it (it is in "Shared with you" only)');
+    $sw = api('hr_mem', 'shared_with_me')['json']['documents'] ?? [];
+    check(count($sw) === 1 && $sw[0]['id'] === $SH && in_array('DOWNLOAD', $sw[0]['perms'], true), '"Shared with you" lists it', $sw);
+    expect(post('hr_mem', 'update_meta', ['id' => $SH, 'title' => 'x']), 404, 'cannot change its details');
+    expect(post('hr_mem', 'delete_doc', ['id' => $SH]), 404, 'cannot delete it');
+    expect(post('hr_mem', 'share_add', ['id' => $SH, 'who' => $emp('p2_mem'), 'days' => 7, 'reason' => 'pass it on']), 403, 'cannot share it on');
+    $n = qall("SELECT user_id, document_id FROM dms_notifications WHERE kind = 'share' AND document_id = ? ORDER BY id", [$SH]);
+    check(array_map('intval', array_column($n, 'user_id')) === [$USERS['hr_mem'], $USERS['fin_con']], 'the person and the owner are told', $n);
+
+    expect($share('fin_da', 'hr_mem'), 409, 'already shared with them');
+    expect($share('fin_da', 'fin_da'), 422, 'with oneself');
+    expect($share('fin_da', 'fin_view'), 409, 'with a member of the workspace');
+    expect($share('fin_da', 'sa1'), 422, 'with an IT Super Admin');
+    expect(post('fin_da', 'share_add', ['id' => $SH, 'who' => 'nobody-' . $RUN, 'days' => 7, 'reason' => 'reason here']), 404, 'unknown person');
+    expect($share('fin_da', 'p2_mem', ['days' => 0]), 422, '0 days');
+    expect($share('fin_da', 'p2_mem', ['days' => 91]), 422, '91 days');
+    expect($share('fin_da', 'p2_mem', ['reason' => 'abc']), 422, 'reason too short');
+    expect(post('fin_da', 'share_add', ['id' => $SH, 'who' => $emp('p2_mem'), 'days' => 7, 'reason' => 'reason here'], [], ['csrf' => 'none']), 403, 'without CSRF');
+    expect(api('fin_da', 'share_add', ['id' => $SH, 'who' => $emp('p2_mem'), 'days' => 7, 'reason' => 'reason here']), 405, 'over GET');
+    q('UPDATE users SET created_by = ? WHERE id = ?', [$USERS['fin_da'], $USERS['p2_mem']]);
+    $r = $share('fin_da', 'p2_mem');
+    q('UPDATE users SET created_by = NULL WHERE id = ?', [$USERS['p2_mem']]);
+    expect($r, 403, 'with an account the Dept Admin created (lineage)');
+
+    // classification: Confidential is view only, Restricted ends it while it lasts
+    expect(post('fin_da', 'update_meta', ['id' => $SH, 'classification' => 'confidential']), 200, 'made Confidential');
+    expect(api('hr_mem', 'download', ['id' => $SH]), 404, 'Confidential: no download through a share');
+    expect(api('hr_mem', 'preview', ['id' => $SH]), 200, 'but still viewable');
+    expect(post('fin_da', 'update_meta', ['id' => $SH, 'classification' => 'restricted']), 200, 'made Restricted');
+    expect(api('hr_mem', 'doc', ['id' => $SH]), 404, 'Restricted: the share stops working');
+    check((api('hr_mem', 'shared_with_me')['json']['documents'] ?? ['x']) === [], 'and it leaves "Shared with you"');
+    $r = api('fin_da', 'shares', ['id' => $SH]);
+    check(str_contains($r['json']['blocked'] ?? '', 'Restricted') && count($r['json']['shares'] ?? []) === 1, 'the Dept Admin sees why it cannot be shared now, and the existing share', $r['json'] ?? null);
+    expect($share('fin_da', 'p2_mem'), 409, 'Restricted files cannot be shared');
+    expect(post('fin_da', 'update_meta', ['id' => $SH, 'classification' => 'internal']), 200, 'back to Internal');
+    expect(api('hr_mem', 'doc', ['id' => $SH]), 200, 'the share works again until its end date');
+
+    // someone with no workspace at all
+    expect($share('fin_da', 'outsider', ['download' => false]), 200, 'shared, view only, with someone in no workspace');
+    $sw = api('outsider', 'shared_with_me')['json']['documents'] ?? [];
+    check(count($sw) === 1 && !in_array('DOWNLOAD', $sw[0]['perms'], true), 'they see it, view only', $sw);
+    expect(api('outsider', 'download', ['id' => $SH]), 404, 'no download');
+
+    // ending: by the Dept Admin, by the person, and by the date
+    $list = array_column(api('fin_da', 'shares', ['id' => $SH])['json']['shares'] ?? [], null, 'employee_id');
+    $sOut = $list[$emp('outsider')]['id'] ?? 0;
+    $sHr = $list[$emp('hr_mem')]['id'] ?? 0;
+    expect(post('hr_mem', 'share_revoke', ['id' => $SH, 'share_id' => $sOut]), 404, 'nobody else can end someone\'s share');
+    expect(post('fin_da', 'share_revoke', ['id' => $SH, 'share_id' => $sOut]), 200, 'the Dept Admin ends one');
+    expect(api('outsider', 'doc', ['id' => $SH]), 404, 'access gone at once');
+    check((int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'share' AND message LIKE '%ended your access%'", [$USERS['outsider']]) === 1, 'and they are told');
+    expect(post('fin_da', 'share_revoke', ['id' => $SH, 'share_id' => $sOut]), 404, 'already ended');
+    expect($share('fin_da', 'p2_mem'), 200, 'shared with a member of another project');
+    $sP2 = (int) q1('SELECT id FROM dms_shares WHERE document_id = ? AND user_id = ? AND revoked_at IS NULL', [$SH, $USERS['p2_mem']]);
+    expect(post('p2_mem', 'share_revoke', ['id' => $SH, 'share_id' => $sP2]), 200, 'they remove it from their own list');
+    expect(api('p2_mem', 'doc', ['id' => $SH]), 404, 'and can no longer open it');
+    q('UPDATE dms_shares SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?', [$sHr]);
+    expect(api('hr_mem', 'doc', ['id' => $SH]), 404, 'past its end date: gone');
+    $all = api('fin_da', 'shares', ['id' => $SH])['json']['shares'] ?? [];
+    check(count($all) === 3 && !array_filter($all, static fn($s) => $s['active']), 'ended shares stay listed for the Dept Admin', $all);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'share' AND result = 'success' AND object_id = ?", [$AUD0, $SH]) === 3
+        && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'unshare' AND result = 'success' AND object_id = ?", [$AUD0, $SH]) === 2, 'shares and endings audited');
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

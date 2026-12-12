@@ -28,6 +28,7 @@ require_once __DIR__ . '/lib/rendition.php';
 require_once __DIR__ . '/lib/bulk.php';
 require_once __DIR__ . '/lib/comments.php';
 require_once __DIR__ . '/lib/links.php';
+require_once __DIR__ . '/lib/shares.php';
 
 /* security headers for every DMS response (download/preview set their own stricter ones) */
 header('X-Content-Type-Options: nosniff');
