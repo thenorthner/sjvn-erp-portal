@@ -60,6 +60,28 @@ Nginx: `client_max_body_size 10m;` in the server block (one chunk plus form fiel
 - Remove `demo_login.php`, `hash.php` and `dms/config.local.php` from the server (the rules above also hide them).
 - The DMS storage and master key folders (`../sjvn_dms_storage`, `../sjvn_dms_keys`) stay outside the web root.
 - HTTPS only: the portal sends HSTS when it is reached over HTTPS.
+- The portal's own database account, never `root` (see the next section). On a real web server the portal refuses to start as `root` or with an empty password.
+
+## Database account (least privilege)
+
+Migrations run as the DBA. The portal and its cron jobs use their own account, made once by the DBA:
+
+```bash
+sudo php cli/db_user.php --user=sjvn_app --pass-file=/etc/sjvn/db.pass --owner=www-data
+```
+
+- The password is random, written to the new file (0600, owned by `--owner`) and never shown.
+- Rights, table by table in `sjvn`: SELECT, INSERT, UPDATE, DELETE. The audit log (`dms_audit_log`) gets SELECT and INSERT only, so its rows cannot be changed even if someone drops the protecting triggers. No CREATE, ALTER, DROP, GRANT, FILE, and nothing outside `sjvn`.
+- The DBA connection comes from `SJVN_DBA_USER` / `SJVN_DBA_PASS` / `SJVN_DBA_HOST` (default: `root` through the unix socket). `--dry-run` prints the statements.
+- **After every migration that adds a table**, give the account the new list: `php cli/db_user.php --user=sjvn_app --refresh`.
+
+Point the portal at it in the PHP-FPM pool (`env[...]`) or the Apache vhost (`SetEnv`), and set the same for the cron user:
+
+```
+SJVN_DB_HOST=localhost  SJVN_DB_NAME=sjvn  SJVN_DB_USER=sjvn_app  SJVN_DB_PASS_FILE=/etc/sjvn/db.pass
+```
+
+`SJVN_DB_PASS_FILE` keeps the password out of the process environment (`SJVN_DB_PASS` also works). The portal stops with "The service is not configured yet." and logs why if the file cannot be read, or if a real web server (not `php -S`, not a CLI job) is set to `root` or an empty password. `SJVN_DB_INSECURE_OK=1` lifts that check, for a developer's local Apache only.
 
 ## Behind a load balancer or reverse proxy
 

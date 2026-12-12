@@ -2367,7 +2367,7 @@ test(40, 'Two-person approval: a Super Admin only asks for a Project Admin or Au
 });
 
 /* ══ 41. signing key id (dms/lib/keys.php, audit alg 3) ═════════════════════════════════════════════════════ */
-test(41, 'Signing key: new audit rows are alg 3 and name their key; the chain checks across a change of key; swapping a key id, a downgrade or a missing key is caught; anchors and review seals name their key; old unkeyed ones still check; sign-with keeps the keyring', function () use ($RUN, $AUD0, $ROOT, $TMP) {
+test(41, 'Signing key: new audit rows are alg 3 and name their key; the chain checks across a change of key; swapping a key id, a downgrade or a missing key is caught; anchors and review seals name their key; old unkeyed ones still check; sign-with keeps the keyring', function () use ($RUN, $AUD0, $ROOT, $TMP, $FIN_ROOT) {
     global $ENV;
     $saved = $ENV;
     $k1 = getenv('DMS_MASTER_KEY') ?: trim((string) @file_get_contents(dirname($ROOT) . '/sjvn_dms_keys/master.key'));
@@ -2382,7 +2382,7 @@ test(41, 'Signing key: new audit rows are alg 3 and name their key; the chain ch
         return [proc_close($p), $out];
     };
     try {
-        api('fin_con', 'list', ['folder' => '']);
+        api('fin_con', 'list', ['folder_id' => $FIN_ROOT]);
         $last = qall('SELECT alg, key_id FROM dms_audit_log ORDER BY id DESC LIMIT 1')[0] ?? [];
         check((int) ($last['alg'] ?? 0) === 3 && ($last['key_id'] ?? '') === 'k1', 'a new audit row is alg 3, signed by k1', $last);
 
@@ -2424,8 +2424,6 @@ test(41, 'Signing key: new audit rows are alg 3 and name their key; the chain ch
     }
 });
 
-/* ── summary + cleanup ───────────────────────────────────────────────────── */
-$failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 /* ══ 42. digital signatures in PDFs (dms/lib/dsc.php) ═══════════════════════════════════════════════════════ */
 test(42, 'DSC check: a signed PDF shows its signer and is valid against the trusted CA file; a changed file shows a broken signature; additions after signing are flagged; two signatures; an expired certificate; no CA file or another CA: signer not confirmed; results kept per version and redone when the CA file changes; only PDFs, only for those who may preview', function () use ($RUN, $AUD0, $FIN_ROOT, $ROOT, $TMP) {
     global $ENV;
@@ -2480,6 +2478,80 @@ test(42, 'DSC check: a signed PDF shows its signer and is valid against the trus
 
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
 echo "\n" . str_repeat('─', 72) . "\n";
+/* ══ 43. least-privilege database account (cli/db_user.php, config/database.php) ═══════════════════════════ */
+test(43, 'DB account: db_user.php makes a portal account with a random password in a 0600 file (never printed); the portal works through it; it cannot change the audit log, create tables or read other databases; --refresh adds new tables; a real web server refuses root or an empty password; an unreadable password file stops the page', function () use ($RUN, $AUD0, $ROOT, $TMP, $FIN_ROOT) {
+    global $ENV;
+    $saved = $ENV;
+    $user = 'sjvn_t_' . strtolower($RUN);
+    $pf = "$TMP/db.pass";
+    $tbl = 'zz_t_' . strtolower($RUN);
+    $run = static function (array $args, array $env = []) use ($ROOT, &$ENV): array {
+        $p = proc_open(array_merge([PHP_BINARY], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $env + $ENV);
+        $out = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        return [proc_close($p), $out];
+    };
+    $cli = static fn(string ...$a) => $run(array_merge(["$ROOT/cli/db_user.php"], $a));
+    try {
+        [$c, $o] = $cli("--user=$user", '--refresh');
+        check($c === 1 && str_contains($o, 'does not exist'), '--refresh needs an existing account', $o);
+        check($cli('--user=root', "--pass-file=$pf")[0] === 2, 'root is refused');
+        check($cli("--user=$user")[0] === 2 && $cli("--user=$user", '--bogus')[0] === 2, 'bad arguments are refused');
+        [$c, $o] = $cli("--user=$user", "--pass-file=$pf", '--dry-run');
+        check($c === 0 && str_contains($o, "GRANT SELECT, INSERT ON `sjvn`.`dms_audit_log` TO '$user'@'localhost'") && str_contains($o, 'GRANT SELECT, INSERT, UPDATE, DELETE ON `sjvn`.`users`')
+              && !file_exists($pf) && (int) q1('SELECT COUNT(*) FROM mysql.user WHERE User = ?', [$user]) === 0, 'dry run: the statements, nothing changed', $o);
+
+        [$c, $o] = $cli("--user=$user", "--pass-file=$pf");
+        $pass = trim((string) @file_get_contents($pf));
+        check($c === 0 && strlen($pass) >= 40 && (fileperms($pf) & 0777) === 0600 && !str_contains($o, $pass), 'account made; the password is in a 0600 file and not printed', $o);
+        check($cli("--user=$user", "--pass-file=$TMP/other.pass")[0] === 1 && $cli("--user=$user", "--pass-file=$pf")[0] === 2, 'an existing account or password file is never replaced');
+
+        $ENV['SJVN_DB_USER'] = $user;
+        $ENV['SJVN_DB_PASS_FILE'] = $pf;
+        unset($ENV['SJVN_DB_PASS']);
+        $r = api('fin_con', 'list', ['folder_id' => $FIN_ROOT]);
+        check($r['status'] === 200 && (string) q1('SELECT ip FROM dms_audit_log ORDER BY id DESC LIMIT 1') !== '' && q1("SELECT action FROM dms_audit_log ORDER BY id DESC LIMIT 1") === 'list',
+              'the DMS works through the account and writes its audit row', $r);
+        $ENV = $saved;
+
+        $app = new mysqli('localhost', $user, $pass, 'sjvn');
+        $denied = static function (string $sql) use (&$app): bool {
+            try { $app->query($sql); return false; } catch (mysqli_sql_exception $e) { return in_array($e->getCode(), [1142, 1044, 1143], true); }
+        };
+        check($app->query('SELECT COUNT(*) FROM dms_audit_log')->fetch_row()[0] > 0, 'it can read the audit log');
+        check($denied('UPDATE dms_audit_log SET detail = detail WHERE id = 1') && $denied('DELETE FROM dms_audit_log WHERE id = 1'), 'it cannot change or delete audit rows (refused by rights, not only the triggers)');
+        check($denied("CREATE TABLE $tbl (id INT)") && $denied('DROP TRIGGER dms_audit_no_update') && $denied('ALTER TABLE users ADD COLUMN zz INT'), 'it cannot create, alter or drop anything');
+        check($denied('SELECT COUNT(*) FROM mysql.user'), 'it cannot read other databases');
+        $app->close();
+
+        q("CREATE TABLE $tbl (id INT)");
+        $app = new mysqli('localhost', $user, $pass, 'sjvn');
+        check($denied("SELECT * FROM $tbl"), 'a new table is out of reach until --refresh');
+        $app->close();
+        [$c, $o] = $cli("--user=$user", '--refresh');
+        $app = new mysqli('localhost', $user, $pass, 'sjvn');
+        $ok = true;
+        try { $app->query("SELECT * FROM $tbl"); } catch (mysqli_sql_exception $e) { $ok = false; }
+        check($c === 0 && $ok && $denied('UPDATE dms_audit_log SET detail = detail WHERE id = 1'), '--refresh gives the new table, the audit log stays insert-only', $o);
+        $app->close();
+
+        // config/database.php: what a real web server refuses
+        $probe = '<?php require "' . $ROOT . '/config/database.php"; foreach ([["fpm-fcgi","root","x"],["apache2handler","sjvn_app",""],["fpm-fcgi","sjvn_app","p"],["cli","root",""],["cli-server","root",""]] as [$s,$u,$p]) echo json_encode(portal_db_refusal(["user"=>$u,"pass"=>$p],$s)), "\n"; echo json_encode(portal_db_refusal(["user"=>"root","pass"=>""],"fpm-fcgi",true)), "\n";';
+        file_put_contents("$TMP/refuse.php", $probe);
+        $lines = explode("\n", trim($run(["$TMP/refuse.php"])[1]));
+        check(count($lines) === 6 && str_contains($lines[0], 'root') && str_contains($lines[1], 'empty') && $lines[2] === 'null' && $lines[3] === 'null' && $lines[4] === 'null' && $lines[5] === 'null',
+              'a web server refuses root and an empty password; CLI, php -S and SJVN_DB_INSECURE_OK pass', $lines);
+        file_put_contents("$TMP/pf.php", '<?php require "' . $ROOT . '/config/database.php"; portal_db_config(); echo "connected-config";');
+        [$c, $o] = $run(["$TMP/pf.php"], ['SJVN_DB_PASS_FILE' => "$TMP/missing.pass"]);
+        check(str_contains($o, 'not configured') && !str_contains($o, 'connected-config'), 'an unreadable password file stops the page', $o);
+    } finally {
+        $ENV = $saved;
+        q("DROP TABLE IF EXISTS $tbl");
+        if ((int) q1('SELECT COUNT(*) FROM mysql.user WHERE User = ?', [$user])) q("DROP USER '$user'@'localhost'");
+    }
+});
+
+/* ── summary + cleanup ───────────────────────────────────────────────────── */
+$failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", count($RESULTS), count($RESULTS) - count($failed), count($failed),
        $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
 if ($failed) echo 'FAILED: ' . implode(', ', array_map(static fn($r) => $r['n'], $failed)) . "\n";

@@ -42,9 +42,11 @@ function setup_keyed_rows(): ?int
 {
     try {
         mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-        $db = new mysqli('localhost', 'root', '', 'sjvn');
+        require_once dirname(__DIR__, 2) . '/config/database.php';   // the portal's own settings, not root (R5)
+        $c = portal_db_config();
+        $db = new mysqli($c['host'], $c['user'], $c['pass'], $c['name']);
         $n = 0;
-        foreach (['dms_versions' => 'SELECT COUNT(*) FROM dms_versions', 'dms_audit_log' => 'SELECT COUNT(*) FROM dms_audit_log WHERE alg = 2'] as $t => $sql) {
+        foreach (['dms_versions' => 'SELECT COUNT(*) FROM dms_versions', 'dms_audit_log' => 'SELECT COUNT(*) FROM dms_audit_log WHERE alg >= 2'] as $t => $sql) {
             $exists = $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$t'")->fetch_row()[0];
             if ((int) $exists === 0) continue;
             if ($t === 'dms_audit_log') {

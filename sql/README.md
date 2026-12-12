@@ -7,6 +7,8 @@ mysql -uroot < sql/001_setup.sql          # creates the sjvn database
 for f in sql/0[0-9][0-9]_*.sql; do [ "$f" = sql/001_setup.sql ] || mysql -uroot sjvn < "$f"; done
 ```
 
+On a server, run them as the DBA, then give the portal's own account any new tables: `php cli/db_user.php --user=sjvn_app --refresh` (see `docs/deploy-web-server.md`, "Database account").
+
 | File | What it adds | Was |
 |---|---|---|
 | `001_setup.sql` | Database, base `users` table, **two local test logins** (password `123456`: remove on a real server) | `setup.sql` |
