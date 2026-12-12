@@ -121,22 +121,35 @@ function dms_list_folder(array $u, array $folder, int $page = 1, string $sort = 
         }
     }
 
-    $st = $conn->prepare("SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND folder_id = ? AND deleted_at IS NULL AND name_lc LIKE ?");
+    // R8: total and pages count only what this user may view. Pass 1 takes the few columns the permission check
+    // needs for every match, in display order; pass 2 loads full rows for this page's ids only.
+    $st = $conn->prepare("SELECT d.id, d.classification, d.status, d.owner_id, d.locked_by, d.workspace_id, d.folder_id
+                          FROM dms_documents d WHERE d.workspace_id = ? AND d.folder_id = ? AND d.deleted_at IS NULL AND d.name_lc LIKE ?
+                          ORDER BY d.$order $dir, d.id $dir");
     $st->bind_param('sss', $folder['workspace_id'], $folder['id'], $like);
     $st->execute();
-    $total = (int) $st->get_result()->fetch_row()[0];
-
-    $xcol = dms_doc_types_available() ? 'd.expires_on' : 'NULL AS expires_on';
-    $st = $conn->prepare("SELECT d.id, d.name, d.title, d.doc_number, d.doc_type, d.doc_date, d.tags, d.classification, d.status, $xcol,
-                                 d.size_bytes, d.updated_at, d.owner_id, d.locked_by, d.workspace_id, d.folder_id, d.deleted_at,
-                                 u.name AS owner_name, (SELECT MAX(version_no) FROM dms_versions v WHERE v.document_id = d.id) AS version_no
-                          FROM dms_documents d LEFT JOIN users u ON u.id = d.owner_id
-                          WHERE d.workspace_id = ? AND d.folder_id = ? AND d.deleted_at IS NULL AND d.name_lc LIKE ?
-                          ORDER BY d.$order $dir LIMIT ? OFFSET ?");
-    $st->bind_param('sssii', $folder['workspace_id'], $folder['id'], $like, $lim, $off);
-    $st->execute();
-    $docs = [];
+    $visible = [];
     foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $d) {
+        if (dms_doc_perms($u, $d, $folder) & DMS_P_VIEW) $visible[] = $d['id'];
+    }
+    $total = count($visible);
+    $pageIds = array_slice($visible, $off, $lim);
+    $rows = [];
+    if ($pageIds) {
+        $xcol = dms_doc_types_available() ? 'd.expires_on' : 'NULL AS expires_on';
+        $marks = implode(',', array_fill(0, count($pageIds), '?'));
+        $st = $conn->prepare("SELECT d.id, d.name, d.title, d.doc_number, d.doc_type, d.doc_date, d.tags, d.classification, d.status, $xcol,
+                                     d.size_bytes, d.updated_at, d.owner_id, d.locked_by, d.workspace_id, d.folder_id, d.deleted_at,
+                                     u.name AS owner_name, (SELECT MAX(version_no) FROM dms_versions v WHERE v.document_id = d.id) AS version_no
+                              FROM dms_documents d LEFT JOIN users u ON u.id = d.owner_id
+                              WHERE d.id IN ($marks) AND d.deleted_at IS NULL");
+        $st->bind_param(str_repeat('s', count($pageIds)), ...$pageIds);
+        $st->execute();
+        $byId = array_column($st->get_result()->fetch_all(MYSQLI_ASSOC), null, 'id');
+        foreach ($pageIds as $id) if (isset($byId[$id])) $rows[] = $byId[$id];
+    }
+    $docs = [];
+    foreach ($rows as $d) {
         $bits = dms_doc_perms($u, $d, $folder);
         if (!($bits & DMS_P_VIEW)) continue;
         $d['perms'] = dms_perm_names($bits);

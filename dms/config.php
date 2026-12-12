@@ -30,7 +30,7 @@ $cfg = [
     'max_folder_depth' => (int) $env('DMS_MAX_FOLDER_DEPTH', 8),
     'recycle_days'     => (int) $env('DMS_RECYCLE_DAYS', 30),
     'idle_timeout_s'   => (int) $env('DMS_IDLE_TIMEOUT_MIN', 15) * 60,
-    'page_size'        => 100,
+    'page_size'        => max(10, min(500, (int) $env('DMS_PAGE_SIZE', '100'))),
     'zip_uncompressed_cap' => 1024 * 1024 * 1024,  // zip-bomb guard for Office files
 
     // Antivirus: 'clamd' (clamdscan), 'clamscan', or 'none'. With av_required=true a file that could not be

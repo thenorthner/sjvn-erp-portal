@@ -2025,6 +2025,34 @@ test(34, 'Keys: wrapped file keys name their key; a new local key and a Vault (H
     }
 });
 
+/* ══ 35. R8: list total and pages count only what the user may view ═══════════════════════════════════════ */
+test(35, 'List: total and pages count only viewable files; pages do not overlap or skip; order holds across pages', function () use ($RUN, $FIN_ROOT) {
+    global $ENV;
+    $saved = $ENV;
+    $ENV['DMS_PAGE_SIZE'] = '10';
+    try {
+        $f = post('fin_con', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Paging-$RUN"])['json']['id'] ?? '';
+        check($f !== '', 'folder made');
+        for ($i = 1; $i <= 12; $i++) upload('fin_con', $f, sprintf('p%02d-%s.txt', $i, $RUN), "page test $i\n");
+        $p1 = api('fin_view', 'list', ['folder_id' => $f, 'page' => 1])['json'] ?? [];
+        $p2 = api('fin_view', 'list', ['folder_id' => $f, 'page' => 2])['json'] ?? [];
+        $n1 = array_column($p1['documents'] ?? [], 'name');
+        $n2 = array_column($p2['documents'] ?? [], 'name');
+        check(($p1['total'] ?? 0) === 12 && ($p1['pages'] ?? 0) === 2 && count($n1) === 10 && count($n2) === 2, 'total 12, 2 pages, 10 + 2', [$p1['total'] ?? null, $p1['pages'] ?? null, count($n1), count($n2)]);
+        $all = array_merge($n1, $n2);
+        $sorted = $all; sort($sorted);
+        check(count(array_unique($all)) === 12 && $all === $sorted, 'no overlap, nothing skipped, sorted by name');
+        $d1 = array_column(api('fin_view', 'list', ['folder_id' => $f, 'page' => 1, 'dir' => 'desc'])['json']['documents'] ?? [], 'name');
+        check(($d1[0] ?? '') === sprintf('p12-%s.txt', $RUN), 'descending starts at the last name');
+        $flt = api('fin_view', 'list', ['folder_id' => $f, 'filter' => 'p1'])['json'] ?? [];
+        check(($flt['total'] ?? 0) === 3 && count($flt['documents'] ?? []) === 3, 'a filter counts only matches (p10, p11, p12)', $flt['total'] ?? null);
+        $p3 = api('fin_view', 'list', ['folder_id' => $f, 'page' => 3])['json'] ?? [];
+        check(($p3['documents'] ?? null) === [] && ($p3['total'] ?? 0) === 12, 'a page past the end is empty, total unchanged');
+    } finally {
+        $ENV = $saved;
+    }
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
