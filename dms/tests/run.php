@@ -2476,8 +2476,6 @@ test(42, 'DSC check: a signed PDF shows its signer and is valid against the trus
     }
 });
 
-$checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
-echo "\n" . str_repeat('─', 72) . "\n";
 /* ══ 43. least-privilege database account (cli/db_user.php, config/database.php) ═══════════════════════════ */
 test(43, 'DB account: db_user.php makes a portal account with a random password in a 0600 file (never printed); the portal works through it; it cannot change the audit log, create tables or read other databases; --refresh adds new tables; a real web server refuses root or an empty password; an unreadable password file stops the page', function () use ($RUN, $AUD0, $ROOT, $TMP, $FIN_ROOT) {
     global $ENV;
@@ -2552,8 +2550,150 @@ test(43, 'DB account: db_user.php makes a portal account with a random password 
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
+/* ══ 44. items that had no automated test (docs/dms-design.md 10) ═══════════════════════════════════════════ */
+test(44, 'Gaps closed: breadcrumb hides the names of folders above that one cannot see; a quarantined file is frozen for everyone but the Dept Admin and stays quarantined on a new version; the audit CSV neutralises formulas; erp_sync.php dry run changes nothing, a leaver loses every role, a mover loses the old department', function () use ($RUN, $AUD0, $ROOT, $TMP, $FIN_ROOT, $USERS, $WS_FIN, $WS_P2F, $P1) {
+    global $ENV;
+    // breadcrumb: Locked (no inheritance, fin_view not allowed) > Open (no inheritance, fin_view allowed)
+    $mk = static fn(string $parent, string $name) => post('fin_da', 'mkdir', ['parent_id' => $parent, 'name' => $name])['json']['id'] ?? '';
+    $L = $mk($FIN_ROOT, "Locked $RUN");
+    $O = $L ? $mk($L, "Open $RUN") : '';
+    expect(post('fin_da', 'set_inherit', ['id' => $L, 'inherit' => '0']), 200, 'Locked: no inheritance');
+    expect(post('fin_da', 'set_inherit', ['id' => $O, 'inherit' => '0']), 200, 'Open: no inheritance');
+    expect(post('fin_da', 'acl_set', ['folder_id' => $O, 'principal_type' => 'user', 'principal' => (string) $USERS['fin_view'], 'effect' => 'allow', 'perms' => ['VIEW']]), 200, 'fin_view allowed into Open only');
+    $r = api('fin_view', 'list', ['folder_id' => $O]);
+    $bc = $r['json']['breadcrumb'] ?? [];
+    check($r['status'] === 200 && count($bc) === 3 && $bc[1] === ['id' => null, 'name' => '…'] && ($bc[2]['id'] ?? '') === $O && !str_contains($r['body'], "Locked $RUN") && !str_contains($r['body'], $L),
+          'the folder above that one cannot see shows as "…", with no name and no id', $bc);
+    $bcDa = api('fin_da', 'list', ['folder_id' => $O])['json']['breadcrumb'] ?? [];
+    check(($bcDa[1]['name'] ?? '') === "Locked $RUN", 'the Dept Admin sees the full path');
+
+    // quarantine: frozen, and kept on a new version
+    $Q = upload('fin_con', $FIN_ROOT, "quar-$RUN.txt", "quarantine $RUN")['json']['document_id'] ?? '';
+    q("UPDATE dms_documents SET status = 'quarantined' WHERE id = ?", [$Q]);
+    try {
+        expect(post('fin_con', 'rename_doc', ['id' => $Q, 'name' => "quar2-$RUN.txt"]), 404, 'quarantined: the owner cannot rename');
+        expect(post('fin_con', 'update_meta', ['id' => $Q, 'title' => 'x']), 404, 'quarantined: the owner cannot edit details');
+        expect(post('fin_con', 'move_doc', ['id' => $Q, 'target_id' => $FIN_ROOT]), 404, 'quarantined: the owner cannot move');
+        expect(upload('fin_con', null, "quar-$RUN.txt", "v2 $RUN", ['document_id' => $Q]), 404, 'quarantined: the owner cannot add a version');
+        check(api('fin_con', 'download', ['id' => $Q])['status'] !== 200 && api('fin_da', 'download', ['id' => $Q])['status'] !== 200, 'nobody downloads a quarantined file, the Dept Admin included');
+        expect(post('fin_da', 'rename_doc', ['id' => $Q, 'name' => "quar-da-$RUN.txt"]), 200, 'the Dept Admin can still rename it');
+        $nv = upload('fin_da', null, "quar-da-$RUN.txt", "v2 by DA $RUN", ['document_id' => $Q]);
+        check($nv['status'] === 200 && q1('SELECT status FROM dms_documents WHERE id = ?', [$Q]) === 'quarantined' && (int) q1('SELECT COUNT(*) FROM dms_versions WHERE document_id = ?', [$Q]) === 2,
+              'a new version does not lift the quarantine', $nv['json'] ?? $nv['status']);
+    } finally {
+        q("UPDATE dms_documents SET status = 'available' WHERE id = ?", [$Q]);
+    }
+
+    // audit CSV: a cell that starts like a formula is exported as text
+    $probe = "$TMP/csvprobe.php";
+    file_put_contents($probe, '<?php define("DMS", true); $ROOT = ' . var_export($ROOT, true) . '; $DMS_CFG = require "$ROOT/dms/config.php"; require "$ROOT/db.php";'
+        . ' foreach (["util", "audit", "storage", "keys"] as $l) require_once "$ROOT/dms/lib/$l.php";'
+        . ' dms_audit("csv_probe", "probe", "csvprobe-' . $RUN . '", null, "success", "=HYPERLINK(\"http://x\",\"y\")", ' . (int) $USERS['fin_da'] . '); echo "ok";');
+    $p = proc_open([PHP_BINARY, $probe], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV);
+    $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+    proc_close($p);
+    $e = admin('aud', 'audit_export', ['object_id' => "csvprobe-$RUN"]);
+    check($o === 'ok' && str_contains($e['body'], "\"'=HYPERLINK(") && !preg_match('/(^|,)"?=HYPERLINK/m', $e['body']), 'the exported cell starts with a quote, not "="', [$o, substr($e['body'], 0, 400)]);
+
+    // erp_sync.php: leaver and mover, dry run first
+    $emp = static fn(string $k) => (string) q1('SELECT employee_id FROM users WHERE id = ?', [$USERS[$k]]);
+    $roles = static fn(string $k) => (int) q1('SELECT COUNT(*) FROM dms_role_assignments WHERE user_id = ?', [$USERS[$k]]);
+    $code = (string) q1('SELECT code FROM dms_projects WHERE id = ?', [$P1]);
+    $csv = "$TMP/hr.csv";
+    file_put_contents($csv, "employee_id,status,department,project_code\n{$emp('p2_mem')},separated,,\n{$emp('fin_view')},active,HR,$code\nNOBODY$RUN,active,HR,\n");
+    $sync = static function (string ...$a) use ($ROOT, &$ENV): array {
+        $p = proc_open(array_merge([PHP_BINARY, "$ROOT/dms/cli/erp_sync.php"], $a), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV);
+        $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        return [proc_close($p), $o];
+    };
+    $before = [$roles('p2_mem'), $roles('fin_view')];
+    check($sync()[0] !== 0, 'erp_sync without a file is refused');
+    [$c, $o] = $sync('--dry-run', $csv);
+    check($c === 1 && [$roles('p2_mem'), $roles('fin_view')] === $before && $before[0] > 0 && $before[1] > 0 && str_contains($o, "employee NOBODY$RUN not found"),
+          'dry run: reported, nothing changed; the unknown employee is listed and makes the exit code 1', $o);
+    [$c, $o] = $sync($csv);
+    check($roles('p2_mem') === 0, 'the leaver has no DMS role left', $o);
+    check((int) q1("SELECT COUNT(*) FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ?", [$USERS['fin_view'], $WS_FIN]) === 0, 'the mover lost the Finance role (no new role is given)', $o);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action IN ('erp_separation','erp_transfer')", [$AUD0]) >= 2, 'both changes are audited');
+});
+
+/* ══ 45. the pages in a real browser, and download headers over HTTP (dms/tests/ui_smoke.mjs) ═══════════════ */
+test(45, 'Browser: file list, selection bar, details panel (type form, versions, review, star), My documents, search with filters, signature check, Hindi, phone width, Approvals, audit verify, no JavaScript errors; HTTP: download and preview headers (attachment, UTF-8 name, nosniff, no-store, sandbox)', function () use ($RUN, $ROOT, $TMP, $FIN_ROOT, $USERS, $WS_FIN) {
+    global $ENV;
+    $chrome = getenv('DMS_TEST_CHROME') ?: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    // a real web server, with the fixture's settings and a session folder of its own
+    $sess = "$TMP/uisess";
+    @mkdir($sess, 0700, true);
+    $sock = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int) substr(strrchr(stream_socket_get_name($sock, false), ':'), 1);
+    fclose($sock);
+    $srv = proc_open([PHP_BINARY, '-d', "session.save_path=$sess", '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', "error_log=$TMP/ui-php.log", '-S', "127.0.0.1:$port", '-t', $ROOT],
+                     [1 => ['file', "$TMP/ui-srv.log", 'a'], 2 => ['file', "$TMP/ui-srv.log", 'a']], $sp, $ROOT, ['PHP_CLI_SERVER_WORKERS' => '4'] + $ENV);   // a page makes requests in parallel
+    for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) usleep(100000);
+    $base = "http://127.0.0.1:$port";
+    try {
+        // signed-in sessions, as the sign-in page leaves them
+        $sids = [];
+        foreach (['fin_con', 'sa1', 'aud'] as $k) {
+            $sid = 'ui' . strtolower($RUN) . bin2hex(random_bytes(8));
+            $u = qall('SELECT id, email, role, department FROM users WHERE id = ?', [$USERS[$k]])[0];
+            $data = ['dms_csrf' => bin2hex(random_bytes(32)), 'dms_last_seen' => time(), 'user_id' => (int) $u['id'], 'auth_at' => microtime(true) + 1,
+                     'email' => $u['email'], 'role' => $u['role'], 'department' => $u['department']];
+            $enc = '';
+            foreach ($data as $key => $val) $enc .= $key . '|' . serialize($val);
+            file_put_contents("$sess/sess_$sid", $enc);
+            $sids[$k] = $sid;
+        }
+        $tok = 'uitok' . strtolower($RUN);
+        $A = upload('fin_con', $FIN_ROOT, "$tok-alpha.txt", "alpha $RUN")['json']['document_id'] ?? '';
+        $B = upload('fin_con', $FIN_ROOT, "$tok-beta.txt", "beta $RUN")['json']['document_id'] ?? '';
+        $P = upload('fin_con', $FIN_ROOT, "$tok-plain.pdf", pdf("ui $RUN"))['json']['document_id'] ?? '';
+        $U = upload('fin_con', $FIN_ROOT, "रिपोर्ट-$RUN.pdf", pdf("hindi $RUN"))['json']['document_id'] ?? '';
+        if (!check($A && $B && $P && $U, 'files for the browser uploaded')) return;
+
+        // HTTP headers, from the real server
+        $get = static function (string $path, string $sid) use ($base): array {
+            $ctx = stream_context_create(['http' => ['header' => "Cookie: PHPSESSID=$sid\r\n", 'ignore_errors' => true, 'timeout' => 20]]);
+            $body = @file_get_contents($base . $path, false, $ctx);
+            $h = [];
+            foreach ($http_response_header ?? [] as $line) if (str_contains($line, ':')) { [$k, $v] = explode(':', $line, 2); $h[strtolower(trim($k))] = trim($v); }
+            return [(int) substr($http_response_header[0] ?? '', 9, 3), $h, (string) $body];
+        };
+        [$st, $h, $body] = $get("/dms_api.php?action=download&id=$U", $sids['fin_con']);
+        check($st === 200 && str_starts_with($h['content-disposition'] ?? '', 'attachment;') && str_contains($h['content-disposition'] ?? '', "filename*=UTF-8''" . rawurlencode("रिपोर्ट-$RUN.pdf"))
+              && ($h['content-type'] ?? '') === 'application/octet-stream' && ($h['x-content-type-options'] ?? '') === 'nosniff' && str_contains($h['cache-control'] ?? '', 'no-store')
+              && str_contains($h['content-security-policy'] ?? '', 'sandbox') && str_starts_with($body, '%PDF'), 'download: attachment with the UTF-8 name, octet-stream, nosniff, no-store, sandboxed', [$st, $h]);
+        [$st, $h] = $get("/dms_api.php?action=preview&id=$P", $sids['fin_con']);
+        check($st === 200 && str_starts_with($h['content-disposition'] ?? '', 'inline;') && ($h['content-type'] ?? '') === 'application/pdf' && str_contains($h['content-security-policy'] ?? '', "default-src 'none'")
+              && ($h['x-frame-options'] ?? '') === 'SAMEORIGIN' && str_contains($h['cache-control'] ?? '', 'no-store'), 'preview: inline PDF, locked-down CSP, same-origin framing only', [$st, $h]);
+        [$st] = $get("/dms_api.php?action=download&id=$U", 'nobody' . bin2hex(random_bytes(8)));
+        check($st === 401, 'no session: 401', $st);
+
+        if (!is_file($chrome)) { note("Chrome not found at $chrome (set DMS_TEST_CHROME): the browser checks were skipped"); return; }
+        $in = json_encode(['chrome' => $chrome, 'base' => $base, 'ws' => $WS_FIN, 'docs' => ['a' => $A, 'b' => $B, 'pdf' => $P],
+                           'names' => ['a' => "$tok-alpha.txt", 'pdf' => "$tok-plain.pdf"], 'token' => $tok, 'sids' => $sids, 'tmp' => $TMP,
+                           'data_words' => [(string) q1('SELECT department FROM dms_workspaces WHERE id = ?', [$WS_FIN])]]);
+        $p = proc_open(['node', '--experimental-websocket', '--no-warnings', "$ROOT/dms/tests/ui_smoke.mjs"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT);
+        fwrite($pp[0], $in);
+        fclose($pp[0]);
+        $out = stream_get_contents($pp[1]);
+        $err = stream_get_contents($pp[2]);
+        proc_close($p);
+        $res = json_decode(trim((string) strrchr("\n" . trim($out), "\n")), true);
+        if (!check(is_array($res) && count($res) >= 9, 'the browser checks ran', [$out, $err])) return;
+        foreach ($res as $r) check($r['ok'] === true, 'browser: ' . $r['name'], $r['detail']);
+        $log = (string) @file_get_contents("$TMP/ui-php.log");
+        check(!preg_match('/PHP (Fatal|Warning|Parse|Deprecated)/', $log), 'no PHP errors or warnings on the server', substr($log, 0, 600));
+    } finally {
+        proc_terminate($srv);
+        proc_close($srv);
+    }
+});
+
 printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", count($RESULTS), count($RESULTS) - count($failed), count($failed),
        $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
+$checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
+echo "\n" . str_repeat('─', 72) . "\n";
 if ($failed) echo 'FAILED: ' . implode(', ', array_map(static fn($r) => $r['n'], $failed)) . "\n";
 if (is_file("$TMP/php-errors.log") && filesize("$TMP/php-errors.log") > 0) {
     echo "\nServer-side error log (unique messages; the tampered-blob tests (14, 27, 31) and the key tests (34: Vault sealed, a swapped key) are expected to log 'integrity check failed'):\n";
