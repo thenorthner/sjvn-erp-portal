@@ -621,6 +621,7 @@ html[lang="hi"] .nb-card__t { font-family: var(--pt-serif-hi, var(--pt-serif)); 
 .srch__grp h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font: 400 1.625rem/1.2 var(--pt-serif); }
 .srch__grp h2 .ic { width: 20px; height: 20px; color: var(--pt-accent); }
 .srch__grp h2 .num { font: 400 1rem/1 var(--pt-sans); }
+.srch__sub { margin: 20px 0 8px; font: 600 .8125rem/1.3 var(--pt-sans); color: var(--pt-ink-3); }
 .srch__list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--pt-line); border-radius: 14px; background: #fff; overflow: hidden; }
 .srch__list li + li { border-top: 1px solid var(--pt-line); }
 .srch__row { display: grid; gap: 3px; padding: 14px 20px; color: inherit; text-decoration: none; transition: background-color var(--dur, .2s) var(--pt-ease); }
@@ -703,6 +704,25 @@ html[lang="hi"] .nb-card__t { font-family: var(--pt-serif-hi, var(--pt-serif)); 
 .lib-saved { margin-bottom: 32px; }
 .lib-saved h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; font: 400 1.5rem/1.2 var(--pt-serif); color: var(--pt-ink); }
 .lib-saved__n { font: 400 .875rem/1 var(--pt-mono); color: var(--pt-ink-3); }
+/* search inside the manuals: a page hit with the sentence it was found in, and the other pages that mention it */
+.lib-inside { margin-top: 32px; }
+.lib-inside:first-child { margin-top: 0; }
+.lib-inside h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; font: 400 1.5rem/1.2 var(--pt-serif); color: var(--pt-ink); }
+.lib-inside__note { margin: 0 0 8px; font-size: .875rem; color: var(--pt-ink-3); }
+.lib-inside.is-wait .lib-inside__note::after { content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 8px; vertical-align: -2px;
+  border: 2px solid var(--pt-line-3); border-top-color: var(--pt-accent); border-radius: 50%; animation: lib-spin .8s linear infinite; }
+@keyframes lib-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .lib-inside.is-wait .lib-inside__note::after { animation: none; } }
+.lib-hit { border-bottom: 1px solid var(--pt-line); }
+.lib-hit .lib-row { border-bottom: 0; align-items: start; }
+.lib-row__snip { display: block; margin-top: 6px; font-size: .875rem; line-height: 1.5; color: var(--pt-ink-2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lib-row__snip mark, .lib-hit mark, .lib-row mark { background: rgb(29 58 124 / .1); color: inherit; border-radius: 3px; padding: 0 1px; }
+.lib-hit__more { margin: -8px 0 0; padding: 0 var(--s-2, 8px) 12px calc(40px + var(--s-4, 16px) + var(--s-2, 8px)); font-size: .8125rem; color: var(--pt-ink-3); }
+.lib-hit__more a { color: var(--pt-accent); font-variant-numeric: tabular-nums; padding: 2px 1px; }
+.lib-hit__more a:focus-visible { outline: 2px solid var(--pt-accent); outline-offset: 1px; border-radius: 3px; }
+@media (max-width: 599px) { .lib-hit__more { padding-left: var(--s-2, 8px); margin-top: 0; } }
+html.a11y-dark .lib-row__snip mark { background: #ff0; color: #000; }
 @media (max-width: 899px) {
   .page-manuals .viewer__bar { flex-wrap: wrap; }
   .viewer__rate { order: 3; width: 100%; margin-left: 0; justify-content: space-between; }

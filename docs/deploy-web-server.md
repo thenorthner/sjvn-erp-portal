@@ -24,7 +24,7 @@ server {
     error_page 500 502 503 504 /500.html;
 
     # internal folders and files are never served
-    location ~ ^/(partials|lang|dms|docs|config|sql|shots|\.taste-skill|\.git|\.claude)(/|$) { return 404; }
+    location ~ ^/(partials|lang|dms|docs|config|sql|cli|shots|\.taste-skill|\.git|\.claude)(/|$) { return 404; }
     location ~ \.(sql|md|lock|log|ini|sh|bak|dist|env)$                          { return 404; }
     location ~ ^/(db|hash|totp|header|footer|demo_login)\.php$                     { return 404; }
     location ~ /\.                                                                  { return 404; }
@@ -88,11 +88,13 @@ Run these as the web server's user, not root. Each one is safe to run again if a
 
 ```
 */10 * * * *  php /var/www/sjvn/dms/cli/textindex.php          # file text for content search (Public and Internal files only)
+15 1 * * *    php /var/www/sjvn/cli/manuals_index.php --quiet  # text of every user manual page, for search inside manuals; re-reads only changed files
 30 2 * * *    php /var/www/sjvn/dms/cli/import.php --reap      # clears unfinished chunked uploads
 0 6 1 * *     php /var/www/sjvn/dms/cli/retention.php          # tells Dept Admins which files have passed their retention period; never deletes
 0 3 2 1 *     php /var/www/sjvn/dms/cli/audit_archive.php --export --from=<last year start> --to=<last year end> --out=/backup/audit/
 ```
 
 - `textindex.php` needs `pdftotext`, `pdftoppm` and `tesseract` (with the `eng` data; add `hin` for Hindi scans).
+- `cli/manuals_index.php` needs `pdftotext` (and `pdftoppm`, `pdfinfo` and `tesseract` for the scanned manuals). Run it once by hand after deploying and after copying new manuals into `pdf/`; the first run reads all ~2,200 pages (about 80 seconds, most of it OCR of three scanned manuals). Without it the library still searches manual names.
 - The Restricted watermarked viewer needs `pdftoppm`, `pdfinfo` and PHP GD with FreeType. Set `DMS_WATERMARK_FONT` to a TTF file if DejaVu Sans is not installed.
 - `audit_archive.php` only copies the audit log into a sealed, gzipped file; it never deletes rows. Check an archive with `php dms/cli/audit_archive.php --verify --in=<file> --against-db`. Keep archives with the backups, away from the database server.

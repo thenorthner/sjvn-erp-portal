@@ -2,7 +2,7 @@
 
 The intranet portal for SJVN Limited's SAP ERP users. It does three jobs:
 
-1. **User manuals:** a searchable library of 102 SAP step-by-step manuals across 20 modules, viewed in the browser.
+1. **User manuals:** a library of 102 SAP step-by-step manuals across 20 modules, viewed in the browser. Search finds a manual by name, module, T-code or any words inside it, and opens it at the page where they appear.
 2. **Document Management System (DMS):** department workspaces for project documents, with encrypted storage, per-folder permissions, versioning, retention and an append-only audit log.
 3. **Portal services:** sign-in with two-factor authentication, notice board, employee directory, holiday calendar and portal-wide search, in English and Hindi.
 
@@ -34,10 +34,11 @@ php -d upload_max_filesize=50M -d post_max_size=55M -S localhost:8000 -t .
 
 Open http://localhost:8000. Test logins from `sql/001_setup.sql`: `admin@sjvn.test` and `user@sjvn.test`, password `123456`. The first sign-in asks you to set up an authenticator app.
 
-To make searching inside documents work locally, run the indexer once (on a server, cron runs it every 10 minutes):
+To make searching inside manuals and documents work locally, run the two indexers once (on a server, cron runs them):
 
 ```bash
-php dms/cli/textindex.php
+php cli/manuals_index.php      # every page of every user manual; OCR for scanned ones
+php dms/cli/textindex.php      # DMS documents
 ```
 
 ## Tests
@@ -55,6 +56,7 @@ These are DMS security and functional tests. They build an isolated fixture, cal
 | `*.php` (root) | Pages and endpoints. Each file is one URL |
 | `partials/` | Shared code included by pages: session and CSRF, header, footer, i18n, manuals data |
 | `config/` | Database settings loader (`database.php`) and the example file |
+| `cli/` | Portal jobs run from a terminal or cron: `manuals_index.php` builds the search index of the manuals |
 | `dms/` | DMS core: `lib/` (authorisation, storage encryption, audit, quota, repository), `cli/` (scheduled jobs), `tests/` |
 | `dms_api.php`, `dms_admin_api.php` | DMS JSON APIs for content and for administration |
 | `assets/` | CSS, JavaScript, icons and self-hosted fonts |
@@ -63,7 +65,7 @@ These are DMS security and functional tests. They build an isolated fixture, cal
 | `sql/` | Database migrations in run order (see [sql/README.md](sql/README.md)) |
 | `docs/` | Design, security and deployment documents |
 
-`.htaccess` (and the matching Nginx rules in the deployment guide) blocks web access to `partials/`, `config/`, `sql/`, `dms/`, `docs/` and to `.sql` and `.md` files.
+`.htaccess` (and the matching Nginx rules in the deployment guide) blocks web access to `partials/`, `config/`, `sql/`, `cli/`, `dms/`, `docs/` and to `.sql` and `.md` files.
 
 ## Security model, in brief
 

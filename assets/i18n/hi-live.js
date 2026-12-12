@@ -369,7 +369,17 @@ window.I18N_HI = {
     'Thank you for the answer.': 'उत्तर के लिए धन्यवाद।',
     'Thank you. The ERP team sees which manuals help.': 'धन्यवाद। ERP टीम देखती है कि कौन-सी पुस्तिकाएँ मदद करती हैं।',
     'Thank you. Your note goes to the ERP team.': 'धन्यवाद। आपकी टिप्पणी ERP टीम को जाती है।',
-    'All departments · ': 'सभी विभाग · '
+    'All departments · ': 'सभी विभाग · ',
+    /* manual library search (pdf.php) */
+    'Found inside manuals': 'पुस्तिकाओं के भीतर मिला',
+    'Searching the text of every manual…': 'हर पुस्तिका का पाठ खोजा जा रहा है…',
+    'Searching inside the manuals…': 'पुस्तिकाओं के भीतर खोजा जा रहा है…',
+    'Search inside the manuals is not available right now; the names above are still searched.': 'पुस्तिकाओं के भीतर खोज अभी उपलब्ध नहीं है; ऊपर नाम से खोज चल रही है।',
+    'No manual matches': 'कोई पुस्तिका नहीं मिली',
+    'Clear search': 'खोज हटाएँ',
+    'All modules': 'सभी मॉड्यूल',
+    'Also on page': 'पृष्ठ पर भी:',
+    'Also on pages': 'पृष्ठों पर भी:'
   },
   prefix: [
     ['Checked out by ', 'चेक आउट किया: '],
@@ -442,6 +452,17 @@ window.I18N_HI = {
     [/^(\d+) departments?$/, '$1 विभाग'],
     [/^(\d+) projects?$/, '$1 परियोजनाएँ'],
     [/^(\d+) files?$/, '$1 फ़ाइलें'],
-    [/^(.+) of (.+) \((\d+%)\)$/, '$2 में से $1 ($3)']
+    [/^(.+) of (.+) \((\d+%)\)$/, '$2 में से $1 ($3)'],
+    /* manual library search (pdf.php) */
+    [/^Results for (“.*”)$/, '$1 के परिणाम'],
+    [/^(\d+) manuals? match(?:es)?$/, '$1 पुस्तिकाएँ मिलीं'],
+    [/^(\d+) manuals? match(?:es)? by name · searching inside the manuals…$/, 'नाम से $1 पुस्तिकाएँ मिलीं · पुस्तिकाओं के भीतर खोजा जा रहा है…'],
+    [/^(\d+) manuals? match(?:es)? by name · (\d+) more mentions? it inside$/, 'नाम से $1 पुस्तिकाएँ मिलीं · $2 और के भीतर उल्लेख है'],
+    [/^(\d+) manuals? mentions? (“.*”) inside$/, '$1 पुस्तिकाओं के भीतर $2 का उल्लेख है'],
+    [/^Pages that mention (“.*”)\. Each manual opens at that page\.$/, 'वे पृष्ठ जिनमें $1 का उल्लेख है। हर पुस्तिका उसी पृष्ठ पर खुलती है।'],
+    [/^Page (\d+) \(contents\)$/, 'पृष्ठ $1 (विषय-सूची)'],
+    [/^Page (\d+)$/, 'पृष्ठ $1'],
+    [/^and (\d+) more pages?$/, 'और $1 अन्य पृष्ठ'],
+    [/^No manual has (“.*”) in its name, module or text\. Try a shorter word, such as “asset” or “leave”, or browse the modules\.$/, 'किसी पुस्तिका के नाम, मॉड्यूल या पाठ में $1 नहीं है। छोटा शब्द आज़माएँ, जैसे “asset” या “leave”, या मॉड्यूल देखें।']
   ]
 };

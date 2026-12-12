@@ -21,6 +21,7 @@ for f in sql/0[0-9][0-9]_*.sql; do [ "$f" = sql/001_setup.sql ] || mysql -uroot 
 | `010_dms_bulk.sql` | DMS bulk import runs, resumable uploads, full-text index on document metadata | `dms_bulk.sql` |
 | `011_dms_retention.sql` | DMS retention rules | `dms_retention.sql` |
 | `012_dms_text.sql` | Text extracted from documents, for search inside files | `dms_text.sql` |
+| `013_manual_text.sql` | Text of every user manual page, for search inside manuals (filled by `php cli/manuals_index.php`) | new |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 
