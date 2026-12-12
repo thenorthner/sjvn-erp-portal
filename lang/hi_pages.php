@@ -612,6 +612,10 @@ return [
         '{svg}Members' => '{svg}सदस्य',
         '{svg}Reports' => '{svg}रिपोर्ट',
         '{svg}Email and scanner' => '{svg}ईमेल और स्कैनर',
+        '{svg}Blocked files' => '{svg}रोकी गई फ़ाइलें',
+        'Files blocked or waiting for a scan' => 'रोकी गई या स्कैन की प्रतीक्षा में फ़ाइलें',
+        'Nobody can open a blocked file. If you think the scanner was wrong, scan it again. If a later version is clean, you can release the file: the blocked version stays blocked for good. Otherwise move the file to the recycle bin.' => 'रोकी गई फ़ाइल कोई नहीं खोल सकता। अगर आपको लगता है कि स्कैनर से गलती हुई, तो उसे दोबारा स्कैन करें। अगर बाद का संस्करण साफ़ है, तो आप फ़ाइल छोड़ सकते हैं: रोका गया संस्करण हमेशा रुका रहेगा। नहीं तो फ़ाइल को रीसायकल बिन में डालें।',
+        'No virus scanner is set up on this server, so files cannot be scanned again here. Ask IT.' => 'इस सर्वर पर कोई वायरस स्कैनर नहीं है, इसलिए यहाँ फ़ाइलें दोबारा स्कैन नहीं हो सकतीं। आईटी से पूछें।',
         /* email and scanner intake (dms/lib/intake.php) */
         'Add an email address or a scanner' => 'ईमेल पता या स्कैनर जोड़ें',
         "Files sent to the address, or scanned into the scanner's folder, are stored in the folder you choose, with the same checks as an upload. They usually arrive within two minutes." => 'पते पर भेजी गई या स्कैनर के फ़ोल्डर में स्कैन की गई फ़ाइलें आपके चुने फ़ोल्डर में, अपलोड जैसी ही जाँच के साथ रखी जाती हैं। वे आमतौर पर दो मिनट में पहुँच जाती हैं।',

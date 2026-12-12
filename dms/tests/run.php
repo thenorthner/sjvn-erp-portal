@@ -2087,6 +2087,97 @@ test(36, 'Client IP: headers believed only from a listed proxy; spoofed X-Forwar
     check($ips === ['198.51.100.8', '203.0.113.77'], 'audit: the client behind the proxy, and a direct client as itself', $ips);
 });
 
+/* ══ 37. quarantine review (dms/lib/quarantine.php) ═══════════════════════════════════════════════════════ */
+test(37, 'Blocked files: only a Dept Admin reviews them; scan again (threat again, false positive, scanner down); release only when the latest version is clean, with a reason; the blocked version stays blocked; audited and other Dept Admins told', function () use ($RUN, $AUD0, $FIN_ROOT, $WS_FIN, $ROOT, $TMP, $USERS) {
+    global $ENV;
+    $saved = $ENV;
+    // a stand-in for clamscan: "EICAR-DMS-TEST" is a threat, unless the fp flag says the signature was fixed
+    @mkdir("$TMP/avbin", 0700, true);
+    file_put_contents("$TMP/avbin/clamscan", "#!/bin/sh\nfor f; do :; done\nif grep -q EICAR-DMS-TEST \"\$f\" && ! { [ -f \"$TMP/avbin/fp\" ] && grep -q FALSEPOS \"\$f\"; }; then echo \"\$f: Test FOUND\"; exit 1; fi\nexit 0\n");
+    chmod("$TMP/avbin/clamscan", 0700);
+    $noAv = ['DMS_AV_REQUIRED' => 'true', 'DMS_AV_ENGINE' => 'clamscan', 'PATH' => '/usr/bin:/bin'];
+    $withAv = ['DMS_AV_REQUIRED' => 'true', 'DMS_AV_ENGINE' => 'clamscan', 'PATH' => "$TMP/avbin:/usr/bin:/bin"];
+    $rescanCli = static function () use ($ROOT, $WS_FIN, $withAv, $saved): void {
+        $p = proc_open([PHP_BINARY, "$ROOT/dms/cli/rescan.php", "--workspace=$WS_FIN"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $withAv + $saved);
+        stream_get_contents($pp[1]); stream_get_contents($pp[2]); proc_close($p);
+    };
+    $st = static fn(string $id) => (string) q1('SELECT status FROM dms_documents WHERE id = ?', [$id]);
+    $vs = static fn(string $id) => array_column(qall('SELECT version_no, scan_status FROM dms_versions WHERE document_id = ? ORDER BY version_no', [$id]), 'scan_status', 'version_no');
+    $hasDoc = static fn(array $r, string $id) => in_array($id, array_column($r['json']['files'] ?? [], 'id'), true);
+    try {
+        // A: v1 clean; v2 arrives while the scanner is down, the cron scan then finds a threat
+        $A = upload('fin_con', $FIN_ROOT, "Blocked-A-$RUN.txt", "clean A $RUN\n")['json']['document_id'] ?? '';
+        $ENV = $noAv + $saved;
+        $r = upload('fin_con', null, "Blocked-A-$RUN.txt", "EICAR-DMS-TEST A2 $RUN\n", ['document_id' => $A]);
+        $B = upload('fin_con', $FIN_ROOT, "Blocked-B-$RUN.txt", "EICAR-DMS-TEST FALSEPOS B $RUN\n")['json']['document_id'] ?? '';
+        $C = upload('fin_con', $FIN_ROOT, "Blocked-C-$RUN.txt", "just waiting C $RUN\n")['json']['document_id'] ?? '';
+        $ENV = $saved;
+        check($r['status'] === 200 && ($vs($A)[2] ?? '') === 'pending' && ($vs($C)[1] ?? '') === 'pending', 'scanner down: new versions wait for a scan', [$vs($A), $vs($C)]);
+        $q = api('fin_da', 'quarantine', ['workspace_id' => $WS_FIN]);
+        check($q['status'] === 200 && $hasDoc($q, $C), 'a file waiting for a scan is listed');
+
+        // only the C one stays waiting: scan A and B through the normal cron job
+        q("UPDATE dms_versions SET scan_status = 'clean' WHERE document_id = ? AND scan_status = 'pending'", [$C]);
+        $rescanCli();
+        q("UPDATE dms_versions SET scan_status = 'pending' WHERE document_id = ?", [$C]);
+        check($st($A) === 'quarantined' && ($vs($A)[2] ?? '') === 'infected' && $st($B) === 'quarantined', 'the cron scan blocks A (v2) and B', [$st($A), $vs($A), $st($B)]);
+
+        // who may see and act
+        expect(api('fin_con', 'quarantine', ['workspace_id' => $WS_FIN]), 404, 'a contributor cannot open the review');
+        expect(post('fin_con', 'quarantine_rescan', ['id' => $A]), 404, 'a contributor cannot scan again');
+        expect(post('fin_view', 'quarantine_release', ['id' => $A, 'reason' => 'looks fine to me honestly']), 404, 'a viewer cannot release');
+        expect(post('p2_da', 'quarantine_release', ['id' => $A, 'reason' => 'looks fine to me honestly']), 404, "another workspace's Dept Admin cannot release");
+        $q = api('fin_da', 'quarantine', ['workspace_id' => $WS_FIN]);
+        $a = array_values(array_filter($q['json']['files'] ?? [], static fn($x) => $x['id'] === $A))[0] ?? [];
+        check(($a['status'] ?? '') === 'quarantined' && ($a['latest_ok'] ?? true) === false && ($a['blocked'] ?? 0) === 1 && $hasDoc($q, $B), 'the Dept Admin sees A (latest blocked) and B', $a);
+
+        // release refused while the latest version is blocked
+        expect(post('fin_da', 'quarantine_release', ['id' => $A, 'reason' => 'checked it by hand, fine']), 409, 'release refused: latest version blocked');
+        // scanner down: nothing changes
+        $ENV = $noAv + $saved;
+        expect(post('fin_da', 'quarantine_rescan', ['id' => $A]), 503, 'scanner down: scan again fails cleanly');
+        $ENV = ['DMS_AV_REQUIRED' => 'false', 'DMS_AV_ENGINE' => 'none'] + $saved;
+        expect(post('fin_da', 'quarantine_rescan', ['id' => $A]), 503, 'no scanner and scans not required: a blocked file is NOT cleared');
+        check($st($A) === 'quarantined' && ($vs($A)[2] ?? '') === 'infected', 'still blocked after that');
+        $ENV = $withAv + $saved;
+        $r = post('fin_da', 'quarantine_rescan', ['id' => $A]);
+        check($r['status'] === 200 && ($r['json']['status'] ?? '') === 'quarantined' && $st($A) === 'quarantined', 'scan again: threat found again, still blocked', $r['json'] ?? $r['status']);
+
+        // false positive: the signature is fixed, B is scanned again and opens
+        touch("$TMP/avbin/fp");
+        $r = post('fin_da', 'quarantine_rescan', ['id' => $B]);
+        $dl = api('fin_con', 'download', ['id' => $B]);
+        check(($r['json']['status'] ?? '') === 'available' && ($vs($B)[1] ?? '') === 'clean' && $dl['status'] === 200 && str_contains($dl['body'], 'FALSEPOS B'), 'false positive: B clean and opens again', $r['json'] ?? $r['status']);
+        // a waiting file is scanned on request too
+        $r = post('fin_da', 'quarantine_rescan', ['id' => $C]);
+        check(($r['json']['status'] ?? '') === 'available' && ($vs($C)[1] ?? '') === 'clean', 'a waiting file is scanned on request and opens');
+        $ENV = $saved;
+
+        // A: restore the clean v1 as v3, then release with a reason
+        $v1 = (string) q1('SELECT id FROM dms_versions WHERE document_id = ? AND version_no = 1', [$A]);
+        $v2 = (string) q1('SELECT id FROM dms_versions WHERE document_id = ? AND version_no = 2', [$A]);
+        expect(post('fin_da', 'restore_version', ['id' => $A, 'version_id' => $v2]), 404, 'the blocked version cannot be restored');
+        expect(post('fin_da', 'restore_version', ['id' => $A, 'version_id' => $v1]), 200, 'the clean v1 restored as v3');
+        check($st($A) === 'quarantined' && api('fin_con', 'download', ['id' => $A])['status'] !== 200, 'still blocked until someone releases it');
+        expect(post('fin_da', 'quarantine_release', ['id' => $A, 'reason' => 'short']), 422, 'release needs a real reason');
+        $n0 = (int) q1('SELECT COUNT(*) FROM dms_notifications WHERE user_id = ?', [$USERS['multi']]);
+        expect(post('fin_da', 'quarantine_release', ['id' => $A, 'reason' => "v3 is the clean v1 restored $RUN"]), 200, 'released');
+        $dl = api('fin_con', 'download', ['id' => $A]);
+        check($st($A) === 'available' && $dl['status'] === 200 && $dl['body'] === "clean A $RUN\n", 'A opens again, at v3');
+        check(api('fin_con', 'download', ['id' => $A, 'version_id' => $v2])['status'] !== 200 && api('fin_da', 'download', ['id' => $A, 'version_id' => $v2])['status'] !== 200, 'the blocked v2 still cannot be opened, not even by the Dept Admin');
+        check((int) q1('SELECT COUNT(*) FROM dms_notifications WHERE user_id = ?', [$USERS['multi']]) > $n0, 'the other Dept Admin is told');
+        expect(post('fin_da', 'quarantine_release', ['id' => $A, 'reason' => 'again, just to be sure']), 409, 'releasing twice is refused');
+        check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'av_release' AND result = 'success' AND detail LIKE ?", [$AUD0, "%clean v1 restored $RUN%"]) === 1, 'release audited with the reason');
+        check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'av_review_rescan' AND result = 'success'", [$AUD0]) >= 3
+            && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'quarantine' AND result = 'denied'", [$AUD0]) >= 1, 'scans and refusals audited');
+        $q = api('fin_da', 'quarantine', ['workspace_id' => $WS_FIN]);
+        $left = array_values(array_filter($q['json']['files'] ?? [], static fn($x) => $x['id'] === $A))[0] ?? [];
+        check(!$hasDoc($q, $B) && !$hasDoc($q, $C) && ($left['status'] ?? '') === 'available' && ($left['blocked'] ?? 0) === 1, 'the list keeps A (its blocked v2) but not B or C');
+    } finally {
+        $ENV = $saved;
+    }
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

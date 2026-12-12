@@ -10,9 +10,9 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['quarantine', 'intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
-const DMS_POST_ACTIONS = ['intake_add', 'intake_change', 'share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+const DMS_POST_ACTIONS = ['quarantine_rescan', 'quarantine_release', 'intake_add', 'intake_change', 'share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -141,6 +141,38 @@ try {
     }
 
     /* ── email and scanner intake (dms/lib/intake.php): the Dept Admin's side ── */
+    /* ── quarantine review (dms/lib/quarantine.php): Dept Admin only ── */
+    case 'quarantine': {
+        $wsId = $str('workspace_id');
+        if (!dms_is_uuid($wsId) || !dms_workspace($wsId)) dms_not_found();
+        if (dms_ws_role($u, $wsId) !== 'dept_admin') dms_deny($action, 'workspace', $wsId, $wsId);
+        $list = dms_quarantine_list($wsId);
+        dms_audit('quarantine_view', 'workspace', $wsId, $wsId, 'success', count($list) . ' files');
+        dms_json(['files' => $list, 'av_required' => (bool) $DMS_CFG['av_required'], 'engine' => $DMS_CFG['av_engine'] !== 'none']);
+    }
+    case 'quarantine_rescan':
+    case 'quarantine_release': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        if (dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') dms_deny($action, 'document', $d['id'], $d['workspace_id']);
+        try {
+            if ($action === 'quarantine_rescan') {
+                [$res, $status] = dms_quarantine_rescan($u, $d);
+                dms_json(['ok' => true, 'results' => $res, 'status' => $status]);
+            }
+            $reason = mb_substr(trim(preg_replace('/\s+/u', ' ', $str('reason'))), 0, 300);
+            if (mb_strlen($reason) < 10) dms_json(['error' => 'Say in a few words why this file is safe to release (at least 10 characters).'], 422);
+            dms_json(['ok' => true, 'released' => dms_quarantine_release($u, $d, $reason)]);
+        } catch (DomainException $e) {
+            $msg = ['scanner' => 'The virus scanner could not be reached, so nothing was changed. Try again later or ask IT.',
+                    'not_blocked' => 'This file is not blocked any more.',
+                    'latest_bad' => 'The latest version is still blocked or waiting for a scan. Restore an older clean version or add a clean one first.',
+                    'unreadable' => 'The stored content of this file cannot be read, so it cannot be scanned. Nothing was changed. Ask IT; you can still move it to the recycle bin.',
+                    'gone' => 'This file is no longer here.'][$e->getMessage()] ?? 'Nothing was changed.';
+            dms_audit($action === 'quarantine_rescan' ? 'av_review_rescan' : 'av_release', 'document', $d['id'], $d['workspace_id'], 'error', $e->getMessage());
+            dms_json(['error' => $msg], $e->getMessage() === 'scanner' ? 503 : 409);
+        }
+    }
+
     case 'intake':
     case 'intake_add': {
         if (!dms_intake_available()) dms_json(['error' => 'Email and scanner intake is not set up on this server.'], 503);

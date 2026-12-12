@@ -524,3 +524,12 @@
 .page-dms .dms-view-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--pt-line, rgba(0,0,0,.08)); border-radius: 12px; background: #f4f3f0; }
 .page-dms .dms-view-page { display: block; max-width: 100%; height: auto; margin: 0 auto; user-select: none; -webkit-user-drag: none; }
 @media print { .page-dms .dms-view-wrap { display: none !important; } }
+
+/* blocked files (quarantine review) */
+.page-dms .dms-q-cards { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.page-dms .dms-q-card { border: 1px solid var(--d-line); border-radius: var(--d-r-card, 12px); padding: 16px; display: grid; gap: 10px; }
+.page-dms .dms-q-note { margin: 0; color: var(--d-ink-2); }
+.page-dms .dms-q-vers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.page-dms .dms-q-vers li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-dms .dms-q-vno { font-weight: 600; min-width: 88px; }
+.page-dms .dms-q-release textarea { width: 100%; }

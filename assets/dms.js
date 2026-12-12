@@ -285,9 +285,9 @@
     var wsChanged = !state.ws || state.ws.id !== ws.id;
     state.ws = ws;
     $('dms-ws').value = ws.id;
-    var views = ['files', 'search', 'mine', 'reviews', 'recycle', 'members', 'reports', 'intake', 'notifications'];
+    var views = ['files', 'search', 'mine', 'reviews', 'recycle', 'members', 'reports', 'intake', 'blocked', 'notifications'];
     var v = views.indexOf(h.v) !== -1 ? h.v : 'files';
-    if ((v === 'members' || v === 'reports' || v === 'intake') && !isDA()) v = 'files';
+    if ((v === 'members' || v === 'reports' || v === 'intake' || v === 'blocked') && !isDA()) v = 'files';
     if (v === 'recycle' && !canWriteRole()) v = 'files';
     if (wsChanged) { renderWsChrome(); loadQuota(); refreshCheckoutCount(); }
     var f = UUID.test(h.f || '') ? h.f : ws.root_id;
@@ -311,6 +311,7 @@
       reviews: ['Reviews', 'Documents waiting for your decision, and the reviews you have sent.'],
       recycle: ['Recycle bin', isDA() ? 'Deleted folders and files of this workspace.' : 'Folders and files you deleted.'],
       members: ['Members', 'Who can open ' + (state.ws ? state.ws.label : 'this workspace') + ', and what they can do.'],
+      blocked: ['Blocked files', 'Files in ' + (state.ws ? state.ws.label : 'this workspace') + ' that the virus scan blocked, and what to do with them.'],
       intake: ['Email and scanner', 'Ways for files to arrive in ' + (state.ws ? state.ws.label : 'this workspace') + ' without uploading them one by one.'],
       reports: ['Reports', 'Figures for ' + (state.ws ? state.ws.label : 'this workspace') + ': files, storage, activity and reviews.'],
       notifications: ['Notifications', 'Messages about your documents and access.']
@@ -323,6 +324,7 @@
     if (v === 'members') loadMembers();
     if (v === 'reports') loadReport();
     if (v === 'intake') loadIntake();
+    if (v === 'blocked') loadBlocked();
     if (v === 'notifications') loadNotifs();
     if (v === 'mine') loadMine();
     if (v === 'reviews') document.dispatchEvent(new CustomEvent('dms:view', { detail: { view: v } }));
@@ -371,7 +373,7 @@
   $('dms-ws').addEventListener('change', function () {
     var w = state.workspaces.filter(function (x) { return x.id === $('dms-ws').value; })[0];
     if (!w) return;
-    var v = (state.view === 'members' || state.view === 'reports' || state.view === 'intake') && w.role !== 'dept_admin' ? null : (state.view === 'files' ? null : state.view);
+    var v = (state.view === 'members' || state.view === 'reports' || state.view === 'intake' || state.view === 'blocked') && w.role !== 'dept_admin' ? null : (state.view === 'files' ? null : state.view);
     go({ ws: w.id, f: w.root_id, v: v });
   });
 
@@ -384,6 +386,7 @@
     document.querySelector('[data-nav="members"]').hidden = w.role !== 'dept_admin';
     document.querySelector('[data-nav="reports"]').hidden = w.role !== 'dept_admin';
     document.querySelector('[data-nav="intake"]').hidden = w.role !== 'dept_admin';
+    document.querySelector('[data-nav="blocked"]').hidden = w.role !== 'dept_admin';
     document.querySelector('[data-nav="recycle"]').hidden = !(w.role === 'dept_admin' || w.role === 'contributor');
     var note = $('dms-access-note');
     var msg = '';
@@ -2040,6 +2043,61 @@
 
   /* ── email and scanner intake (dms/lib/intake.php) ─────────────── */
   var CLS_LABEL = { public: 'Public', internal: 'Internal', confidential: 'Confidential' };
+  /* ── blocked files: quarantine review (dms/lib/quarantine.php) ── */
+  var SCAN_LABEL = { infected: 'Blocked', pending: 'Waiting for a scan', clean: 'Clean', not_scanned: 'Not scanned' };
+  function loadBlocked() {
+    if (!state.ws) return;
+    var list = $('dms-q-list');
+    api('quarantine', { workspace_id: state.ws.id }).then(function (r) {
+      if (state.view !== 'blocked') return;
+      $('dms-q-noav').hidden = r.engine;
+      clear(list);
+      if (!r.files.length) { list.appendChild(el('p', { class: 'form__note', text: 'No file is blocked or waiting for a scan.' })); return; }
+      list.appendChild(el('ul', { class: 'dms-q-cards', role: 'list' }, r.files.map(function (f) { return blockedCard(f, r.engine); })));
+    }).catch(fail);
+  }
+  function blockedCard(f, engine) {
+    var open = el('button', { type: 'button', class: 'dms-name', onclick: function () { go({ ws: state.ws.id, f: f.folder_id, v: 'files', d: f.id }); } },
+      fileIcon(f.name), el('span', null, el('span', { class: 'dms-name__file', 'data-no-i18n': '', text: f.name })));
+    var vers = el('ul', { class: 'dms-q-vers', role: 'list' }, f.versions.map(function (v) {
+      var bad = v.scan_status === 'infected', wait = v.scan_status === 'pending';
+      return el('li', null,
+        el('span', { class: 'dms-q-vno', text: 'Version ' + v.version_no }),
+        el('span', { class: 'dms-chip ' + (bad ? 'dms-chip--bad' : wait ? '' : 'dms-chip--ok'), text: SCAN_LABEL[v.scan_status] || v.scan_status }),
+        el('small', { class: 'dms-in-sub' }, el('span', { 'data-no-i18n': '', text: v.uploaded_by || '' }), ' · ', el('span', { text: when(v.created_at + 'Z') })));
+    }));
+    var msg = el('p', { class: 'form__status', role: 'status' });
+    var actions = el('div', { class: 'btn-row' });
+    if (engine) actions.appendChild(el('button', { type: 'button', class: 'btn btn--secondary', onclick: function (e) {
+      var b = e.currentTarget; b.disabled = true; msg.textContent = 'Scanning…';
+      post('quarantine_rescan', { id: f.id }).then(function (r) {
+        flash(r.status === 'available' ? '"' + f.name + '" is clean and can be opened again.' : r.status === 'quarantined' ? 'Still blocked: the scanner found a threat again.' : 'Scanned.');
+        loadBlocked();
+      }).catch(function (x) { b.disabled = false; msg.textContent = ''; fail(x); });
+    } }, 'Scan again'));
+    var form = null;
+    if (f.status === 'quarantined' && f.latest_ok) {
+      var rid = 'dms-q-r-' + f.id;
+      var reason = el('textarea', { id: rid, rows: '2', maxlength: '300', required: '' });
+      form = el('form', { class: 'form dms-q-release', novalidate: '' },
+        el('div', { class: 'field' }, el('label', { for: rid, text: 'Why is it safe to release?' }), reason,
+          el('p', { class: 'dms-hint', text: 'The latest version is clean. The blocked version will stay blocked. Your reason is recorded in the audit log.' })),
+        el('div', { class: 'btn-row' }, el('button', { type: 'submit', class: 'btn btn--primary', text: 'Release the file' })));
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (reason.value.trim().length < 10) { reason.setAttribute('aria-invalid', 'true'); msg.textContent = 'Say in a few words why this file is safe to release (at least 10 characters).'; reason.focus(); return; }
+        post('quarantine_release', { id: f.id, reason: reason.value }).then(function () { flash('"' + f.name + '" was released.'); loadBlocked(); }).catch(fail);
+      });
+    }
+    actions.appendChild(el('button', { type: 'button', class: 'btn btn--danger', onclick: function () { deleteDoc(f, loadBlocked); } }, 'Move to recycle bin'));
+    var note = f.status !== 'quarantined' ? 'Waiting for the virus scan. It cannot be opened until then.'
+      : f.latest_ok ? 'An older version is blocked; the latest version is clean.'
+      : 'The latest version is blocked. To keep the file, restore an older clean version or add a clean one, then release it.';
+    return el('li', { class: 'dms-q-card' },
+      el('div', { class: 'dms-row-between' }, open, el('span', { class: 'dms-chip ' + (f.status === 'quarantined' ? 'dms-chip--bad' : ''), text: f.status === 'quarantined' ? 'Blocked by antivirus' : 'Being scanned' })),
+      el('p', { class: 'dms-q-note', text: note }), vers, form, actions, msg);
+  }
+
   function loadIntake() {
     if (!state.ws) return;
     var list = $('dms-in-list'), log = $('dms-in-log');

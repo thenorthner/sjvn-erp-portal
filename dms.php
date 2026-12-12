@@ -63,6 +63,7 @@ include __DIR__ . '/partials/head.php';
       <button class="app-nav" type="button" data-nav="members" hidden><?= icon('users') ?>Members</button>
       <button class="app-nav" type="button" data-nav="reports" hidden><?= icon('chart-line') ?>Reports</button>
       <button class="app-nav" type="button" data-nav="intake" hidden><?= icon('mail') ?>Email and scanner</button>
+      <button class="app-nav" type="button" data-nav="blocked" hidden><?= icon('shield-alert') ?>Blocked files</button>
       <button class="app-nav" type="button" data-nav="notifications"><?= icon('bell') ?>Notifications <span class="dms-count" id="dms-unread" hidden></span></button>
     </nav>
 
@@ -334,6 +335,16 @@ include __DIR__ . '/partials/head.php';
         </section>
       </div>
 
+      <!-- quarantine review (dms/lib/quarantine.php): files the antivirus blocked -->
+      <div class="app-view app-view--stack" data-view="blocked" hidden>
+        <section class="panel-box" aria-labelledby="dms-q-h">
+          <h2 id="dms-q-h">Files blocked or waiting for a scan</h2>
+          <p class="form__note">Nobody can open a blocked file. If you think the scanner was wrong, scan it again. If a later version is clean, you can release the file: the blocked version stays blocked for good. Otherwise move the file to the recycle bin.</p>
+          <p class="dms-in-warn" id="dms-q-noav" role="note" hidden>No virus scanner is set up on this server, so files cannot be scanned again here. Ask IT.</p>
+          <div id="dms-q-list" aria-live="polite"></div>
+        </section>
+      </div>
+
       <!-- email and scanner intake (dms/lib/intake.php) -->
       <div class="app-view app-view--stack" data-view="intake" hidden>
         <section class="panel-box" aria-labelledby="dms-in-add-h">
@@ -397,6 +408,7 @@ include __DIR__ . '/partials/head.php';
 <!-- icons the script clones into rows (static, trusted markup) -->
 <template id="dms-icons">
   <span data-ic="folder"><?= icon('folder') ?></span>
+  <span data-ic="shield-alert"><?= icon('shield-alert') ?></span>
   <span data-ic="star"><?= icon('star') ?></span>
   <span data-ic="file"><?= icon('file-text') ?></span>
   <span data-ic="sheet"><?= icon('file-spreadsheet') ?></span>
