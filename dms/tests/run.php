@@ -91,6 +91,7 @@ function api($user, string $action, array $get = [], ?array $post = null, array 
         'csrf_session' => $uid !== null ? $TOKENS[$uid] : null, 'csrf_header' => $header,
         'last_seen' => $opt['last_seen'] ?? time(), 'session_dir' => "$TMP/sess", 'meta_file' => $meta,
         'error_log' => "$TMP/php-errors.log", 'app_root' => $GLOBALS['APP'],
+        'remote_addr' => $opt['remote_addr'] ?? '127.0.0.1', 'headers' => $opt['headers'] ?? [],
     ];
     $p = proc_open([PHP_BINARY, "$ROOT/dms/tests/call.php"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ROOT, $ENV);
     fwrite($pipes[0], json_encode($req));
@@ -2051,6 +2052,39 @@ test(35, 'List: total and pages count only viewable files; pages do not overlap 
     } finally {
         $ENV = $saved;
     }
+});
+
+/* ══ 36. client address behind a trusted proxy (partials/client_ip.php) ═══════════════════════════════════ */
+test(36, 'Client IP: headers believed only from a listed proxy; spoofed X-Forwarded-For ignored; chains read from the right; HTTPS from the proxy; audit rows carry the real client', function () use ($RUN, $FIN_ROOT, $ROOT) {
+    global $ENV;
+    $saved = $ENV;
+    $ip = static function (array $server, string $proxies) use ($ROOT): array {
+        $code = 'define("SJVN_CLIENT_IP_TEST", true); require ' . var_export("$ROOT/partials/client_ip.php", true) . '; echo json_encode(sjvn_resolve_client(' . var_export($server, true) . '));';
+        $p = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, ['SJVN_TRUSTED_PROXIES' => $proxies, 'PATH' => getenv('PATH')]);
+        $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        proc_close($p);
+        return json_decode($o, true) ?? [$o, null];
+    };
+    $x = ['REMOTE_ADDR' => '10.20.0.5', 'HTTP_X_FORWARDED_FOR' => '203.0.113.9', 'HTTP_X_FORWARDED_PROTO' => 'https'];
+    check($ip($x, '') === ['10.20.0.5', false], 'no proxies set: headers ignored');
+    check($ip(['REMOTE_ADDR' => '198.51.100.7'] + $x, '10.20.0.0/24') === ['198.51.100.7', false], 'a direct client cannot claim another address or HTTPS');
+    check($ip($x, '10.20.0.0/24') === ['203.0.113.9', true], 'from a listed proxy (CIDR): client and HTTPS taken');
+    check($ip(['HTTP_X_FORWARDED_FOR' => '1.2.3.4, 203.0.113.9, 10.20.0.7'] + $x, '10.20.0.0/24')[0] === '203.0.113.9', 'a chain is read from the right; the spoofed left entry is ignored');
+    check($ip(['HTTP_X_FORWARDED_FOR' => 'evil, 203.0.113.9'] + $x, '10.20.0.5')[0] === '203.0.113.9', 'junk to the left of a good hop is ignored');
+    check($ip(['HTTP_X_FORWARDED_FOR' => '203.0.113.9, junk'] + $x, '10.20.0.5')[0] === '10.20.0.5', 'junk at the right: the proxy itself is kept');
+    check($ip(['REMOTE_ADDR' => '2001:db8::5', 'HTTP_X_FORWARDED_FOR' => '2001:db8:1::9'], '2001:db8::/64') === ['2001:db8:1::9', false], 'IPv6 ranges');
+    check($ip(['REMOTE_ADDR' => '10.20.0.5', 'HTTP_X_FORWARDED_FOR' => '203.0.113.9'], '10.20.0.5/33')[0] === '10.20.0.5', 'a bad range trusts nobody');
+
+    // end to end: the audit row of a real request
+    $ENV['SJVN_TRUSTED_PROXIES'] = '10.20.0.5';
+    try {
+        api('fin_con', 'list', ['folder_id' => $FIN_ROOT], null, [], ['remote_addr' => '10.20.0.5', 'headers' => ['X-Forwarded-For' => '203.0.113.77']]);
+        api('fin_con', 'list', ['folder_id' => $FIN_ROOT], null, [], ['remote_addr' => '198.51.100.8', 'headers' => ['X-Forwarded-For' => '203.0.113.78']]);
+    } finally {
+        $ENV = $saved;
+    }
+    $ips = array_column(qall("SELECT ip FROM dms_audit_log WHERE action = 'list' ORDER BY id DESC LIMIT 2"), 'ip');
+    check($ips === ['198.51.100.8', '203.0.113.77'], 'audit: the client behind the proxy, and a direct client as itself', $ips);
 });
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */

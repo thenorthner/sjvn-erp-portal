@@ -61,6 +61,15 @@ Nginx: `client_max_body_size 10m;` in the server block (one chunk plus form fiel
 - The DMS storage and master key folders (`../sjvn_dms_storage`, `../sjvn_dms_keys`) stay outside the web root.
 - HTTPS only: the portal sends HSTS when it is reached over HTTPS.
 
+## Behind a load balancer or reverse proxy
+
+If TLS ends at a load balancer, WAF or reverse proxy in front of this server, set `SJVN_TRUSTED_PROXIES` (same way as
+the variables below) to that device's address, or a range: `10.20.0.5` or `10.20.0.0/24`, several separated by commas.
+Then, for requests that come from it, the portal takes the client's address from `X-Forwarded-For` (read from the
+right) and HTTPS from `X-Forwarded-Proto`, so audit rows, sign-in limits and the Secure cookie are right. The proxy
+must set these headers itself and overwrite what the client sent. Leave the variable empty when nothing sits in
+front: the headers are then ignored, so a client can never choose its own address.
+
 ## E-mail and links (forgot password)
 
 Set two environment variables for PHP (Apache `SetEnv`, Nginx/PHP-FPM `env[...]` in the pool file):

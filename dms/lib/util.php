@@ -35,7 +35,8 @@ function dms_h($v): string
 
 function dms_client_ip(): string
 {
-    // REMOTE_ADDR only: X-Forwarded-For is client-controlled unless a trusted proxy sets it.
+    // REMOTE_ADDR: partials/client_ip.php has already put the real client there when the request came through a
+    // proxy listed in SJVN_TRUSTED_PROXIES. X-Forwarded-For is never read here: a client could write anything in it.
     return substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
 }
 
