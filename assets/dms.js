@@ -243,7 +243,7 @@
   function classBadge(cls, perms) {
     var b = el('span', { class: 'dms-badge dms-badge--' + cls, text: CLASS_LABEL[cls] || cls });
     if (cls === 'restricted' && perms && !has(perms, 'DOWNLOAD')) {
-      return [b, ' ', el('span', { class: 'dms-chip', text: 'Dept Admin only' })];
+      return [b, ' ', el('span', { class: 'dms-chip', title: 'Only the Dept Admin can download a Restricted file.', text: 'No download' })];
     }
     return b;
   }
@@ -1172,7 +1172,7 @@
       sel.appendChild(el('option', { value: c, text: CLASS_LABEL[c], selected: c === doc.classification ? true : null }));
     });
     form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-class', text: 'Classification' }), sel,
-      el('span', { class: 'form__note', id: 'dms-m-class-hint', text: isDA() ? 'Restricted files can be opened only by the Dept Admin; others see the details only.' : 'Only the Dept Admin can lower a classification.' })));
+      el('span', { class: 'form__note', id: 'dms-m-class-hint', text: isDA() ? 'Only the Dept Admin can download a Restricted file. Other members can at most read it as page images marked with their name.' : 'Only the Dept Admin can lower a classification.' })));
 
     var current = function () { return types.filter(function (t) { return t.code === tsel.value; })[0] || null; };
     function draw() {

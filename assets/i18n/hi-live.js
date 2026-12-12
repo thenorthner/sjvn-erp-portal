@@ -628,6 +628,11 @@ window.I18N_HI = {
     'Remark': 'टिप्पणी',
     'Review now': 'समीक्षा अब',
     'waiting for you': 'आपकी प्रतीक्षा में',
+    'unread': 'अपठित',
+    'Close document details': 'दस्तावेज़ का विवरण बंद करें',
+    'No download': 'डाउनलोड नहीं',
+    'Only the Dept Admin can download a Restricted file.': 'प्रतिबंधित फ़ाइल केवल डिपार्टमेंट एडमिन डाउनलोड कर सकते हैं।',
+    'Only the Dept Admin can download a Restricted file. Other members can at most read it as page images marked with their name.': 'प्रतिबंधित फ़ाइल केवल डिपार्टमेंट एडमिन डाउनलोड कर सकते हैं। अन्य सदस्य अधिकतम इसे अपने नाम से चिह्नित पेज-छवियों के रूप में पढ़ सकते हैं।',
     'Choose approve, return for changes, or reject.': 'स्वीकृत करें, बदलाव के लिए लौटाएँ या अस्वीकार करें में से चुनें।',
     'Choose at least one reviewer.': 'कम से कम एक समीक्षक चुनें।',
     'Choose how the reviewers act: one after another, or all at once.': 'चुनें कि समीक्षक कैसे काम करें: एक के बाद एक, या सभी एक साथ।',
@@ -745,8 +750,16 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* file details line, version list, storage meter, folder menu label */
+    [/^Owner: (.+?)\. Size (.+?)\. Updated (.+)\.$/, 'स्वामी: $1। आकार $2। अद्यतन $3।'],
+    [/^Size (.+?)\. Updated (.+)\.$/, 'आकार $1। अद्यतन $2।'],
+    [/^v(\d+) \(latest\)$/, 'v$1 (नवीनतम)'],
+    [/^of (.+?) · (\d+)%$/, '$1 में से · $2%'],
+    [/^(.+?) of (.+?) used \((\d+)%\)\. (.+) free\.$/, '$2 में से $1 उपयोग हुआ ($3%)। $4 ख़ाली।'],
+    [/^This folder ([^.]+)$/, 'यह फ़ोल्डर: $1'],
     /* blocked files */
     [/^Cannot be checked from entry #(\d+) on: it is signed by key (k\d+), which is not on this server\. Ask IT to restore the key from the key backup\.$/, 'प्रविष्टि #$1 से आगे जाँच नहीं हो सकती: यह कुंजी $2 से हस्ताक्षरित है, जो इस सर्वर पर नहीं है। आईटी से कुंजी बैकअप से इसे बहाल करवाएँ।'],
+    [/^This file is too large to check here \(over (\d+) MB\)\.$/, 'यह फ़ाइल यहाँ जाँचने के लिए बहुत बड़ी है ($1 MB से अधिक)।'],
     [/^This request was already (\w+)\.$/, 'इस अनुरोध पर पहले ही निर्णय हो चुका है ($1)।'],
     [/^Intact: all (\d+) rows? checks? out\. The log has not been changed\.$/, 'अखंड: सभी $1 पंक्तियाँ सही हैं। लॉग में कोई बदलाव नहीं हुआ है।'],
     [/^It also matches the head saved outside the database on (.+)\.$/, 'यह डेटाबेस के बाहर $1 को सहेजे गए हेड से भी मेल खाता है।'],
@@ -759,7 +772,6 @@ window.I18N_HI = {
     /* intake */
     [/^Ways for files to arrive in (.+) without uploading them one by one\.$/, '$1 में फ़ाइलें एक-एक करके अपलोड किए बिना लाने के तरीके।'],
     [/^Turn on (.+)\?$/, '$1 चालू करें?'],
-    [/^This file is too large to check here \(over (\d+) MB\)\.$/, 'यह फ़ाइल यहाँ जाँचने के लिए बहुत बड़ी है ($1 MB से अधिक)।'],
     [/^Give (.+) a new address\?$/, '$1 को नया पता दें?'],
     [/^Give (.+) a new folder name\?$/, '$1 को नया फ़ोल्डर नाम दें?'],
     [/^The message is larger than (\d+) MB\.$/, 'संदेश $1 MB से बड़ा है।'],

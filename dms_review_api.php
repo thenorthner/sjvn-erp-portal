@@ -70,8 +70,13 @@ $waiting = static function () use ($conn, $u, $visibleDoc): array {
     return $out;
 };
 
-$notifyMany = static function (array $ids, string $msg) use ($u): void {
-    foreach (array_unique($ids) as $id) { if ($id !== $u['id']) dms_notify($id, 'review', $msg); }
+// every review notification is about one file: it carries the file, so the notification list can open it
+$notifyOne = static function (int $id, string $msg, array $doc): void {
+    if (dms_comments_available()) dms_notify_doc($id, 'review', $msg, $doc['id']);
+    else dms_notify($id, 'review', $msg);
+};
+$notifyMany = static function (array $ids, string $msg, array $doc) use ($u, $notifyOne): void {
+    foreach (array_unique($ids) as $id) { if ($id !== $u['id']) $notifyOne((int) $id, $msg, $doc); }
 };
 
 try {
@@ -186,7 +191,7 @@ try {
         dms_audit('review_start', 'document', $d['id'], $d['workspace_id'], 'success',
                   "review {$r['id']} of v{$r['version_no']} ({$r['mode']}): $names" . ($r['due_on'] ? "; due {$r['due_on']}" : ''));
         $msg = $u['name'] . ' sent "' . $d['name'] . '" (version ' . $r['version_no'] . ') to you for review.' . ($r['due_on'] ? ' Due by ' . date('d M Y', strtotime($r['due_on'])) . '.' : '');
-        $notifyMany(array_map('intval', array_column(array_filter($res['steps'], static fn($s) => $s['state'] === 'pending'), 'reviewer_id')), $msg);
+        $notifyMany(array_map('intval', array_column(array_filter($res['steps'], static fn($s) => $s['state'] === 'pending'), 'reviewer_id')), $msg, $d);
         dms_json(['ok' => true, 'review' => dms_review_public($u, $r, $res['steps'], $d, $canHash($d))]);
     }
 
@@ -199,7 +204,7 @@ try {
         $initiator = $r['initiator_id'] !== null ? (int) $r['initiator_id'] : 0;
         if ($res['outdated']) {
             dms_audit('review_outdated', 'document', $d['id'], $d['workspace_id'], 'success', "review {$r['id']}: the file has a new version, decision by {$u['name']} not recorded");
-            if ($initiator) dms_notify($initiator, 'review', 'The review of "' . $d['name'] . '" was closed as outdated: a new version was uploaded after it started. Send the new version for review.');
+            if ($initiator) $notifyOne($initiator, 'The review of "' . $d['name'] . '" was closed as outdated: a new version was uploaded after it started. Send the new version for review.', $d);
             dms_json(['error' => 'A new version of this file was uploaded after the review started, so your decision was not recorded. The review is now closed as outdated; the sender can send the new version for review.', 'outdated' => true], 409);
         }
         $remark = trim($str('remark'));
@@ -208,14 +213,14 @@ try {
         $file = '"' . $d['name'] . '"';
         if ($r['status'] === 'approved') {
             dms_audit('review_approved', 'document', $d['id'], $d['workspace_id'], 'success', "review {$r['id']} v{$r['version_no']}: approved by every reviewer; seal {$r['seal']}");
-            $notifyMany(array_filter([$initiator, $d['owner_id'] !== null ? (int) $d['owner_id'] : 0]), $file . ' (version ' . $r['version_no'] . ') was approved by every reviewer.');
+            $notifyMany(array_filter([$initiator, $d['owner_id'] !== null ? (int) $d['owner_id'] : 0]), $file . ' (version ' . $r['version_no'] . ') was approved by every reviewer.', $d);
         } elseif ($r['status'] === 'rejected') {
-            $notifyMany(array_filter([$initiator]), $u['name'] . ' rejected ' . $file . ': ' . mb_substr($remark, 0, 300));
+            $notifyMany(array_filter([$initiator]), $u['name'] . ' rejected ' . $file . ': ' . mb_substr($remark, 0, 300), $d);
         } elseif ($r['status'] === 'returned') {
-            $notifyMany(array_filter([$initiator]), $u['name'] . ' returned ' . $file . ' for changes: ' . mb_substr($remark, 0, 300));
+            $notifyMany(array_filter([$initiator]), $u['name'] . ' returned ' . $file . ' for changes: ' . mb_substr($remark, 0, 300), $d);
         }
         if ($res['next']) {
-            $notifyMany($res['next'], 'Your turn: review ' . $file . ' (version ' . $r['version_no'] . '), sent by ' . $r['initiator_name'] . '. ' . $u['name'] . ' has approved it.');
+            $notifyMany($res['next'], 'Your turn: review ' . $file . ' (version ' . $r['version_no'] . '), sent by ' . $r['initiator_name'] . '. ' . $u['name'] . ' has approved it.', $d);
         }
         dms_json(['ok' => true, 'status' => $r['status'], 'review' => dms_review_public($u, $r, $res['steps'], $d, $canHash($d))]);
     }
@@ -225,7 +230,7 @@ try {
         $res = dms_review_withdraw($u, $d, $r0['id'], $str('reason'));
         $reason = trim($str('reason'));
         dms_audit('review_withdraw', 'document', $d['id'], $d['workspace_id'], 'success', "review {$r0['id']}: " . mb_substr($reason, 0, 300));
-        $notifyMany($res['notify'], $u['name'] . ' withdrew the review of "' . $d['name'] . '": ' . mb_substr($reason, 0, 300) . '. Nothing is waiting for you on it now.');
+        $notifyMany($res['notify'], $u['name'] . ' withdrew the review of "' . $d['name'] . '": ' . mb_substr($reason, 0, 300) . '. Nothing is waiting for you on it now.', $d);
         dms_json(['ok' => true]);
     }
 
@@ -236,8 +241,8 @@ try {
         dms_audit('review_reassign', 'document', $d['id'], $d['workspace_id'], 'success',
                   "review {$r0['id']} step {$s['seq']}: {$s['reviewer_name']} → {$s['new_name']}: " . mb_substr(trim($str('reason')), 0, 200));
         if ($s['state'] === 'pending') {
-            $notifyMany([$s['new_id']], $u['name'] . ' gave you a review step: review "' . $d['name'] . '" (version ' . $r0['version_no'] . ').');
-            if ($res['old']) $notifyMany([$res['old']], 'Your review step on "' . $d['name'] . '" was given to ' . $s['new_name'] . ' by ' . $u['name'] . '.');
+            $notifyMany([$s['new_id']], $u['name'] . ' gave you a review step: review "' . $d['name'] . '" (version ' . $r0['version_no'] . ').', $d);
+            if ($res['old']) $notifyMany([$res['old']], 'Your review step on "' . $d['name'] . '" was given to ' . $s['new_name'] . ' by ' . $u['name'] . '.', $d);
         }
         dms_json(['ok' => true, 'review' => dms_review_public($u, $res['review'], $res['steps'], $d, $canHash($d))]);
     }

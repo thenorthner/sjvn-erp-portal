@@ -964,6 +964,8 @@ test(21, 'Review: sequential approval, separation of duties, turn order, sealed 
     check(array_column($steps, 'state') === ['pending', 'waiting'] && (int) $steps[0]['reviewer_id'] === $USERS['fin_con2'], 'first reviewer pending, second waiting', $steps);
     check(q1('SELECT sha256 FROM dms_reviews WHERE id = ?', [$rid]) === q1('SELECT v.sha256 FROM dms_versions v JOIN dms_documents d ON d.current_version_id = v.id WHERE d.id = ?', [$RD]), 'review is bound to the content hash of the current version');
     check($notes('fin_con2') === $n2 + 1 && $notes('fin_da') === $nDa, 'only the reviewer whose turn it is was notified');
+    check(q1("SELECT document_id FROM dms_notifications WHERE user_id = ? AND kind = 'review' ORDER BY id DESC LIMIT 1", [$USERS['fin_con2']]) === $RD,
+          'the notification carries the file, so the list can open it');
     expect(rvpost('fin_con', 'start', ['id' => $RD, 'mode' => 'sequential', 'reviewers' => [$USERS['rev']]]), 409, 'a second open review on the same file');
 
     $t = rv('fin_con2', 'tasks');
@@ -2548,8 +2550,6 @@ test(43, 'DB account: db_user.php makes a portal account with a random password 
     }
 });
 
-/* ── summary + cleanup ───────────────────────────────────────────────────── */
-$failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 /* ══ 44. items that had no automated test (docs/dms-design.md 10) ═══════════════════════════════════════════ */
 test(44, 'Gaps closed: breadcrumb hides the names of folders above that one cannot see; a quarantined file is frozen for everyone but the Dept Admin and stays quarantined on a new version; the audit CSV neutralises formulas; erp_sync.php dry run changes nothing, a leaver loses every role, a mover loses the old department', function () use ($RUN, $AUD0, $ROOT, $TMP, $FIN_ROOT, $USERS, $WS_FIN, $WS_P2F, $P1) {
     global $ENV;
@@ -2690,10 +2690,12 @@ test(45, 'Browser: file list, selection bar, details panel (type form, versions,
     }
 });
 
-printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", count($RESULTS), count($RESULTS) - count($failed), count($failed),
-       $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
+/* ── summary + cleanup ───────────────────────────────────────────────────── */
+$failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
 echo "\n" . str_repeat('─', 72) . "\n";
+printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", count($RESULTS), count($RESULTS) - count($failed), count($failed),
+       $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
 if ($failed) echo 'FAILED: ' . implode(', ', array_map(static fn($r) => $r['n'], $failed)) . "\n";
 if (is_file("$TMP/php-errors.log") && filesize("$TMP/php-errors.log") > 0) {
     echo "\nServer-side error log (unique messages; the tampered-blob tests (14, 27, 31) and the key tests (34: Vault sealed, a swapped key) are expected to log 'integrity check failed'):\n";

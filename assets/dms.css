@@ -511,6 +511,26 @@
   .page-dms .dms-files .tbl-wrap { overflow-x: auto; }
   .page-dms .dms-menu__list { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; min-width: 0; z-index: 60; transform-origin: bottom center; }
 }
+/* phones: each row of the file list becomes a card (name across the full width, then classification and actions),
+   so long file names wrap at word breaks instead of a narrow column splitting them letter by letter */
+@media (max-width: 560px) {
+  .page-dms #dms-list, .page-dms #dms-list thead, .page-dms #dms-list tbody { display: block; }
+  .page-dms #dms-list thead tr { display: flex; }
+  .page-dms #dms-list thead th:not(:first-child) { display: none; }
+  .page-dms #dms-list thead th:first-child { flex: 1; }
+  .page-dms #dms-list tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 6px;
+    padding: 12px 16px; border-bottom: 1px solid var(--d-line); }
+  .page-dms #dms-list tbody td { display: block; height: auto; padding: 0; border: 0; min-width: 0; }
+  .page-dms #dms-list tbody td:nth-child(1) { grid-column: 1 / -1; }
+  .page-dms #dms-list tbody td:nth-child(3), .page-dms #dms-list tbody td:nth-child(4), .page-dms #dms-list tbody td:nth-child(5) { display: none; }
+  .page-dms #dms-list tbody td:nth-child(6) { grid-column: 2; justify-self: end; }
+  /* a folder: name and its menu on one line; the "Own permissions" chip, when there is one, below the name */
+  .page-dms #dms-list tbody .dms-row--folder td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  .page-dms #dms-list tbody .dms-row--folder td:nth-child(6) { grid-row: 1; }
+  .page-dms #dms-list tbody .dms-row--folder td:nth-child(2):empty { display: none; }
+  .page-dms #dms-list .dms-name__file { overflow-wrap: anywhere; }
+  .page-dms .dms-files .tbl-wrap { overflow-x: visible; }
+}
 @media (prefers-reduced-motion: reduce) {
   .page-dms .dms-quota__bar span { transition: none; }
   .page-dms .dms-dialog[open], .page-dms .dms-sheet[open], .page-dms .dms-menu__list { animation: none; }
