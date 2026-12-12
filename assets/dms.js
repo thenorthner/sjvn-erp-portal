@@ -914,6 +914,55 @@
       body.appendChild(el('p', { class: 'flash flash--err', text: e.message }));
     });
   }
+  /* digital signatures in a PDF (dms/lib/dsc.php): checked when asked, kept per version on the server */
+  var SIG_STATE = {
+    valid: ['Valid', 'ok', 'The signature is intact and the signer\'s certificate comes from a trusted certifying authority.'],
+    unconfirmed: ['Signer not confirmed', 'wait', 'The signature is intact, but the signer\'s certificate could not be traced to a trusted certifying authority.'],
+    expired: ['Certificate expired', 'wait', 'The signature is intact, but the signer\'s certificate has expired since. It may have been valid when the file was signed.'],
+    broken: ['Broken', 'bad', 'The file was changed after this signature was made, or the signature is damaged. Do not rely on it.'],
+    unsupported: ['Not supported', 'wait', 'This is an old kind of signature that cannot be checked here.'],
+    invalid: ['Unreadable', 'bad', 'This signature is malformed and cannot be checked.']
+  };
+  function signaturesSection(doc) {
+    var out = el('div', { id: 'dms-sig-out', 'aria-live': 'polite' });
+    var btn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Check signatures' });
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      clear(out).appendChild(el('p', { class: 'form__note', text: 'Checking the signatures…' }));
+      api('signatures', { id: doc.id }).then(function (r) { renderSignatures(out, r); })
+        .catch(function (e) { clear(out).appendChild(el('p', { class: 'flash flash--err', text: e.message })); })
+        .then(function () { btn.disabled = false; });
+    });
+    return el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-sig-h' },
+      el('h3', { id: 'dms-sig-h', class: 'dms-sub-h', text: 'Digital signatures' }),
+      el('p', { class: 'form__note', text: 'Checks the DSC or eSign signatures in this PDF: whether the file is unchanged since signing, and who signed it.' }),
+      el('div', { class: 'btn-row' }, btn), out);
+  }
+  function renderSignatures(out, r) {
+    clear(out);
+    var sigs = r.signatures || [];
+    if (!sigs.length) { out.appendChild(el('p', { class: 'dms-notice', text: 'This PDF has no digital signature.' })); return; }
+    if (r.changed_after) out.appendChild(el('p', { class: 'dms-notice dms-notice--warn', role: 'alert', text: 'The file was changed after its last signature: something was added to it later. The signatures below cover an earlier state of the file.' }));
+    var list = el('ol', { class: 'dms-sigs' });
+    sigs.forEach(function (s) {
+      var st = SIG_STATE[s.state] || SIG_STATE.invalid;
+      var who = s.signer ? s.signer.cn + (s.signer.o ? ', ' + s.signer.o : '') : '';
+      list.appendChild(el('li', { class: 'dms-sig' },
+        el('div', { class: 'dms-sig__head' }, el('span', { class: 'dms-chip dms-chip--' + st[1], text: st[0] }),
+          who ? el('b', { 'data-no-i18n': '', text: who }) : null),
+        el('p', { class: 'dms-sig__line', text: st[2] }),
+        s.issuer && s.issuer.cn ? el('p', { class: 'dms-sig__line' }, el('span', { text: 'Certificate issued by:' }), ' ', el('span', { 'data-no-i18n': '', text: s.issuer.cn + (s.issuer.o ? ', ' + s.issuer.o : '') })) : null,
+        s.signed_at ? el('p', { class: 'dms-sig__line' }, el('span', { text: 'Signing time written in the file:' }), ' ', el('span', { text: when(s.signed_at) })) : null,
+        s.valid_to ? el('p', { class: 'dms-sig__line' }, el('span', { text: 'Certificate valid until:' }), ' ', el('span', { text: when(s.valid_to) })) : null,
+        s.reason ? el('p', { class: 'dms-sig__line' }, el('span', { text: 'Reason:' }), ' ', el('span', { 'data-no-i18n': '', lang: 'en', text: s.reason })) : null,
+        s.location ? el('p', { class: 'dms-sig__line' }, el('span', { text: 'Place:' }), ' ', el('span', { 'data-no-i18n': '', lang: 'en', text: s.location })) : null,
+        s.state !== 'invalid' && s.state !== 'unsupported' ? el('p', { class: 'dms-sig__line', text: s.covers_all ? 'Covers the whole file.' : 'Covers the file as it was before later additions.' }) : null));
+    });
+    out.appendChild(list);
+    if (!r.ca) out.appendChild(el('p', { class: 'form__note', text: 'No list of trusted certifying authorities is set up on this server (DMS_DSC_CA_FILE), so no signer can be confirmed. Ask IT to add the CCA India roots.' }));
+    out.appendChild(el('p', { class: 'form__note', text: 'Whether a certificate was revoked is not checked: the server does not reach the certifying authorities online.' }));
+  }
+
   function refreshDoc() { if (state.openDoc && $('dms-doc').open) openDoc(state.openDoc.id); }
 
   function renderDoc(doc, versions) {
@@ -979,6 +1028,7 @@
     if (acts.firstChild) body.appendChild(acts);
     if (doc.status === 'scanning') body.appendChild(el('p', { class: 'form__note', text: 'This file is still being scanned for viruses. It can be opened once the scan is clean.' }));
     body.appendChild(el('div', { id: 'dms-doc-review' }));   // filled by assets/dms-review.js
+    if (ext(doc.name) === 'pdf' && has(p, 'PREVIEW') && doc.status !== 'scanning') body.appendChild(signaturesSection(doc));
 
     // metadata
     body.appendChild(metaSection(doc, has(p, 'EDIT_METADATA')));

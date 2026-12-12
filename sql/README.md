@@ -33,6 +33,7 @@ for f in sql/0[0-9][0-9]_*.sql; do [ "$f" = sql/001_setup.sql ] || mysql -uroot 
 | `022_dms_keys.sql` | DMS encryption keys: `wrapped_dek` widened to 512 bytes for the key id header and Vault ciphertext (see `docs/dms-design.md` 6.14) | changes |
 | `023_dms_approvals.sql` | DMS two-person approval: requests a second Super Admin approves (see `docs/dms-design.md` 6.18) | new |
 | `024_dms_signing_key.sql` | DMS signing key id: `dms_audit_log.key_id` for alg 3 rows, `dms_reviews.seal` widened for `kN:` seals (see `docs/dms-design.md` 6.19) | changes |
+| `025_dms_dsc.sql` | DMS digital signature check: per-version results of checking a PDF's DSC / eSign signatures (see `docs/dms-design.md` 6.20) | new |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 

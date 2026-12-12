@@ -533,3 +533,9 @@
 .page-dms .dms-q-vers li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .page-dms .dms-q-vno { font-weight: 600; min-width: 88px; }
 .page-dms .dms-q-release textarea { width: 100%; }
+
+/* digital signatures in a PDF (dms/lib/dsc.php) */
+.page-dms .dms-sigs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.page-dms .dms-sig { display: grid; gap: 4px; padding: 12px 16px; border: 1px solid var(--d-line); border-radius: var(--d-r-card); background: var(--d-panel); min-width: 0; }
+.page-dms .dms-sig__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 500 14px/20px var(--d-sans); color: var(--d-ink); }
+.page-dms .dms-sig__line { margin: 0; font: 400 13px/18px var(--d-sans); color: var(--d-ink-2); overflow-wrap: anywhere; }

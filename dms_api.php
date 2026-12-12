@@ -10,7 +10,7 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['quarantine', 'intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['signatures', 'quarantine', 'intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
 const DMS_POST_ACTIONS = ['quarantine_rescan', 'quarantine_release', 'intake_add', 'intake_change', 'share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
@@ -142,6 +142,36 @@ try {
 
     /* ── email and scanner intake (dms/lib/intake.php): the Dept Admin's side ── */
     /* ── quarantine review (dms/lib/quarantine.php): Dept Admin only ── */
+    /* ── digital signatures in a PDF (dms/lib/dsc.php) ── */
+    case 'signatures': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_PREVIEW);
+        if (strtolower(pathinfo($d['name'], PATHINFO_EXTENSION)) !== 'pdf') dms_json(['error' => 'Only PDF files carry digital signatures that can be checked here.'], 415);
+        $vid = $str('version_id');
+        $verId = $vid !== '' ? $vid : (string) $d['current_version_id'];
+        $st = $conn->prepare('SELECT * FROM dms_versions WHERE id = ? AND document_id = ?');
+        $st->bind_param('ss', $verId, $d['id']);
+        $st->execute();
+        $v = $st->get_result()->fetch_assoc();
+        if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_not_found();
+        try {
+            $r = dms_dsc_for_version($v);
+        } catch (DomainException $e) {
+            dms_json(['error' => 'This file is too large to check here (over ' . (int) $DMS_CFG['dsc_max_mb'] . ' MB).'], 422);
+        } catch (RuntimeException $e) {
+            error_log('DMS signature check ' . $v['id'] . ': ' . $e->getMessage());
+            dms_audit('dsc_check', 'document', $d['id'], $d['workspace_id'], 'error', 'v' . $v['version_no'] . ': file unreadable');
+            dms_json(['error' => 'The stored file could not be read, so its signatures were not checked. Tell IT.'], 409);
+        }
+        $states = array_count_values(array_column($r['signatures'], 'state'));
+        if (!$r['cached']) {
+            dms_audit('dsc_check', 'document', $d['id'], $d['workspace_id'], 'success',
+                      'v' . $v['version_no'] . ': ' . ($states ? implode(', ', array_map(static fn($k, $n) => "$n $k", array_keys($states), $states)) : 'no signatures')
+                      . ($r['changed_after'] ? '; changed after the last signature' : ''));
+        }
+        unset($r['cached']);
+        dms_json($r + ['version_no' => (int) $v['version_no']]);
+    }
+
     case 'quarantine': {
         $wsId = $str('workspace_id');
         if (!dms_is_uuid($wsId) || !dms_workspace($wsId)) dms_not_found();

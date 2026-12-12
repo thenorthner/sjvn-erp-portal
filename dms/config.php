@@ -24,6 +24,10 @@ $cfg = [
     // wait for a second Super Admin. Switch off only while the organisation has a single Super Admin (11.1).
     'two_person'       => filter_var($env('DMS_TWO_PERSON', 'true'), FILTER_VALIDATE_BOOLEAN),
     'key_active'       => $env('DMS_KEY_ACTIVE', ''),
+    // PEM bundle of the roots (and intermediates) a PDF signer's certificate must chain to: the CCA India roots and the
+    // licensed CAs (6.20). Empty: signatures are still checked, but the signer is shown as not confirmed.
+    'dsc_ca_file'      => $env('DMS_DSC_CA_FILE', ''),
+    'dsc_max_mb'       => max(1, (int) $env('DMS_DSC_MAX_MB', '50')),
     'signing_key'      => $env('DMS_SIGNING_KEY', ''),   // local key that signs the audit chain, anchors and seals (6.19); else keyring.json, else k1
     'master_key_wrapped_file' => $env('DMS_MASTER_KEY_WRAPPED_FILE', ''),   // k1 kept wrapped by Vault instead of in the key file
     'vault_addr'       => $env('DMS_VAULT_ADDR', ''),                      // https://vault.sjvn.local:8200

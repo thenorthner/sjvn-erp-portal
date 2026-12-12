@@ -2426,6 +2426,58 @@ test(41, 'Signing key: new audit rows are alg 3 and name their key; the chain ch
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
+/* ══ 42. digital signatures in PDFs (dms/lib/dsc.php) ═══════════════════════════════════════════════════════ */
+test(42, 'DSC check: a signed PDF shows its signer and is valid against the trusted CA file; a changed file shows a broken signature; additions after signing are flagged; two signatures; an expired certificate; no CA file or another CA: signer not confirmed; results kept per version and redone when the CA file changes; only PDFs, only for those who may preview', function () use ($RUN, $AUD0, $FIN_ROOT, $ROOT, $TMP) {
+    global $ENV;
+    $saved = $ENV;
+    $dir = "$TMP/dsc";
+    @mkdir($dir, 0700, true);
+    $p = proc_open([PHP_BINARY, "$ROOT/dms/tests/dsc_make.php", $dir], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT);
+    $mk = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+    if (proc_close($p) !== 0) { check(false, 'test PDFs made', $mk); return; }
+    try {
+        $ENV['DMS_DSC_CA_FILE'] = "$dir/ca.pem";
+        $ids = [];
+        foreach (['signed', 'tampered', 'appended', 'twice', 'expired', 'plain'] as $f) {
+            $r = upload('fin_con', $FIN_ROOT, "dsc-$f-$RUN.pdf", (string) file_get_contents("$dir/$f.pdf"));
+            $ids[$f] = $r['json']['document_id'] ?? '';
+            check($ids[$f] !== '', "$f.pdf uploaded", $r['json'] ?? $r['status']);
+        }
+        $sig = static fn(string $id) => api('fin_con', 'signatures', ['id' => $id]);
+        $r = $sig($ids['signed']);
+        $s = $r['json']['signatures'][0] ?? [];
+        check($r['status'] === 200 && count($r['json']['signatures'] ?? []) === 1 && $s['state'] === 'valid' && ($s['signer']['cn'] ?? '') === 'Asha Verma'
+              && ($s['issuer']['cn'] ?? '') === 'DMS Test Root CA' && $s['covers_all'] === true && ($r['json']['changed_after'] ?? true) === false && ($r['json']['ca'] ?? false) === true,
+              'a signed PDF: valid, signer and issuer shown, covers the whole file', $r['json'] ?? $r['status']);
+        check(($s['reason'] ?? '') === 'Approved' && ($s['location'] ?? '') === 'Shimla' && str_starts_with((string) ($s['signed_at'] ?? ''), '2026-12-01T10:30:00+05:30'), 'reason, place and signing time read from the file', $s);
+        check(($sig($ids['tampered'])['json']['signatures'][0]['state'] ?? '') === 'broken', 'one byte changed after signing: broken');
+        $a = $sig($ids['appended'])['json'] ?? [];
+        check(($a['changed_after'] ?? false) === true && ($a['signatures'][0]['state'] ?? '') === 'valid' && ($a['signatures'][0]['covers_all'] ?? true) === false, 'something added after signing: flagged, the signature itself still intact', $a);
+        $t = $sig($ids['twice'])['json'] ?? [];
+        check(count($t['signatures'] ?? []) === 2 && ($t['changed_after'] ?? true) === false && ($t['signatures'][1]['reason'] ?? '') === 'Countersigned', 'signed, added to, signed again: two signatures, nothing after the last', $t);
+        check(($sig($ids['expired'])['json']['signatures'][0]['state'] ?? '') === 'expired', 'an expired certificate is shown as such');
+        $pl = $sig($ids['plain']);
+        check($pl['status'] === 200 && ($pl['json']['signatures'] ?? null) === [], 'no signature: an empty list');
+
+        $n = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'dsc_check' AND object_id = ?", [$AUD0, $ids['signed']]);
+        $sig($ids['signed']);
+        check($n === 1 && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'dsc_check' AND object_id = ?", [$AUD0, $ids['signed']]) === 1, 'audited once; asking again uses the kept result');
+        unset($ENV['DMS_DSC_CA_FILE']);
+        $r = $sig($ids['signed'])['json'] ?? [];
+        check(($r['signatures'][0]['state'] ?? '') === 'unconfirmed' && ($r['ca'] ?? true) === false, 'no CA file: intact but the signer is not confirmed (the kept result is redone)', $r);
+        $ENV['DMS_DSC_CA_FILE'] = "$dir/other-ca.pem";
+        check(($sig($ids['signed'])['json']['signatures'][0]['state'] ?? '') === 'unconfirmed', 'a CA file without the signer\'s root: not confirmed');
+        check((int) q1('SELECT COUNT(*) FROM dms_dsc_checks c JOIN dms_versions v ON v.id = c.version_id WHERE v.document_id = ?', [$ids['signed']]) === 1, 'one kept result per version');
+
+        $txt = upload('fin_con', $FIN_ROOT, "dsc-note-$RUN.txt", 'plain text')['json']['document_id'] ?? '';
+        expect($sig($txt), 415, 'not a PDF');
+        expect(api('outsider', 'signatures', ['id' => $ids['signed']]), 404, 'someone outside the department gets nothing');
+        expect(api('hr_mem', 'signatures', ['id' => $ids['signed']]), 404, 'another department gets nothing');
+    } finally {
+        $ENV = $saved;
+    }
+});
+
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
 echo "\n" . str_repeat('─', 72) . "\n";
 printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", count($RESULTS), count($RESULTS) - count($failed), count($failed),
