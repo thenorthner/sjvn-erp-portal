@@ -12,6 +12,12 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* Office previews through a PDF copy (dms/lib/rendition.php) */
+    'Preparing the preview. The first time can take a few seconds…': 'पूर्वावलोकन तैयार हो रहा है। पहली बार इसमें कुछ सेकंड लग सकते हैं…',
+    'This is a PDF copy made for viewing; layout can differ slightly from Microsoft Office. Download the file for the original. Opening a preview is recorded in the audit log.': 'यह देखने के लिए बनाई गई PDF प्रति है; इसका लेआउट Microsoft Office से थोड़ा अलग हो सकता है। मूल फ़ाइल के लिए उसे डाउनलोड करें। पूर्वावलोकन खोलना ऑडिट लॉग में दर्ज होता है।',
+    'A preview of this file could not be made. Download it instead.': 'इस फ़ाइल का पूर्वावलोकन नहीं बनाया जा सका। इसके बजाय इसे डाउनलोड करें।',
+    'This file is too large to preview. Download it instead.': 'यह फ़ाइल पूर्वावलोकन के लिए बहुत बड़ी है। इसके बजाय इसे डाउनलोड करें।',
+    'A view of this file could not be made.': 'इस फ़ाइल का दृश्य नहीं बनाया जा सका।',
     /* my documents (dms/lib/mydocs.php) */
     'My documents': 'मेरे दस्तावेज़', 'Starred': 'तारांकित', 'Star': 'तारांकित करें',
     'Remove the star': 'तारांकन हटाएँ', 'Star this file to find it quickly under My documents': 'इस फ़ाइल को तारांकित करें, ताकि यह "मेरे दस्तावेज़" में जल्दी मिले',

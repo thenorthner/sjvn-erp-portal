@@ -148,6 +148,7 @@ function ooxml(array $extra = [], bool $withCT = true): string
 
 $RESULTS = [];
 $CUR = null;
+function dms_is_uuid_t($v): bool { return is_string($v) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $v) === 1; }
 function check(bool $cond, string $msg, $detail = null): bool
 {
     global $CUR;
@@ -1232,6 +1233,86 @@ test(25, 'My documents: stars need access, recent is per person and permission-f
     check($ids($mine('fin_view', 'starred')) === [] && !in_array($MD1, $ids($mine('fin_view', 'recent')), true), 'deleted file in no list');
     expect(post('fin_da', 'purge', ['id' => $MD1]), 200, 'Dept Admin purges it');
     check((int) q1('SELECT COUNT(*) FROM dms_stars WHERE document_id = ?', [$MD1]) === 0, 'star removed with the file');
+});
+
+/* ══ 26. Office and text previews through an encrypted PDF copy (dms/lib/rendition.php) ══════════════════ */
+$OF = $fx(post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Office-$RUN"]), 'office folder')['id'];
+$docx = static fn(string $text): string => ooxml(['_rels/.rels' => '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+                                                  'word/document.xml' => '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>' . htmlspecialchars($text) . '</w:t></w:r></w:p></w:body></w:document>']);
+
+test(26, 'Office previews: PDF copy made once, encrypted, audited; watermarked pages for Restricted; failure remembered; purge shreds it', function () use ($OF, $RUN, $docx, $TMP, $USERS) {
+    global $ENV;
+    $soffice = is_executable('/Applications/LibreOffice.app/Contents/MacOS/soffice') || is_executable('/usr/bin/soffice') || is_executable('/usr/bin/libreoffice');
+    if (!$soffice) { note('LibreOffice is not installed here: only the "no converter" behaviour is checked'); }
+    $blob = static fn(string $k): string => "$TMP/storage/objects/" . substr($k, 0, 2) . '/' . substr($k, 2, 2) . '/' . $k;
+
+    $marker = "Turbine overhaul plan $RUN";
+    $D = upload('fin_con', $OF, "Plan-$RUN.docx", $docx($marker))['json']['document_id'] ?? '';
+    check(dms_is_uuid_t($D), 'docx uploaded');
+
+    // switched off: no preview, exactly as before
+    $ENV['DMS_SOFFICE'] = 'none';
+    check((api('fin_view', 'doc', ['id' => $D])['json']['document']['previewable'] ?? null) === false, 'with the converter off the docx is not previewable');
+    expect(api('fin_view', 'preview', ['id' => $D]), 415, 'preview with the converter off');
+    unset($ENV['DMS_SOFFICE']);
+    if (!$soffice) return;
+
+    check((api('fin_view', 'doc', ['id' => $D])['json']['document']['previewable'] ?? null) === true, 'docx previewable with LibreOffice');
+    $t0 = microtime(true);
+    $r = api('fin_view', 'preview', ['id' => $D]);
+    $first = microtime(true) - $t0;
+    expect($r, 200, 'first preview (converts)');
+    check(str_starts_with($r['body'], '%PDF-'), 'a PDF comes back', substr($r['body'], 0, 20));
+    $tmpPdf = "$TMP/files/prev-$RUN.pdf";
+    file_put_contents($tmpPdf, $r['body']);
+    $txt = (string) shell_exec('/opt/homebrew/bin/pdftotext ' . escapeshellarg($tmpPdf) . ' - 2>/dev/null || pdftotext ' . escapeshellarg($tmpPdf) . ' - 2>/dev/null');
+    check(str_contains($txt, $marker), 'the PDF holds the document text', mb_substr($txt, 0, 80));
+    $row = qall('SELECT * FROM dms_renditions WHERE document_id = ?', [$D])[0] ?? [];
+    check(($row['status'] ?? '') === 'ready' && (int) $row['size_bytes'] === strlen($r['body']) && hash('sha256', $r['body']) === $row['sha256'], 'rendition stored with its size and hash', $row);
+    $raw = is_file($blob((string) ($row['storage_key'] ?? 'x'))) ? (string) file_get_contents($blob($row['storage_key'])) : '';
+    check($raw !== '' && !str_contains($raw, '%PDF') && !str_contains($raw, 'Turbine'), 'the stored copy is encrypted');
+
+    $t0 = microtime(true);
+    $r2 = api('fin_view', 'preview', ['id' => $D]);
+    expect($r2, 200, 'second preview');
+    check($r2['body'] === $r['body'] && (int) q1('SELECT COUNT(*) FROM dms_renditions WHERE document_id = ?', [$D]) === 1, 'second preview reuses the copy (no new conversion)');
+    note(sprintf('conversion %.1fs, reuse %.2fs', $first, microtime(true) - $t0));
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'preview' AND object_id = ? AND result = 'success' AND detail LIKE '%PDF copy%'", [$D]) === 2, 'each preview audited as a PDF copy');
+    expect(api('hr_mem', 'preview', ['id' => $D]), 404, 'another department cannot preview it');
+    $dl = api('fin_view', 'download', ['id' => $D]);
+    check($dl['status'] === 200 && str_starts_with($dl['body'], 'PK'), 'download still gives the original docx');
+
+    // Restricted: the viewer gets watermarked page images from the copy, never the file
+    $R = upload('fin_con', $OF, "Secret-$RUN.docx", $docx("Restricted design $RUN"), ['classification' => 'restricted'])['json']['document_id'] ?? '';
+    $doc = api('fin_view', 'doc', ['id' => $R])['json']['document'] ?? [];
+    check(($doc['view_pages'] ?? false) === true, 'viewer offered the watermarked view of a restricted docx', $doc);
+    expect(api('fin_view', 'preview', ['id' => $R]), 404, 'viewer cannot preview the restricted docx itself');
+    $vi = api('fin_view', 'view_info', ['id' => $R]);
+    check($vi['status'] === 200 && ($vi['json']['pages'] ?? 0) >= 1, 'page count from the copy', $vi);
+    $pg = api('fin_view', 'view_page', ['id' => $R, 'page' => '1']);
+    check($pg['status'] === 200 && str_starts_with($pg['body'], "\x89PNG"), 'page 1 as a watermarked PNG', ['status' => $pg['status'], 'head' => bin2hex(substr($pg['body'], 0, 8))]);
+
+    // a conversion that fails is remembered and not retried on every click
+    // ooxml() without a document relationship passes the upload checks, but LibreOffice cannot load it
+    $B = upload('fin_con', $OF, "Broken-$RUN.docx", ooxml())['json']['document_id'] ?? '';
+    $f = api('fin_view', 'preview', ['id' => $B]);
+    check($f['status'] === 422 && str_contains($f['json']['error'] ?? '', 'Download it instead'), 'failed conversion → 422 with advice', $f);
+    check(q1('SELECT status FROM dms_renditions WHERE document_id = ?', [$B]) === 'failed', 'failure recorded');
+    $f2 = api('fin_view', 'preview', ['id' => $B]);
+    check($f2['status'] === 422 && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'preview' AND object_id = ? AND result = 'error' AND detail LIKE '%failed earlier%'", [$B]) === 1, 'not converted again within a day');
+
+    // a new version gets its own copy; purge shreds every copy
+    $nv = upload('fin_con', $OF, "Plan-$RUN.docx", $docx("$marker v2"), ['document_id' => $D]);
+    check(in_array($nv['status'], [200, 201], true), 'new version uploaded', $nv);
+    $r3 = api('fin_view', 'preview', ['id' => $D]);
+    file_put_contents($tmpPdf, $r3['body']);
+    $txt = (string) shell_exec('/opt/homebrew/bin/pdftotext ' . escapeshellarg($tmpPdf) . ' - 2>/dev/null || pdftotext ' . escapeshellarg($tmpPdf) . ' - 2>/dev/null');
+    check(str_contains($txt, "$marker v2") && (int) q1('SELECT COUNT(*) FROM dms_renditions WHERE document_id = ?', [$D]) === 2, 'the new version is previewed from its own copy');
+    $keys = array_values(array_filter(array_column(qall('SELECT storage_key FROM dms_renditions WHERE document_id = ?', [$D]), 'storage_key')));
+    expect(post('fin_con', 'delete_doc', ['id' => $D]), 200, 'docx to the recycle bin');
+    expect(api('fin_view', 'preview', ['id' => $D]), 404, 'no preview from the recycle bin');
+    expect(post('fin_da', 'purge', ['id' => $D]), 200, 'purge');
+    check($keys && !array_filter($keys, static fn($k) => is_file($blob($k))) && (int) q1('SELECT COUNT(*) FROM dms_renditions WHERE document_id = ?', [$D]) === 0, 'preview copies shredded with the document');
 });
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */

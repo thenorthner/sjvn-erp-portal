@@ -143,7 +143,7 @@ function dms_list_folder(array $u, array $folder, int $page = 1, string $sort = 
         $d['size'] = dms_bytes((int) $d['size_bytes']);
         $d['locked'] = $d['locked_by'] !== null;
         $d['locked_by_me'] = (int) $d['locked_by'] === $u['id'];
-        $d['previewable'] = isset($GLOBALS['DMS_CFG']['previewable'][strtolower(pathinfo($d['name'], PATHINFO_EXTENSION))]) && in_array('PREVIEW', $d['perms'], true);
+        $d['previewable'] = dms_previewable_ext(pathinfo($d['name'], PATHINFO_EXTENSION)) && in_array('PREVIEW', $d['perms'], true);
         $d['days_left'] = dms_days_left($d['expires_on']);
         unset($d['owner_id'], $d['locked_by'], $d['workspace_id'], $d['deleted_at']);
         $docs[] = $d;
@@ -403,6 +403,7 @@ function dms_purge_document_locked(mysqli $conn, string $docId, string $mode, ?s
     $st->execute();
     $vers = $st->get_result()->fetch_all(MYSQLI_ASSOC);
     $freed = array_sum(array_map('intval', array_column($vers, 'size_bytes')));
+    $rendKeys = function_exists('dms_rendition_keys') ? dms_rendition_keys($conn, $docId) : [];   // preview PDFs go with the versions
     $st = $conn->prepare('DELETE FROM dms_documents WHERE id = ?');   // versions cascade
     $st->bind_param('s', $docId);
     $st->execute();
@@ -410,7 +411,7 @@ function dms_purge_document_locked(mysqli $conn, string $docId, string $mode, ?s
     $st = $conn->prepare('UPDATE dms_workspaces SET used_bytes = IF(used_bytes >= ?, used_bytes - ?, 0) WHERE id = ?');
     $st->bind_param('iis', $freed, $freed, $d['workspace_id']);
     $st->execute();
-    return ['freed' => $freed, 'keys' => array_column($vers, 'storage_key')];
+    return ['freed' => $freed, 'keys' => array_merge(array_column($vers, 'storage_key'), $rendKeys)];
 }
 
 /**

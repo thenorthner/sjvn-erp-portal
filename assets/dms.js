@@ -511,7 +511,7 @@
         d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null,
         d.doc_number ? el('small', { class: 'dms-docno', lang: 'en', text: d.doc_number }) : null));
     var actions = el('div', { class: 'row-actions' });
-    if (has(d.perms, 'PREVIEW') && PREVIEWABLE.indexOf(ext(d.name)) !== -1) {
+    if (has(d.perms, 'PREVIEW') && (d.previewable || PREVIEWABLE.indexOf(ext(d.name)) !== -1)) {
       actions.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-icbtn', title: 'Preview', onclick: function () { preview(d); } },
         icon('eye'), el('span', { class: 'sr-only', text: 'Preview ' + d.name }), el('span', { 'aria-hidden': 'true', text: 'Preview' })));
     }
@@ -684,18 +684,46 @@
   }
 
   /* ── preview ───────────────────────────────────────────────────── */
+  var previewSeq = 0;
   function preview(d) {
-    if (PREVIEWABLE.indexOf(ext(d.name)) === -1) { flash('This file type has no preview. Download it instead.', true); return; }
+    var seq = ++previewSeq;   // a later preview or view makes an answer still on its way stale
+    var native = PREVIEWABLE.indexOf(ext(d.name)) !== -1;
+    if (!native && !d.previewable) { flash('This file type has no preview. Download it instead.', true); return; }
     var body = clear($('dms-preview-body'));
     $('dms-preview-h').textContent = 'Preview: ' + d.name;
-    body.appendChild(el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: url('preview', { id: d.id }),
-      referrerpolicy: 'same-origin' }));
-    body.appendChild(el('p', { class: 'form__note', text: 'Opening a preview is recorded in the audit log.' }));
+    if (native) {
+      body.appendChild(el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: url('preview', { id: d.id }), referrerpolicy: 'same-origin' }));
+      body.appendChild(el('p', { class: 'form__note', text: 'Opening a preview is recorded in the audit log.' }));
+      openDialog($('dms-preview'));
+      return;
+    }
+    /* Office and text files: the server makes a PDF copy the first time (a few seconds), then serves it.
+       Fetch it first, so a failure shows as a message instead of an error page inside the frame. */
+    var wait = el('p', { class: 'form__note', role: 'status', text: 'Preparing the preview. The first time can take a few seconds…' });
+    body.appendChild(wait);
     openDialog($('dms-preview'));
+    fetch(url('preview', { id: d.id }), { credentials: 'same-origin' }).then(function (res) {
+      if (res.status === 401) { sessionEnded(); throw { sessionEnded: true }; }
+      if (!res.ok) return res.json().catch(function () { return {}; }).then(function (j) { throw new ApiError(j.error || defaultError(res.status), res.status, j); });
+      return res.blob();
+    }).then(function (blob) {
+      if (!$('dms-preview').open || seq !== previewSeq) return;   // not the heading text: the Hindi layer rewrites it
+      var obj = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+      clear(body);
+      var fr = el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: obj });
+      body.appendChild(fr);
+      body.appendChild(el('p', { class: 'form__note', text: 'This is a PDF copy made for viewing; layout can differ slightly from Microsoft Office. Download the file for the original. Opening a preview is recorded in the audit log.' }));
+      $('dms-preview').addEventListener('close', function rev() { URL.revokeObjectURL(obj); $('dms-preview').removeEventListener('close', rev); });
+    }).catch(function (ex) {
+      if ((ex && ex.sessionEnded) || seq !== previewSeq) return;
+      clear(body);
+      body.appendChild(el('p', { class: 'flash flash--err', text: ex.message || defaultError(0) }));
+    });
   }
 
   /* Restricted files: server-rendered page images stamped with the viewer's name; the file itself never comes here */
   function viewPages(d) {
+    previewSeq++;
     var body = clear($('dms-preview-body'));
     $('dms-preview-h').textContent = 'View: ' + d.name;
     body.appendChild(el('p', { class: 'form__note', text: 'Loading…' }));
@@ -769,7 +797,7 @@
     // actions
     var acts = el('div', { class: 'btn-row dms-doc-acts' });
     acts.appendChild(starButton(doc, false));
-    var previewable = doc.previewable && PREVIEWABLE.indexOf(ext(doc.name)) !== -1;
+    var previewable = !!doc.previewable;
     if (has(p, 'PREVIEW') && previewable) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { preview(doc); } }, icon('eye'), 'Preview'));
     if (has(p, 'DOWNLOAD')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--primary btn--sm', onclick: function () { download(doc.id, doc.name); } }, icon('download'), 'Download'));
     if (doc.view_pages) acts.appendChild(el('button', { type: 'button', class: 'btn btn--primary btn--sm', onclick: function () { viewPages(doc); } }, icon('eye'), 'View (watermarked)'));

@@ -15,7 +15,8 @@ function dms_view_pages_ok(array $u, array $doc, int $folderBits): bool
     global $DMS_CFG;
     return !empty($DMS_CFG['restricted_view']) && $doc['classification'] === 'restricted' && $doc['status'] === 'available'
         && dms_ws_role($u, $doc['workspace_id']) !== 'dept_admin' && ($folderBits & DMS_P_PREVIEW)
-        && in_array(strtolower(pathinfo($doc['name'], PATHINFO_EXTENSION)), DMS_VIEW_TYPES, true);
+        && (in_array(strtolower(pathinfo($doc['name'], PATHINFO_EXTENSION)), DMS_VIEW_TYPES, true)
+            || (function_exists('dms_rendition_ext') && dms_rendition_ext(pathinfo($doc['name'], PATHINFO_EXTENSION))));
 }
 
 /** Decrypts the version into a private temp file; caller must unlink. */
@@ -61,12 +62,12 @@ function dms_view_page_png(array $version, string $ext, int $page, string $stamp
     if (!$im) return null;
     // keep it screen-sized: no high-resolution copy leaves the server
     $w = imagesx($im); $h = imagesy($im);
-    if ($w > 1400) { $nh = (int) round($h * 1400 / $w); $s = imagescale($im, 1400, $nh); imagedestroy($im); $im = $s; $w = 1400; $h = $nh; }
+    if ($w > 1400) { $nh = (int) round($h * 1400 / $w); $s = imagescale($im, 1400, $nh); $im = $s; $w = 1400; $h = $nh; }   // GD images free themselves (imagedestroy is deprecated in PHP 8.5)
     imagealphablending($im, true);
     dms_watermark($im, $w, $h, $stamp);
     ob_start();
     imagepng($im, null, 6);
-    imagedestroy($im);
+    $im = null;
     return (string) ob_get_clean();
 }
 

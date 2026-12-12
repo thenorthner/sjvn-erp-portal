@@ -109,7 +109,8 @@ try {
             'size' => dms_bytes((int) $d['size_bytes']), 'created_at' => $d['created_at'], 'updated_at' => $d['updated_at'],
             'owner' => $owner, 'locked_by' => $locker, 'locked_by_me' => (int) $d['locked_by'] === $u['id'],
             'folder_id' => $d['folder_id'], 'perms' => dms_perm_names($d['perms']),
-            'previewable' => isset($DMS_CFG['previewable'][strtolower(pathinfo($d['name'], PATHINFO_EXTENSION))]),
+            'previewable' => dms_previewable_ext(pathinfo($d['name'], PATHINFO_EXTENSION)),
+            'preview_copy' => dms_rendition_ext(pathinfo($d['name'], PATHINFO_EXTENSION)),
             'legal_hold' => (int) $d['legal_hold'] === 1 ? ['reason' => $d['legal_hold_reason'], 'at' => $d['legal_hold_at']] : null,
             'retention_until' => dms_retention_until($d),
             'can_hold' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
@@ -160,6 +161,16 @@ try {
         $st->execute();
         $v = $st->get_result()->fetch_assoc();
         if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_not_found();
+        if (!in_array($ext, DMS_VIEW_TYPES, true)) {
+            // Office or text file: the pages come from its PDF preview copy
+            $r = dms_rendition_for($v, $ext, $why);
+            if (!$r) {
+                dms_audit($action === 'view_info' ? 'view_restricted' : 'view_page', 'document', $d['id'], $d['workspace_id'], 'error', 'preview copy: ' . $why);
+                dms_json(['error' => 'A view of this file could not be made.'], 422);
+            }
+            $v = ['storage_key' => $r['storage_key'], 'wrapped_dek' => $r['wrapped_dek'], 'sha256' => $r['sha256'], 'size_bytes' => $r['size_bytes']];
+            $ext = 'pdf';
+        }
         if ($action === 'view_info') {
             dms_audit('view_restricted', 'document', $d['id'], $d['workspace_id'], 'success', 'opened watermarked view');
             dms_json(['pages' => dms_view_page_count($v, $ext)]);
@@ -207,7 +218,7 @@ try {
         $need = $action === 'download' ? DMS_P_DOWNLOAD : DMS_P_PREVIEW;
         $d = dms_doc_for($u, $str('id'), $need);
         $ext = strtolower(pathinfo($d['name'], PATHINFO_EXTENSION));
-        if ($action === 'preview' && !isset($DMS_CFG['previewable'][$ext])) dms_json(['error' => 'This file type has no preview. Download it instead.'], 415);
+        if ($action === 'preview' && !dms_previewable_ext($ext)) dms_json(['error' => 'This file type has no preview. Download it instead.'], 415);
 
         // rate limit + anomaly alert on bulk downloading
         $w = (int) $DMS_CFG['dl_window_s'];
@@ -232,8 +243,22 @@ try {
         $st->execute();
         $v = $st->get_result()->fetch_assoc();
         if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_not_found();
+        $copy = '';
+        if ($action === 'preview' && !isset($DMS_CFG['previewable'][$ext])) {
+            // Office or text file: serve its PDF preview copy (dms/lib/rendition.php), made now if needed
+            $r = dms_rendition_for($v, $ext, $why);
+            if (!$r) {
+                dms_audit('preview', 'document', $d['id'], $d['workspace_id'], 'error', 'v' . $v['version_no'] . ' preview copy: ' . $why);
+                dms_json(['error' => $why === 'too large' ? 'This file is too large to preview. Download it instead.'
+                                                          : 'A preview of this file could not be made. Download it instead.'], 422);
+            }
+            $v = ['storage_key' => $r['storage_key'], 'wrapped_dek' => $r['wrapped_dek'], 'sha256' => $r['sha256'],
+                  'size_bytes' => $r['size_bytes'], 'version_no' => $v['version_no']];
+            $ext = 'pdf';
+            $copy = ' (PDF copy)';
+        }
 
-        dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $v['version_no'] . ($d['perms'] && dms_ws_role($u, $d['workspace_id']) === null ? ' [' . (dms_break_glass_active($u, $d['workspace_id']) ? 'BREAK-GLASS' : 'policy') . ']' : ''));
+        dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $v['version_no'] . $copy . ($d['perms'] && dms_ws_role($u, $d['workspace_id']) === null ? ' [' . (dms_break_glass_active($u, $d['workspace_id']) ? 'BREAK-GLASS' : 'policy') . ']' : ''));
         if (dms_ws_role($u, $d['workspace_id']) === null && dms_break_glass_active($u, $d['workspace_id'])) {
             // break-glass reads are told to the owning Dept Admins every time
             $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");
@@ -245,7 +270,7 @@ try {
         // Headers go out only once the first chunk has been decrypted and authenticated: a missing or tampered
         // blob is answered with a clean 500 and not one plaintext byte. (A later chunk failing stops the stream
         // short of Content-Length, so the browser reports the download as failed.)
-        $fname = $d['name'];
+        $fname = $copy !== '' ? $d['name'] . '.pdf' : $d['name'];
         $ascii = preg_replace('/[^A-Za-z0-9._ -]/', '_', $fname);
         $sent = false;
         $sendHeaders = static function () use ($action, $v, $fname, $ascii, $ext, $DMS_CFG) {

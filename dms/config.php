@@ -56,6 +56,11 @@ $cfg = [
         'csv'  => ['text/plain', 'text/csv', 'application/csv'],
     ],
     'previewable'      => ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'],
+    // Office and text previews (dms/lib/rendition.php): LibreOffice converts DOCX, XLSX, PPTX, TXT and CSV to an
+    // encrypted PDF copy on first preview. Empty = find it in the usual places; 'none' = switch the feature off.
+    'soffice'          => $env('DMS_SOFFICE', ''),
+    'convert_max_bytes'=> (int) $env('DMS_CONVERT_MAX_MB', 50) * 1024 * 1024,
+    'convert_timeout_s'=> (int) $env('DMS_CONVERT_TIMEOUT_S', 120),
 ];
 
 if (is_file(__DIR__ . '/config.local.php')) {

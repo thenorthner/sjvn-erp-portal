@@ -31,6 +31,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/014_dms_reviews.sql`, `dms/lib/review.php`, `dms_review_api.php`, `dms_review_record.php`, `assets/dms-review.js`, `assets/dms-review.css` | Review and approval workflow: schema, rules, JSON API, printable sealed approval record, and the UI that plugs into `assets/dms.js` (section 6.3) |
 | `sql/015_dms_doc_types.sql`, `dms/lib/doctypes.php`, `dms/cli/expiry_reminders.php` | Document types and their fields, automatic document numbers, expiry dates, type and expiry search filters, expiry reminders (section 6.4) |
 | `sql/016_dms_my_docs.sql`, `dms/lib/mydocs.php` | My documents: checked out by me, starred, recently opened (section 6.5) |
+| `sql/017_dms_renditions.sql`, `dms/lib/rendition.php` | Office and text previews: DOCX, XLSX, PPTX, TXT and CSV converted to an encrypted PDF copy with LibreOffice on first preview; also feeds the watermarked viewer (section 6.6) |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -393,7 +394,7 @@ Common rules for both endpoints:
 | `doc` | GET | VIEW on document | Metadata, owner, lock, permissions, previewable flag, all versions with scan status; `sha256` per version only with DOWNLOAD on the document or for the Dept Admin (F4); audited `view` |
 | `search` | GET | per result VIEW | `q` 2–100 chars over name, title, number, tags, type; optional `workspace_id`; only readable workspaces queried; max 100 results after filtering 300; audited with query and hit count |
 | `download` | GET | DOWNLOAD on document (so never Restricted unless Dept Admin) | Optional `version_id` (must belong to the document; `pending`/`infected` versions → 404). Rate limit (60 per 10 min, counted from `success` audit rows using `UTC_TIMESTAMP`; on hitting it Super Admins are notified, `429`). Streamed with `dms_stream_file`; **headers are sent only after the first chunk has been decrypted and authenticated**, so a missing or tampered blob gives a clean `500`, an `error` audit row and a Super Admin alert, and no plaintext byte. A later chunk failing stops the stream short of `Content-Length`. Headers: `application/octet-stream`, `attachment`, RFC 5987 filename, `CSP: default-src 'none'; sandbox`, `nosniff`, `no-store`. Break-glass reads notify the Dept Admins |
-| `preview` | GET | PREVIEW on document (never Restricted unless Dept Admin) | Only pdf/jpg/jpeg/png (`415` otherwise). Inline with the fixed MIME type, `CSP: default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`. Same rate limit, streaming and audit as download |
+| `preview` | GET | PREVIEW on document (never Restricted unless Dept Admin) | pdf/jpg/jpeg/png directly; docx/xlsx/pptx/txt/csv through their PDF copy when LibreOffice is installed (6.6; `422` if the copy cannot be made); `415` for anything else. Inline with the fixed MIME type, `CSP: default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`. Same rate limit, streaming and audit as download |
 | `recycle` | GET | VIEW on workspace root | Dept Admin: whole bin; others: items they deleted (`deleted_by`). Returns `can_restore` (RESTORE on root), `can_purge` (Dept Admin), `retention_days` |
 | `quota` | GET | Dept Admin, Contributor, Project Admin of the project, or Super Admin | Used, reserved, total, remaining, max upload; "largest files" names only for the Dept Admin |
 | `notifications` | GET | self | Last 50 of the caller's own |
@@ -509,6 +510,19 @@ Code in `dms/lib/mydocs.php`; one table in `sql/016_dms_my_docs.sql` (`dms_stars
 | Recently opened | `dms_audit_log` | The person's own successful document actions (open, preview, download, watermarked read, upload, new version, edit, rename, check out/in, restore) in the last 90 days, newest first, with the last action. No table is written on each open; the list matches the audit trail exactly and uses the index `ix_user_action` |
 
 Every row goes through `dms_doc_perms` like a search result, and files in the recycle bin are left out, so a list never shows a file the person can no longer see.
+
+### 6.6 Office and text previews
+
+Code in `dms/lib/rendition.php`; table in `sql/017_dms_renditions.sql` (`dms_renditions`). Needs LibreOffice on the server (`soffice`; found in the usual places or set with `DMS_SOFFICE`, `none` switches the feature off). Without it these types have no preview, as before.
+
+| Item | Rule |
+|---|---|
+| Which files | DOCX, XLSX, PPTX, TXT, CSV. DWG is not converted: LibreOffice cannot draw it reliably. Files over `DMS_CONVERT_MAX_MB` (50) are not converted |
+| When | The first preview of a version (or the first watermarked view of a Restricted one). The PDF copy is kept, so later previews are as fast as a PDF (about 0.1 s against about 2–3 s for the conversion here). A new version gets its own copy |
+| Storage | The copy is encrypted like any version (`dms_store_file`: own data key wrapped with the master key, SHA-256 checked on every read). Plaintext exists only in a private 0700 folder under `storage/tmp` during the conversion, deleted afterwards whatever happens. Purging the document shreds its copies with its versions |
+| Converter safety | Only versions that passed the upload checks (macro formats refused, OOXML with external targets refused, zip-bomb guard) and the antivirus scan. LibreOffice runs headless with a fresh profile per conversion (`-env:UserInstallation`), `--norestore --nodefault --nolockcheck`, under a time limit (`DMS_CONVERT_TIMEOUT_S`, 120). One conversion per version at a time (`GET_LOCK`). In production run PHP-FPM, and so LibreOffice, as a user with no network access beyond the database |
+| Failure | A file LibreOffice cannot load is answered `422` "Download it instead", recorded as `failed` and not converted again for 24 hours. Every attempt is audited (`preview`, result `error`, with the reason) |
+| Permissions and audit | Exactly as for any preview: PREVIEW on the document, the same download rate limit, audit `preview` with "(PDF copy)". Restricted files: people without DOWNLOAD get watermarked page images made from the copy, never the copy itself. The browser shows the copy with a note that the layout can differ slightly from Microsoft Office; Download still gives the original |
 ---
 
 ## 7. Upload pipeline
@@ -662,7 +676,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **25 / 25 tests pass, 539 checks, 0 failed**. The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **26 / 26 tests pass, 566 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -695,6 +709,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 23 | Doc types: the number pattern (none for an outsider's workspace); a missing required field, an unknown type or a select value outside the list → `422` with nothing numbered; first and next numbers in sequence; a re-save or a typed number does not change the number; the database refuses a duplicate number; a contributor cannot retype a numbered file (`403`) or remove its type (`409`), while the Dept Admin can and the number stays; an old-style save keeps free text, which later becomes `earlier_number`; contract date and amount checks; `expires_on`; the doc API fields; a viewer cannot edit; each number audited once (31 checks) | 6.4 |
 | 24 | Doc types: type and expiry filters, with and without words, permission-filtered across departments; `days_left` in the folder list; reminders: a dry run sends nothing; owner and Dept Admin only; the same day twice → once; the 7-day and expired steps for a moved date; the recycle bin is skipped; a bad `--workspace` is refused (21 checks) | 6.4 |
 | 25 | My documents: a star needs access (`404` for another department, nothing stored), is personal, idempotent, POST and CSRF only; recent is per person, newest first, with UTC time, and a refused open does not count; a deny rule hides a file from recent and starred but keeps the star; checkouts list, count and check-in; the recycle bin hides a file and a purge removes its star (30 checks) | 6.5 |
+| 26 | Office previews: with the converter off a docx is not previewable (`415`); with LibreOffice the first preview converts, the PDF holds the text, the stored copy is encrypted with size and hash recorded, the second preview reuses it, both are audited as a PDF copy; another department `404`; download still gives the original; a Restricted docx: the viewer cannot preview it but gets a page count and a watermarked PNG; a file LibreOffice cannot load → `422`, recorded, not converted again; a new version gets its own copy; purge shreds every copy (27 checks) | 6.6 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
@@ -707,7 +722,7 @@ Standalone regression suites (each builds and removes its own fixture; run them 
 
 The review fixture re-adds the user `rev` to Finance before tests 21–22, because test 12 removes that member (before 12.12.2026 tests 21–22 passed only when run on their own).
 
-Not yet covered by an automated test (manual or to be added): the My documents view and star button, the document type form, number display, expiry chips and search filters in the browser (checked by hand on 12.12.2026, English and Hindi); the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
+Not yet covered by an automated test (manual or to be added): the Office preview dialog, the My documents view and star button, the document type form, number display, expiry chips and search filters in the browser (checked by hand on 12.12.2026, English and Hindi); the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
 
 Manual checks before go-live: screen reader and keyboard pass on the three UI pages; ClamAV EICAR test file refused on the production server; `verify_audit.php` OK after a restore drill.
 
@@ -729,7 +744,7 @@ Manual checks before go-live: screen reader and keyboard pass on the three UI pa
    - New keys are written atomically (`umask 0077`, `fopen 'xb'`, 0600). Exit code 1 on any refusal.
    The SQL is additive (`IF NOT EXISTS`) and adds `users.role_changed_at`, `created_by`, `role_changed_by`, `otp_failures`, `otp_locked_until`, `otp_last_step`, `dms_audit_log.alg` and the `dms_quota_reservations` table.
 6. Deny direct web access to `dms/` (lib, cli, tests, config) in the web server configuration. Each file already refuses to run without the `DMS` constant or outside the CLI; the server rule is a second layer.
-7. Install ClamAV (`clamd` + `freshclam`), keep `DMS_AV_REQUIRED=true`, and **delete `dms/config.local.php`**.
+7. Install ClamAV (`clamd` + `freshclam`), keep `DMS_AV_REQUIRED=true`, and **delete `dms/config.local.php`**. For Office previews install LibreOffice (headless is enough, for example the `libreoffice-core`, `libreoffice-writer`, `libreoffice-calc` and `libreoffice-impress` packages) and `poppler-utils`; see 6.6.
 8. Create at least two Super Admins that are **independent** under the account lineage rule below (not created or promoted by the same administrator, and neither created or promoted the other), both 7+ days old before they grant roles or take part in break-glass. Then projects and quotas; Super Admins appoint Project Admins; Super Admins or Project Admins create workspaces; Project Admins appoint Dept Admins; Dept Admins add members. Set `role_changed_at` for existing admins if their `created_at` does not reflect when they became admin.
 9. Install the cron entries in 11.3 and forward syslog (`LOG_AUTH`, ident `sjvn-dms`) to the SIEM.
 
