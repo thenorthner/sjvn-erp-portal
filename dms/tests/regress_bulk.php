@@ -1,0 +1,547 @@
+<?php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+/*
+ * Checks for organisation-scale DMS: chunked resumable upload (C), bulk import CLI (B), CSV workspace setup (W)
+ * and the full-text search (S).
+ *   php dms/tests/regress_bulk.php
+ * Builds its own fixture (users @dms-regress.local, projects DMSB-<run>), uses a temporary storage folder,
+ * prints PASS/FAIL, removes its non-audit rows and exits non-zero on failure.
+ */
+ini_set('memory_limit', '512M');
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+
+$ROOT = dirname(__DIR__, 2);
+$TMP = sys_get_temp_dir() . '/dms-regress-bulk-' . bin2hex(random_bytes(4));
+foreach (['sess', 'storage/objects', 'files', 'meta', 'src'] as $d) mkdir("$TMP/$d", 0700, true);
+$ENV = array_merge(getenv(), ['DMS_STORAGE_DIR' => "$TMP/storage", 'DMS_AV_REQUIRED' => 'false', 'DMS_MAX_UPLOAD_MB' => '500']);
+$RUN = strtoupper(bin2hex(random_bytes(3)));
+$db = new mysqli('localhost', 'root', '', 'sjvn');
+$db->set_charset('utf8mb4');
+
+function q(string $sql, array $args = []): mysqli_result|bool
+{
+    global $db;
+    if (!$args) return $db->query($sql);
+    $st = $db->prepare($sql);
+    $st->bind_param(str_repeat('s', count($args)), ...array_map(static fn($a) => $a === null ? null : (string) $a, $args));
+    $st->execute();
+    $r = $st->get_result();
+    return $r === false ? true : $r;
+}
+function q1(string $sql, array $args = []) { $r = q($sql, $args); $row = $r instanceof mysqli_result ? $r->fetch_row() : null; return $row ? $row[0] : null; }
+
+$USERS = []; $TOKENS = [];
+function api($user, string $action, array $get = [], ?array $post = null, array $files = [], array $opt = []): array
+{
+    global $ROOT, $TMP, $ENV, $USERS, $TOKENS, $RUN;
+    $uid = $user === null ? null : $USERS[$user];
+    if ($uid !== null && !isset($TOKENS[$uid])) $TOKENS[$uid] = bin2hex(random_bytes(32));
+    $method = $post === null ? 'GET' : 'POST';
+    $meta = "$TMP/meta/" . bin2hex(random_bytes(6)) . '.json';
+    $req = [
+        'api' => $opt['api'] ?? 'dms', 'method' => $method, 'get' => ['action' => $action] + $get, 'post' => $post ?? [],
+        'files' => $files, 'user_id' => $uid, 'sid' => 'dmsbulk' . ($uid ?? 'anon') . strtolower($RUN),
+        'csrf_session' => $uid !== null ? $TOKENS[$uid] : null, 'csrf_header' => $uid !== null && $method === 'POST' ? $TOKENS[$uid] : null,
+        'last_seen' => time(), 'session_dir' => "$TMP/sess", 'meta_file' => $meta, 'error_log' => "$TMP/php-errors.log", 'app_root' => $ROOT,
+    ];
+    $p = proc_open([PHP_BINARY, "$ROOT/dms/tests/call.php"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ROOT, $ENV);
+    fwrite($pipes[0], json_encode($req));
+    fclose($pipes[0]);
+    $body = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    proc_close($p);
+    $m = is_file($meta) ? json_decode((string) file_get_contents($meta), true) : null;
+    @unlink($meta);
+    return ['status' => (int) ($m['status'] ?? 0), 'body' => (string) $body, 'json' => json_decode((string) $body, true), 'stderr' => $err];
+}
+function post($user, string $action, array $data, array $files = []): array { return api($user, $action, [], $data, $files); }
+function admin($user, string $action, ?array $data = null): array { return api($user, $action, [], $data, [], ['api' => 'admin']); }
+function chunk($user, string $id, int $offset, string $bytes): array
+{
+    global $TMP;
+    $path = "$TMP/files/" . bin2hex(random_bytes(8));
+    file_put_contents($path, $bytes);
+    return post($user, 'upload_chunk', ['upload_id' => $id, 'offset' => (string) $offset],
+                ['chunk' => ['name' => 'chunk', 'type' => 'application/octet-stream', 'tmp_name' => $path, 'error' => 0, 'size' => strlen($bytes)]]);
+}
+function cli(string $script, array $args): array
+{
+    global $ROOT, $ENV;
+    $p = proc_open(array_merge([PHP_BINARY, "$ROOT/dms/cli/$script"], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ROOT, $ENV);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    return ['code' => proc_close($p), 'out' => $out];
+}
+function pdf(string $marker): string { return "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n% $marker\n" . str_repeat("% pad\n", 10) . "%%EOF\n"; }
+
+$FAILS = 0; $PASSES = 0;
+function check(bool $cond, string $msg, $detail = null): bool
+{
+    global $FAILS, $PASSES;
+    if ($cond) { $PASSES++; echo "PASS  $msg\n"; return true; }
+    $FAILS++;
+    if (is_array($detail) && isset($detail['status'], $detail['body'])) $detail = 'HTTP ' . $detail['status'] . ' ' . mb_substr($detail['body'], 0, 300);
+    elseif (is_array($detail) && isset($detail['out'])) $detail = 'exit ' . $detail['code'] . ' ' . mb_substr($detail['out'], -600);
+    elseif ($detail !== null && !is_string($detail)) $detail = json_encode($detail);
+    echo "FAIL  $msg" . ($detail ? "  [got: $detail]" : '') . "\n";
+    return false;
+}
+
+$PCODE = "DMSB-$RUN";
+function cleanup(): void
+{
+    global $TMP, $PCODE, $RUN;
+    try {
+        foreach (array_column(q('SELECT id FROM dms_projects WHERE code LIKE ?', ["%$RUN%"])->fetch_all(), 0) as $pid) {
+            foreach (array_column(q('SELECT id FROM dms_workspaces WHERE project_id = ?', [$pid])->fetch_all(), 0) as $ws) {
+                q('DELETE FROM dms_upload_sessions WHERE workspace_id = ?', [$ws]);
+                q('DELETE FROM dms_import_runs WHERE workspace_id = ?', [$ws]);
+                q('DELETE FROM dms_doc_text WHERE workspace_id = ?', [$ws]);
+                q('DELETE FROM dms_documents WHERE workspace_id = ?', [$ws]);
+                q('DELETE FROM dms_acl WHERE workspace_id = ?', [$ws]);
+                q('DELETE FROM dms_folders WHERE workspace_id = ? ORDER BY depth DESC', [$ws]);
+                q('DELETE FROM dms_role_assignments WHERE workspace_id = ?', [$ws]);
+                q('DELETE FROM dms_quota_reservations WHERE workspace_id = ?', [$ws]);
+                q('DELETE FROM dms_workspaces WHERE id = ?', [$ws]);
+            }
+            q('DELETE FROM dms_role_assignments WHERE project_id = ?', [$pid]);
+            q('DELETE FROM dms_projects WHERE id = ?', [$pid]);
+        }
+        q('DELETE FROM dms_retention_rules WHERE doc_type LIKE ?', ["%$RUN"]);
+        $uids = array_map('intval', array_column(q("SELECT id FROM users WHERE email LIKE ?", ["%.$RUN@dms-regress.local"])->fetch_all(), 0));
+        if ($uids) {
+            $in = implode(',', $uids);
+            q("DELETE FROM dms_upload_sessions WHERE user_id IN ($in)");
+            q("DELETE FROM dms_role_assignments WHERE user_id IN ($in)");
+            q("DELETE FROM dms_notifications WHERE user_id IN ($in)");
+            q("DELETE FROM users WHERE id IN ($in)");
+        }
+    } catch (Throwable $e) {
+        echo "cleanup error: " . $e->getMessage() . "\n";
+    }
+    if (is_dir($TMP)) exec('rm -rf ' . escapeshellarg($TMP));
+}
+
+try {
+    /* ── fixture ── */
+    $mk = static function (string $k, string $role, array $extra = []) use (&$USERS, $RUN, $db): int {
+        q('INSERT INTO users (name, employee_id, email, password, department, role) VALUES (?,?,?,?,?,?)',
+          ["Bulk $RUN $k", "DMSB$RUN" . $k, "$k.$RUN@dms-regress.local", password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), 'Test', $role]);
+        $id = (int) $db->insert_id;
+        foreach ($extra as $col => $v) q("UPDATE users SET $col = ? WHERE id = ?", [$v, $id]);
+        return $USERS[$k] = $id;
+    };
+    $old = date('Y-m-d H:i:s', time() - 30 * 86400);
+    $mk('sa', 'admin', ['created_at' => $old]);
+    $mk('da', 'user'); $mk('con', 'user'); $mk('view', 'user'); $mk('hr', 'user'); $mk('off', 'user', ['status' => 'inactive']);
+    $email = static fn(string $k): string => "$k.$RUN@dms-regress.local";
+
+    $r = admin('sa', 'create_project', ['code' => $PCODE, 'name' => "Bulk $RUN", 'quota_gb' => '1']);
+    if (!check($r['status'] === 200, 'fixture: create project', $r)) throw new RuntimeException('fixture');
+    $P = $r['json']['id'];
+    $r = admin('sa', 'create_workspace', ['project_id' => $P, 'department' => 'Finance', 'quota_gb' => '0.25']);
+    if (!check($r['status'] === 200, 'fixture: create Finance', $r)) throw new RuntimeException('fixture');
+    $W = $r['json']['id'];
+    $r = admin('sa', 'create_workspace', ['project_id' => $P, 'department' => 'HR', 'quota_gb' => '0.25']);
+    $WH = $r['json']['id'];
+    $ROOTF = (string) q1('SELECT id FROM dms_folders WHERE workspace_id = ? AND parent_id IS NULL', [$W]);
+    $ROOTH = (string) q1('SELECT id FROM dms_folders WHERE workspace_id = ? AND parent_id IS NULL', [$WH]);
+    $assign = static function (string $k, string $role, string $ws) use ($USERS, $P): void {
+        q('INSERT INTO dms_role_assignments (user_id, role, project_id, workspace_id, scope_key) VALUES (?,?,?,?,?)', [$USERS[$k], $role, $P, $ws, "$P:$ws"]);
+    };
+    $assign('da', 'dept_admin', $W);
+    $assign('con', 'contributor', $W);
+    $assign('view', 'viewer', $W);
+    $assign('hr', 'dept_admin', $WH);
+
+    /* ── C. chunked, resumable upload ── */
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'x.exe', 'size' => '100']);
+    check($r['status'] === 422, 'C1 upload_start refuses a type outside the allowlist', $r);
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'big.pdf', 'size' => (string) (501 * 1024 * 1024)]);
+    check($r['status'] === 422, 'C2 upload_start refuses more than 500 MB', $r);
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'q.pdf', 'size' => (string) (300 * 1024 * 1024)]);
+    check($r['status'] === 413 && !empty($r['json']['quota']), 'C3 upload_start refuses more than the free quota', $r);
+    $r = post('view', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'v.pdf', 'size' => '100']);
+    check($r['status'] === 404, 'C4 a Viewer cannot start an upload (404)', $r);
+    $r = post('hr', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'h.pdf', 'size' => '100']);
+    check($r['status'] === 404, 'C5 another department cannot start an upload into Finance (404)', $r);
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => '', 'size' => '100']);
+    check($r['status'] === 422, 'C6 empty name refused', $r);
+
+    $body = pdf('chunked ' . str_repeat('turbine maintenance ', 2000));
+    $size = strlen($body);
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'Turbine AMC report.pdf', 'size' => (string) $size, 'title' => 'Turbine AMC 2026', 'classification' => 'confidential']);
+    check($r['status'] === 200 && dms_uuid_ok($r['json']['upload_id'] ?? '') && ($r['json']['chunk_size'] ?? 0) >= 262144, 'C7 upload_start returns an id and a chunk size', $r);
+    $UP = $r['json']['upload_id'] ?? '';
+    $part = "$TMP/storage/uploads/$UP.part";
+    check(is_file($part) && (fileperms($part) & 0077) === 0, 'C8 the part file is private (0600) in the storage folder');
+    $third = intdiv($size, 3);
+    $r = chunk('con', $UP, 100, substr($body, 0, 10));
+    check($r['status'] === 409 && ($r['json']['received'] ?? -1) === 0, 'C9 a chunk at the wrong offset gets 409 with the offset the server has', $r);
+    $r = chunk('con', $UP, 0, substr($body, 0, $third));
+    check($r['status'] === 200 && $r['json']['received'] === $third, 'C10 first chunk stored', $r);
+    $r = chunk('con', $UP, 0, substr($body, 0, $third));
+    check($r['status'] === 409 && $r['json']['received'] === $third, 'C11 a repeated chunk (retry) is not appended twice', $r);
+    $r = post('con', 'upload_status', ['upload_id' => $UP]);
+    check($r['status'] === 200 && $r['json']['received'] === $third && $r['json']['size'] === $size, 'C12 upload_status reports what arrived (resume point)', $r);
+    $r = post('da', 'upload_status', ['upload_id' => $UP]);
+    check($r['status'] === 404, 'C13 someone else (even the Dept Admin) cannot see the upload', $r);
+    $r = chunk('da', $UP, $third, substr($body, $third, 10));
+    check($r['status'] === 404, 'C14 someone else cannot add bytes to it', $r);
+    $r = post('con', 'upload_finish', ['upload_id' => $UP]);
+    check($r['status'] === 409, 'C15 finish before all bytes arrived is refused', $r);
+    $r = chunk('con', $UP, $third, substr($body, $third) . 'EXTRA');
+    check($r['status'] === 422, 'C16 more bytes than the declared size are refused', $r);
+    $r = chunk('con', $UP, $third, substr($body, $third, $third));
+    $r = chunk('con', $UP, 2 * $third, substr($body, 2 * $third));
+    check($r['status'] === 200 && $r['json']['received'] === $size, 'C17 remaining chunks stored', $r);
+    $r = post('con', 'upload_finish', ['upload_id' => $UP]);
+    check($r['status'] === 200 && ($r['json']['version'] ?? 0) === 1, 'C18 finish stores the document', $r);
+    $DOC = $r['json']['document_id'] ?? '';
+    check(!is_file($part), 'C19 the part file is removed after finish');
+    check((int) q1('SELECT COUNT(*) FROM dms_upload_sessions WHERE id = ?', [$UP]) === 0, 'C20 the upload row is removed');
+    $d = q('SELECT title, classification, owner_id, size_bytes FROM dms_documents WHERE id = ?', [$DOC])->fetch_assoc();
+    check($d && $d['title'] === 'Turbine AMC 2026' && $d['classification'] === 'confidential' && (int) $d['owner_id'] === $USERS['con'] && (int) $d['size_bytes'] === $size, 'C21 title, classification, owner and size kept', $d);
+    $r = api('con', 'download', ['id' => $DOC]);
+    check($r['status'] === 200 && hash('sha256', $r['body']) === hash('sha256', $body), 'C22 the stored file decrypts to exactly the uploaded bytes', ['status' => $r['status'], 'body' => strlen($r['body']) . ' bytes']);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'upload' AND object_id = ? AND detail LIKE '%chunked%'", [$DOC]) === 1, 'C23 audit row for the chunked upload');
+    $r = post('con', 'upload_finish', ['upload_id' => $UP]);
+    check($r['status'] === 404, 'C24 finishing twice gives 404', $r);
+
+    // the content is checked at finish: a .pdf that is not a PDF is refused and nothing is stored
+    $bad = str_repeat('not a pdf ', 50);
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'fake.pdf', 'size' => (string) strlen($bad)]);
+    $U2 = $r['json']['upload_id'];
+    chunk('con', $U2, 0, $bad);
+    $r = post('con', 'upload_finish', ['upload_id' => $U2]);
+    check($r['status'] === 422, 'C25 content validation runs at finish (fake PDF refused)', $r);
+    check((int) q1("SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND name = 'fake.pdf'", [$W]) === 0 && !is_file("$TMP/storage/uploads/$U2.part"), 'C26 nothing stored, part removed');
+
+    // permission revoked while uploading: finish is refused and the bytes are gone
+    $b3 = pdf('revoked');
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'revoked.pdf', 'size' => (string) strlen($b3)]);
+    $U3 = $r['json']['upload_id'];
+    chunk('con', $U3, 0, $b3);
+    q("DELETE FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ?", [$USERS['con'], $W]);
+    $r = post('con', 'upload_finish', ['upload_id' => $U3]);
+    check($r['status'] === 404, 'C27 finish after the role was removed is refused (404)', $r);
+    check(!is_file("$TMP/storage/uploads/$U3.part") && (int) q1("SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND name = 'revoked.pdf'", [$W]) === 0, 'C28 nothing stored and the part file removed');
+    $assign('con', 'contributor', $W);
+
+    // abort, conflict, open-upload limit, expiry
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'abort.pdf', 'size' => '1000']);
+    $U4 = $r['json']['upload_id'];
+    $r = post('con', 'upload_abort', ['upload_id' => $U4]);
+    check($r['status'] === 200 && !is_file("$TMP/storage/uploads/$U4.part") && (int) q1('SELECT COUNT(*) FROM dms_upload_sessions WHERE id = ?', [$U4]) === 0, 'C29 abort removes the row and the bytes', $r);
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'turbine amc report.PDF', 'size' => '1000']);
+    check($r['status'] === 409 && ($r['json']['document_id'] ?? '') === $DOC, 'C30 a name already in the folder gets 409 conflict with the document id', $r);
+    $ids = [];
+    for ($i = 0; $i < 6; $i++) $ids[] = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => "open$i.pdf", 'size' => '1000'])['json']['upload_id'] ?? null;
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'open7.pdf', 'size' => '1000']);
+    check($r['status'] === 429, 'C31 at most 6 uploads in progress per person', $r);
+    q('UPDATE dms_upload_sessions SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE user_id = ?', [$USERS['con']]);
+    $r = post('con', 'upload_status', ['upload_id' => $ids[0]]);
+    check($r['status'] === 404, 'C32 an expired upload is gone', $r);
+    $r = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'after.pdf', 'size' => '1000']);
+    check($r['status'] === 200 && (int) q1('SELECT COUNT(*) FROM dms_upload_sessions WHERE user_id = ?', [$USERS['con']]) === 1, 'C33 the next start reaps expired uploads (rows and files)', $r);
+    check(!is_file("$TMP/storage/uploads/{$ids[0]}.part"), 'C34 expired part files removed');
+    // new version through chunks
+    $b5 = pdf('version two');
+    $r = post('con', 'upload_start', ['document_id' => $DOC, 'name' => 'Turbine AMC report.pdf', 'size' => (string) strlen($b5)]);
+    $U5 = $r['json']['upload_id'] ?? '';
+    chunk('con', $U5, 0, $b5);
+    $r = post('con', 'upload_finish', ['upload_id' => $U5]);
+    check($r['status'] === 200 && $r['json']['version'] === 2 && $r['json']['document_id'] === $DOC, 'C35 a chunked upload can be a new version', $r);
+    $r = post('con', 'upload_start', ['document_id' => $DOC, 'name' => 'x.docx', 'size' => '100']);
+    check($r['status'] === 422, 'C36 a new version must keep the file type', $r);
+    $r = post('con', 'upload_chunk', ['upload_id' => 'not-a-uuid', 'offset' => '0']);
+    check($r['status'] === 404, 'C37 a malformed upload id is 404', $r);
+
+    /* ── B. bulk import CLI ── */
+    $S = "$TMP/src";
+    mkdir("$S/Contracts/2019", 0700, true);
+    mkdir("$S/Drawings", 0700, true);
+    mkdir("$S/a/b/c/d/e/f/g/h/i", 0700, true);
+    file_put_contents("$S/Contracts/2019/Turbine supply contract.pdf", pdf('contract 2019'));
+    file_put_contents("$S/Contracts/2019/notes.txt", "Kickoff meeting notes\nGenerator overhaul schedule\n");
+    file_put_contents("$S/Contracts/rates.csv", "item,rate\nbolt,4\n");
+    file_put_contents("$S/Drawings/Penstock: rev?.pdf", pdf('penstock'));
+    file_put_contents("$S/Drawings/setup.exe", "MZ\x90\x00binary");
+    file_put_contents("$S/Drawings/empty.pdf", '');
+    file_put_contents("$S/Drawings/fake.pdf", 'this is not a pdf');
+    file_put_contents("$S/.DS_Store", 'junk');
+    file_put_contents("$S/Contracts/~\$lock.docx", 'lock');
+    file_put_contents("$S/a/b/c/d/e/f/g/h/i/deep.pdf", pdf('deep'));
+    symlink("$S/Contracts/rates.csv", "$S/link.csv");
+    $rep = "$TMP/rep-dry.csv";
+    $r = cli('import.php', ["--source=$S", "--project=$PCODE", '--department=Finance', '--owner=' . $email('da'), '--into=Legacy', '--dry-run', "--report=$rep"]);
+    $docs0 = (int) q1('SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ?', [$W]);
+    $fold0 = (int) q1('SELECT COUNT(*) FROM dms_folders WHERE workspace_id = ?', [$W]);
+    check(str_contains($r['out'], 'would import 4 file(s)'), 'B1 dry run counts the importable files', $r);
+    check($docs0 === (int) q1('SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ?', [$W]) && (int) q1("SELECT COUNT(*) FROM dms_folders WHERE workspace_id = ? AND name = 'Legacy'", [$W]) === 0, 'B2 dry run writes nothing');
+    check(is_file($rep) && str_contains((string) file_get_contents($rep), 'setup.exe'), 'B3 dry run writes the report');
+
+    $rep = "$TMP/rep-1.csv";
+    $r = cli('import.php', ["--source=$S", "--project=$PCODE", '--department=Finance', '--owner=' . $email('da'), '--into=Legacy', "--report=$rep"]);
+    check($r['code'] === 1 && str_contains($r['out'], 'Imported 4 file(s)'), 'B4 real run imports the 4 valid files (exit 1: some skipped)', $r);
+    $csv = (string) file_get_contents($rep);
+    $legacy = q1("SELECT id FROM dms_folders WHERE workspace_id = ? AND parent_id = ? AND name = 'Legacy'", [$W, $ROOTF]);
+    $c19 = q1("SELECT f2.id FROM dms_folders f1 JOIN dms_folders f2 ON f2.parent_id = f1.id WHERE f1.parent_id = ? AND f1.name = 'Contracts' AND f2.name = '2019'", [$legacy]);
+    check($legacy && $c19, 'B5 the folder structure is recreated under --into');
+    $contract = q("SELECT * FROM dms_documents WHERE folder_id = ? AND name = 'Turbine supply contract.pdf'", [$c19])->fetch_assoc();
+    check($contract && (int) $contract['owner_id'] === $USERS['da'] && $contract['status'] === 'available', 'B6 documents owned by --owner and available', $contract);
+    check((int) q1("SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND name = 'Penstock_ rev_.pdf'", [$W]) === 1 && str_contains($csv, 'renamed from'), 'B7 a name with refused characters is cleaned and reported');
+    check(str_contains($csv, 'skipped,Drawings/setup.exe') && str_contains($csv, 'type .exe is not allowed'), 'B8 a refused type is skipped and reported');
+    check(str_contains($csv, 'Drawings/empty.pdf') && str_contains($csv, 'empty file'), 'B9 an empty file is skipped');
+    check((bool) preg_match('~^skipped,Drawings/fake\.pdf,.*does not match~m', $csv), 'B10 content validation runs (fake PDF skipped)');
+    check(str_contains($csv, 'deep.pdf') && str_contains($csv, 'deeper than'), 'B11 folders deeper than the limit are skipped');
+    check(str_contains($csv, 'link.csv') && str_contains($csv, 'symbolic link'), 'B12 symbolic links are not followed');
+    check(!str_contains($csv, 'DS_Store') && !str_contains($csv, '~$lock'), 'B13 hidden and Office lock files are ignored');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'upload' AND result = 'success' AND workspace_id = ? AND user_id = ? AND detail LIKE '%bulk import%'", [$W, $USERS['da']]) === 4, 'B14 one audit row per imported file, in the owner\'s name');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action IN ('bulk_import_start','bulk_import_end') AND workspace_id = ?", [$W]) === 2, 'B15 start and end of the run are audited');
+    check((int) q1('SELECT imported FROM dms_import_runs WHERE workspace_id = ? ORDER BY started_at DESC LIMIT 1', [$W]) === 4, 'B16 the run is recorded');
+    $used = (int) q1('SELECT used_bytes FROM dms_workspaces WHERE id = ?', [$W]);
+    check((int) q1('SELECT reserved_bytes FROM dms_workspaces WHERE id = ?', [$W]) === 0, 'B17 no quota reservation left behind');
+
+    $r = cli('import.php', ["--source=$S", "--project=$PCODE", '--department=Finance', '--owner=' . $email('da'), '--into=Legacy', "--report=$TMP/rep-2.csv"]);
+    check(str_contains($r['out'], 'Imported 0 file(s)') && str_contains($r['out'], '4 were already there'), 'B18 running it again imports nothing (resume)', $r);
+    check((int) q1('SELECT used_bytes FROM dms_workspaces WHERE id = ?', [$W]) === $used, 'B19 and uses no more space');
+
+    file_put_contents("$S/Contracts/2019/notes.txt", "Kickoff meeting notes, revised\n");
+    $r = cli('import.php', ["--source=$S", "--project=$PCODE", '--department=Finance', '--owner=' . $email('da'), '--into=Legacy', "--report=$TMP/rep-3.csv"]);
+    check(str_contains((string) file_get_contents("$TMP/rep-3.csv"), 'different file with this name'), 'B20 a changed file with the same name is skipped and reported', $r);
+    $r = cli('import.php', ["--source=$S", "--project=$PCODE", '--department=Finance', '--owner=' . $email('da'), '--into=Legacy', '--on-conflict=version', "--report=$TMP/rep-4.csv"]);
+    check((int) q1("SELECT MAX(v.version_no) FROM dms_versions v JOIN dms_documents d ON d.id = v.document_id WHERE d.workspace_id = ? AND d.name = 'notes.txt'", [$W]) === 2, 'B21 --on-conflict=version stores it as version 2', $r);
+
+    $r = cli('import.php', ["--source=$S", "--workspace=$W", '--owner=' . $email('off'), "--report=$TMP/rep-5.csv"]);
+    check($r['code'] === 2 && str_contains($r['out'], 'active portal user'), 'B22 an inactive owner is refused', $r);
+    $r = cli('import.php', ["--source=$TMP/storage", "--workspace=$W", '--owner=' . $email('da'), "--report=$TMP/rep-6.csv"]);
+    check($r['code'] === 2, 'B23 importing from inside the DMS storage folder is refused', $r);
+    $r = cli('import.php', ["--source=$S", "--project=$PCODE", '--department=Nope', '--owner=' . $email('da'), "--report=$TMP/rep-7.csv"]);
+    check($r['code'] === 2 && str_contains($r['out'], 'no department'), 'B24 an unknown department is refused', $r);
+
+    // quota runs out: the run stops, says so, and leaves no reservation
+    q('UPDATE dms_workspaces SET quota_bytes = used_bytes + 100 WHERE id = ?', [$WH]);
+    $r = cli('import.php', ["--source=$S/Contracts", "--workspace=$WH", '--owner=' . $email('hr'), "--report=$TMP/rep-8.csv"]);
+    check($r['code'] === 1 && str_contains($r['out'], 'STOPPED') && str_contains($r['out'], 'quota'), 'B25 the run stops when the quota is full', $r);
+    check((int) q1('SELECT reserved_bytes FROM dms_workspaces WHERE id = ?', [$WH]) === 0 && (int) q1('SELECT used_bytes <= quota_bytes FROM dms_workspaces WHERE id = ?', [$WH]) === 1, 'B26 quota never exceeded, nothing left reserved');
+    q('UPDATE dms_workspaces SET quota_bytes = 268435456 WHERE id = ?', [$WH]);
+
+    /* ── S. search ── */
+    $r = api('con', 'search', ['q' => 'turbine']);
+    $names = array_column($r['json']['results'] ?? $r['json'] ?? [], 'name');
+    check(in_array('Turbine AMC report.pdf', $names, true) && in_array('Turbine supply contract.pdf', $names, true), 'S1 full-text search finds documents by word', $r);
+    $r = api('con', 'search', ['q' => 'turb contract']);
+    $names = array_column($r['json']['results'] ?? $r['json'] ?? [], 'name');
+    check($names === ['Turbine supply contract.pdf'], 'S2 every word must match, as a prefix', $r);
+    $r = api('con', 'search', ['q' => 'urbin']);
+    $names = array_column($r['json']['results'] ?? $r['json'] ?? [], 'name');
+    check(in_array('Turbine supply contract.pdf', $names, true), 'S3 part of a word still found (substring fallback)', $r);
+    $r = api('hr', 'search', ['q' => 'turbine']);
+    $wss = array_unique(array_column($r['json']['results'] ?? [], 'workspace_id'));
+    check($r['status'] === 200 && !in_array($W, $wss, true), 'S4 another department never sees Finance documents in search', $r);
+    $r = api('sa', 'search', ['q' => 'turbine']);
+    $names = array_column($r['json']['results'] ?? $r['json'] ?? [], 'name');
+    check(!$names, 'S5 the Super Admin finds no document content (no break-glass)', $r);
+
+    /* ── W. CSV workspace setup ── */
+    $csvp = "$TMP/ws.csv";
+    file_put_contents($csvp, "project_code,project_name,project_quota_gb,department,department_quota_gb\n"
+        . "WSA-$RUN,Alpha $RUN,0.5,Finance,0.2\n"
+        . "WSA-$RUN,Alpha $RUN,0.5,HR,0.2\n"
+        . "WSA-$RUN,,,Civil,0.2\n"            // over the project's space
+        . "WSA-$RUN,,,finance,0.1\n"          // duplicate (case-insensitive)
+        . "bad code,X,1,Finance,1\n"
+        . "WSB-$RUN,Beta $RUN,0.3,Electrical,0.1\n"
+        . "WSC-$RUN,,,Ops,0.1\n");            // new project without name and quota
+    $r = cli('workspaces.php', ["--csv=$csvp", '--as=' . $email('sa'), '--dry-run']);
+    check(str_contains($r['out'], '2 project(s) and 3 department(s) would be created') && str_contains($r['out'], '3 refused'), 'W1 dry run plans 2 projects and 3 departments, refuses 3', $r);
+    check((int) q1('SELECT COUNT(*) FROM dms_projects WHERE code IN (?, ?)', ["WSA-$RUN", "WSB-$RUN"]) === 0, 'W2 dry run writes nothing');
+    $r = cli('workspaces.php', ["--csv=$csvp", '--as=' . $email('sa')]);
+    check($r['code'] === 1 && str_contains($r['out'], '2 project(s) and 3 department(s) created'), 'W3 real run creates them', $r);
+    $wsa = q1('SELECT id FROM dms_projects WHERE code = ?', ["WSA-$RUN"]);
+    check((int) q1('SELECT COUNT(*) FROM dms_workspaces WHERE project_id = ?', [$wsa]) === 2, 'W4 Alpha has Finance and HR, not Civil');
+    $wf = q1('SELECT id FROM dms_workspaces WHERE project_id = ? AND department = ?', [$wsa, 'Finance']);
+    check((int) q1('SELECT COUNT(*) FROM dms_folders WHERE workspace_id = ?', [$wf]) === 6, 'W5 each department gets its root and the folder template');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'create_workspace' AND user_id = ? AND detail LIKE '%CSV setup%'", [$USERS['sa']]) === 3, 'W6 audited in the admin\'s name');
+    $r = cli('workspaces.php', ["--csv=$csvp", '--as=' . $email('sa')]);
+    check(str_contains($r['out'], '0 project(s) and 0 department(s) created') && str_contains($r['out'], '4 already there'), 'W7 running it again changes nothing', $r);
+    $r = cli('workspaces.php', ["--csv=$csvp", '--as=' . $email('da')]);
+    check($r['code'] === 2, 'W8 only an IT administrator may run it', $r);
+
+    /* ── A. bulk setup screen (admin API) ── */
+    $csv = "project_code,project_name,project_quota_gb,department,department_quota_gb\nWSD-$RUN,Delta $RUN,0.3,Finance,0.1\nWSD-$RUN,,,Stores,0.5\n";
+    $r = admin('da', 'csv_setup', ['csv' => $csv, 'dry' => 1]);
+    check($r['status'] === 404, 'A1 only a Super Admin can use the bulk setup screen', $r);
+    $r = admin('sa', 'csv_setup', ['csv' => $csv, 'dry' => 1]);
+    check($r['status'] === 200 && ($r['json']['counts']['projects'] ?? 0) === 1 && ($r['json']['counts']['refused'] ?? 0) === 1
+        && (int) q1('SELECT COUNT(*) FROM dms_projects WHERE code = ?', ["WSD-$RUN"]) === 0, 'A2 check run plans 1 project, refuses the oversized row, writes nothing', $r);
+    $r = admin('sa', 'csv_setup', ['csv' => $csv, 'dry' => 0]);
+    check($r['status'] === 200 && (int) q1('SELECT COUNT(*) FROM dms_workspaces w JOIN dms_projects p ON p.id = w.project_id WHERE p.code = ?', ["WSD-$RUN"]) === 1, 'A3 create run makes the project and one department', $r);
+    $r = admin('sa', 'csv_setup', ['csv' => "a,b\n1,2\n", 'dry' => 1]);
+    check($r['status'] === 422, 'A4 a file without the right columns is refused', $r);
+    $r = admin('da', 'import_runs');
+    check($r['status'] === 404, 'A5 import history needs Super Admin or Project Admin', $r);
+    $r = admin('sa', 'import_runs');
+    check($r['status'] === 200 && count($r['json']['runs'] ?? []) >= 1, 'A6 Super Admin sees the import runs', $r);
+
+    /* ── R. retention rules and legal hold ── */
+    $hb = pdf('hold-' . $RUN);
+    $up = post('con', 'upload_start', ['folder_id' => $ROOTF, 'name' => 'Hold test.pdf', 'size' => (string) strlen($hb)]);
+    $uid0 = $up['json']['upload_id'] ?? '';
+    chunk('con', $uid0, 0, $hb);
+    $hold = post('con', 'upload_finish', ['upload_id' => $uid0])['json']['document_id'] ?? null;
+    check((bool) $hold, 'R0 fixture: a Contributor-owned file to work on');
+    $r = post('con', 'legal_hold', ['id' => $hold, 'on' => 1, 'reason' => 'Arbitration case 12/2026']);
+    check($r['status'] === 404, 'R1 a Contributor cannot put a hold', $r);
+    $r = post('da', 'legal_hold', ['id' => $hold, 'on' => 1, 'reason' => 'short']);
+    check($r['status'] === 422, 'R2 a hold needs a proper reason', $r);
+    $r = post('da', 'legal_hold', ['id' => $hold, 'on' => 1, 'reason' => 'Arbitration case 12/2026']);
+    check($r['status'] === 200, 'R3 the Dept Admin puts the file under legal hold', $r);
+    $r = post('da', 'delete_doc', ['id' => $hold]);
+    check($r['status'] === 409 && str_contains($r['body'], 'legal hold'), 'R4 a held file cannot be deleted, even by the Dept Admin', $r);
+    $fid = q1('SELECT folder_id FROM dms_documents WHERE id = ?', [$hold]);
+    if ($fid !== $ROOTF) { $r = post('da', 'delete_folder', ['id' => $fid]); check($r['status'] === 409, 'R5 its folder cannot be deleted', $r); }
+    else check(true, 'R5 (file is in the root, which can never be deleted)');
+    $r = api('da', 'doc', ['id' => $hold]);
+    check(($r['json']['document']['legal_hold']['reason'] ?? '') === 'Arbitration case 12/2026' && ($r['json']['document']['can_hold'] ?? false) === true, 'R6 the details show the hold and its reason', $r);
+    q("UPDATE dms_documents SET deleted_at = NOW() - INTERVAL 40 DAY WHERE id = ?", [$hold]);   // simulate a held file in the bin
+    cli('purge.php', ['--workspace=' . $W]);
+    check(q1('SELECT COUNT(*) FROM dms_documents WHERE id = ?', [$hold]) == 1, 'R7 the automatic purge never removes a held file');
+    q("UPDATE dms_documents SET deleted_at = NULL WHERE id = ?", [$hold]);
+    $r = post('da', 'legal_hold', ['id' => $hold, 'on' => 0, 'reason' => 'Case closed']);
+    check($r['status'] === 200 && q1('SELECT legal_hold FROM dms_documents WHERE id = ?', [$hold]) == 0, 'R8 the Dept Admin lifts the hold', $r);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE object_id = ? AND action IN ('legal_hold_set','legal_hold_lift') AND result = 'success'", [$hold]) === 2, 'R9 setting and lifting are audited');
+
+    $rtype = "Contract$RUN";
+    $r = admin('da', 'retention_set', ['doc_type' => $rtype, 'keep_years' => 10]);
+    check($r['status'] === 404, 'R10 only a Super Admin sets retention rules', $r);
+    $r = admin('sa', 'retention_set', ['doc_type' => $rtype, 'keep_years' => 0]);
+    check($r['status'] === 422, 'R11 years must be 1 to 100', $r);
+    $r = admin('sa', 'retention_set', ['doc_type' => $rtype, 'keep_years' => 10, 'note' => 'test rule']);
+    check($r['status'] === 200, 'R12 Super Admin adds a rule', $r);
+    q('UPDATE dms_documents SET doc_type = ?, doc_date = CURDATE() WHERE id = ?', [strtolower($rtype), $hold]);
+    $r = post('con', 'delete_doc', ['id' => $hold]);
+    check($r['status'] === 409 && str_contains($r['body'], 'retention'), 'R13 a file inside its retention period cannot be deleted (type matched ignoring case)', $r);
+    $r = post('con', 'update_meta', ['id' => $hold, 'doc_type' => 'Other', 'classification' => 'internal']);
+    check($r['status'] === 403, 'R14 a Contributor cannot change the type to escape the rule', $r);
+    q('UPDATE dms_documents SET doc_date = CURDATE() - INTERVAL 11 YEAR WHERE id = ?', [$hold]);
+    $r = cli('retention.php', ['--dry-run']);
+    check(str_contains($r['out'], "$PCODE / Finance: 1 file(s) past retention"), 'R15 the review lists the file whose period has ended', $r);
+    $r = cli('retention.php', []);
+    check((int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'retention'", [$USERS['da']]) >= 1
+        && q1('SELECT COUNT(*) FROM dms_documents WHERE id = ? AND deleted_at IS NULL', [$hold]) == 1, 'R16 the Dept Admin is told, and nothing is deleted', $r);
+    $r = post('con', 'delete_doc', ['id' => $hold]);
+    check($r['status'] === 200, 'R17 after the period the file can be deleted normally', $r);
+    $rid = q1('SELECT id FROM dms_retention_rules WHERE doc_type = ?', [$rtype]);
+    $r = admin('sa', 'retention_remove', ['id' => $rid]);
+    check($r['status'] === 200 && q1('SELECT COUNT(*) FROM dms_retention_rules WHERE doc_type = ?', [$rtype]) == 0, 'R18 a rule can be removed', $r);
+
+    /* ── T. search inside files ── */
+    $textpdf = static function (string $t): string {
+        $c = "BT /F1 18 Tf 50 700 Td (" . addcslashes($t, '()\\') . ") Tj ET";
+        $objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+          "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Length " . strlen($c) . " >>\nstream\n$c\nendstream"];
+        $out = "%PDF-1.4\n"; $off = [];
+        foreach ($objs as $i => $o) { $off[] = strlen($out); $out .= ($i + 1) . " 0 obj\n$o\nendobj\n"; }
+        $x = strlen($out);
+        $out .= "xref\n0 " . (count($objs) + 1) . "\n0000000000 65535 f \n";
+        foreach ($off as $o) $out .= sprintf("%010d 00000 n \n", $o);
+        return $out . "trailer\n<< /Size " . (count($objs) + 1) . " /Root 1 0 R >>\nstartxref\n$x\n%%EOF\n";
+    };
+    $upload = static function (string $user, string $name, string $bytes, string $cls) use ($ROOTF) {
+        $r = post($user, 'upload_start', ['folder_id' => $ROOTF, 'name' => $name, 'size' => (string) strlen($bytes), 'classification' => $cls]);
+        $id = $r['json']['upload_id'] ?? '';
+        chunk($user, $id, 0, $bytes);
+        return post($user, 'upload_finish', ['upload_id' => $id])['json']['document_id'] ?? null;
+    };
+    $w1 = 'zq' . strtolower($RUN) . 'erosion';
+    $tIn = $upload('con', 'Runner study.pdf', $textpdf("Hydro turbine runner $w1 report"), 'internal');
+    $tConf = $upload('con', 'Board note.pdf', $textpdf("Secret tariff $w1 figures"), 'confidential');
+    $scanOk = false;
+    $font = '/System/Library/Fonts/Supplemental/Arial.ttf';
+    $magick = is_executable('/opt/homebrew/bin/magick') ? '/opt/homebrew/bin/magick' : null;
+    if ($magick && is_file($font)) {
+        exec(escapeshellarg($magick) . ' -size 900x220 xc:white -fill black -font ' . escapeshellarg($font) . ' -pointsize 56 -annotate +30+120 ' . escapeshellarg('Penstock inspection Kotla') . ' ' . escapeshellarg("$TMP/scan.pdf") . ' 2>/dev/null', $o, $rc);
+        if ($rc === 0) { $tScan = $upload('con', 'Scanned letter.pdf', (string) file_get_contents("$TMP/scan.pdf"), 'internal'); $scanOk = (bool) $tScan; }
+    }
+    check($tIn && $tConf, 'T0 fixture: files uploaded');
+    $r = cli('textindex.php', ['--workspace=' . $W]);
+    check($r['code'] === 0 && q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tIn]) == 1, 'T1 the indexer stores the text of an Internal PDF', $r);
+    check(q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tConf]) == 0, 'T2 a Confidential file is never put in plain text');
+    if ($scanOk) check(q1("SELECT method FROM dms_doc_text WHERE document_id = ?", [$tScan]) === 'ocr'
+        && stripos((string) q1('SELECT body FROM dms_doc_text WHERE document_id = ?', [$tScan]), 'penstock') !== false, 'T3 a scanned PDF is read with OCR');
+    else check(true, 'T3 (skipped: ImageMagick or the font is not on this machine)');
+    $r = api('view', 'search', ['q' => $w1]);
+    $hit = array_values(array_filter($r['json']['results'] ?? [], static fn($x) => $x['id'] === $tIn));
+    check($hit && $hit[0]['match'] === 'content' && str_contains((string) $hit[0]['snippet'], $w1), 'T4 a word inside the file finds it, with a snippet', $r);
+    check(!array_filter($r['json']['results'] ?? [], static fn($x) => $x['id'] === $tConf), 'T5 the Confidential file is not found by its words');
+    $r = api('hr', 'search', ['q' => $w1]);
+    check(!($r['json']['results'] ?? []), 'T6 another department finds nothing', $r);
+    $r = api('sa', 'search', ['q' => $w1]);
+    check(!($r['json']['results'] ?? []), 'T7 the Super Admin finds nothing (no content access)', $r);
+    if ($scanOk) { $r = api('view', 'search', ['q' => 'penstock kotla']); check((bool) array_filter($r['json']['results'] ?? [], static fn($x) => $x['id'] === $tScan), 'T8 words from the scan are found', $r); }
+    else check(true, 'T8 (skipped)');
+    $r = post('da', 'update_meta', ['id' => $tIn, 'classification' => 'confidential']);
+    check($r['status'] === 200 && q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tIn]) == 0, 'T9 raising the classification removes its text at once', $r);
+    $r = cli('textindex.php', ['--workspace=' . $W]);
+    check(q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tIn]) == 0, 'T10 and it is not indexed again', $r);
+    check(!glob(rtrim(sys_get_temp_dir(), '/') . '/dms-ocr-*') && !glob("$TMP/storage/tmp/txt-*"), 'T11 no plain-text temporary files are left behind');
+
+    /* ── V. Restricted: watermarked view only ── */
+    $tRes = $upload('con', 'Vigilance report.pdf', $textpdf('Vigilance findings page one'), 'restricted');
+    check((bool) $tRes, 'V0 fixture: a Restricted PDF');
+    $r = api('view', 'doc', ['id' => $tRes]);
+    $perms = $r['json']['document']['perms'] ?? [];
+    check(($r['json']['document']['view_pages'] ?? false) === true && !in_array('DOWNLOAD', $perms, true) && !in_array('PREVIEW', $perms, true),
+          'V1 a Viewer gets the watermarked view, not preview or download', $r);
+    $r = api('view', 'preview', ['id' => $tRes]);
+    check($r['status'] === 404 && !str_contains($r['body'], '%PDF'), 'V2 the file itself is still refused', $r);
+    $r = api('view', 'view_info', ['id' => $tRes]);
+    check($r['status'] === 200 && ($r['json']['pages'] ?? 0) === 1, 'V3 the page count is given', $r);
+    $r = api('view', 'view_page', ['id' => $tRes, 'page' => 1]);
+    $img = @imagecreatefromstring($r['body']);
+    check($r['status'] === 200 && str_starts_with($r['body'], "\x89PNG") && $img && imagesx($img) <= 1400 && !str_contains($r['body'], 'Vigilance findings'),
+          'V4 a page comes back as a PNG image, not as the PDF', ['status' => $r['status'], 'body' => substr($r['body'], 0, 20)]);
+    $bar = $img ? imagecolorsforindex($img, imagecolorat($img, 3, imagesy($img) - 3)) : null;
+    $top = $img ? imagecolorsforindex($img, imagecolorat($img, 3, 3)) : null;
+    $tinted = 0;
+    if ($img) for ($x = 0; $x < imagesx($img); $x += 7) for ($y = 0; $y < imagesy($img) - 40; $y += 7) { $c = imagecolorsforindex($img, imagecolorat($img, $x, $y)); if ($c['red'] > $c['green'] + 8) $tinted++; }
+    check($img && $tinted > 200, 'V5 the page is covered by the reddish watermark text', ['tinted' => $tinted]);
+    $r = api('view', 'view_page', ['id' => $tRes, 'page' => 7]);
+    check($r['status'] === 404, 'V6 a page past the end gives 404', $r);
+    $r = api('hr', 'view_page', ['id' => $tRes, 'page' => 1]);
+    check($r['status'] === 404, 'V7 another department gets nothing', $r);
+    $r = api('sa', 'view_info', ['id' => $tRes]);
+    check($r['status'] === 404, 'V8 the Super Admin gets nothing without break-glass', $r);
+    $r = api('da', 'doc', ['id' => $tRes]);
+    check(($r['json']['document']['view_pages'] ?? true) === false && in_array('DOWNLOAD', $r['json']['document']['perms'] ?? [], true), 'V9 the Dept Admin opens the real file instead', $r);
+    $r = api('view', 'doc', ['id' => $DOC]);
+    check(($r['json']['document']['view_pages'] ?? true) === false, 'V10 non-Restricted files do not use the page view', $r);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE object_id = ? AND action IN ('view_restricted','view_page') AND result = 'success' AND user_id = ?", [$tRes, $USERS['view']]) === 2, 'V11 opening and each page are audited');
+    check(!glob("$TMP/storage/tmp/view-*"), 'V12 no decrypted temporary file is left behind');
+
+    /* ── X. audit archive ── */
+    $arc = "$TMP/audit.jsonl.gz";
+    $r = cli('audit_archive.php', ['--export', '--from=' . gmdate('Y-m-d'), '--to=' . gmdate('Y-m-d', time() + 86400), "--out=$arc"]);
+    check($r['code'] === 0 && is_file($arc), 'X1 today\'s audit rows export to a sealed file', $r);
+    $r = cli('audit_archive.php', ["--verify=$arc", '--against-db']);
+    check($r['code'] === 0 && str_contains($r['out'], 'Archive intact'), 'X2 the copy verifies and matches the database', $r);
+    $lines = explode("\n", rtrim(gzdecode((string) file_get_contents($arc))));
+    $row = json_decode($lines[0], true); $row['action'] = 'tampered'; $lines[0] = json_encode($row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    file_put_contents("$TMP/bad.jsonl.gz", gzencode(implode("\n", $lines) . "\n"));
+    $r = cli('audit_archive.php', ["--verify=$TMP/bad.jsonl.gz"]);
+    check($r['code'] === 1, 'X3 an edited row is caught', $r);
+    $r = cli('audit_archive.php', ['--export', '--from=' . gmdate('Y-m-d'), '--to=' . gmdate('Y-m-d', time() + 86400), "--out=$arc"]);
+    check($r['code'] === 2, 'X4 it never overwrites an existing archive', $r);
+} catch (Throwable $e) {
+    check(false, 'unexpected error: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+} finally {
+    cleanup();
+}
+echo "\n$PASSES passed, $FAILS failed.\n";
+exit($FAILS ? 1 : 0);
+
+function dms_uuid_ok(string $s): bool { return (bool) preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $s); }

@@ -35,6 +35,7 @@ include __DIR__ . '/partials/head.php';
 
 <main id="main-content" tabindex="-1" class="app" data-dms
       data-max-upload="<?= $maxUpload ?>"
+      data-chunk="<?= dms_chunk_size() ?>"
       data-allowed="<?= dms_h(implode(',', $allowedExt)) ?>"
       data-idle-min="<?= $idleMin ?>">
   <aside class="app-side" aria-label="Documents">

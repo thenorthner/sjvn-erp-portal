@@ -11,11 +11,12 @@ $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const DMS_GET_ACTIONS  = ['workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
-                          'acl', 'members', 'doc_history', 'upload_check'];
+                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page'];
 const DMS_POST_ACTIONS = ['mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
-                          'notif_read'];
+                          'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
+                          'legal_hold'];
 
 if (in_array($action, DMS_POST_ACTIONS, true)) {
     if (!$isPost) dms_json(['error' => 'Use POST.'], 405);
@@ -109,7 +110,52 @@ try {
             'owner' => $owner, 'locked_by' => $locker, 'locked_by_me' => (int) $d['locked_by'] === $u['id'],
             'folder_id' => $d['folder_id'], 'perms' => dms_perm_names($d['perms']),
             'previewable' => isset($DMS_CFG['previewable'][strtolower(pathinfo($d['name'], PATHINFO_EXTENSION))]),
+            'legal_hold' => (int) $d['legal_hold'] === 1 ? ['reason' => $d['legal_hold_reason'], 'at' => $d['legal_hold_at']] : null,
+            'retention_until' => dms_retention_until($d),
+            'can_hold' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
+            'view_pages' => dms_view_pages_ok($u, $d, dms_folder_perms($u, dms_fetch_folder($d['folder_id']))),
         ], 'versions' => $vers]);
+    }
+
+    case 'view_info':
+    case 'view_page': {
+        // Restricted files for people with view rights: watermarked page images only (dms/lib/viewpages.php)
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        if (!dms_view_pages_ok($u, $d, dms_folder_perms($u, dms_fetch_folder($d['folder_id'])))) dms_not_found();
+        $ext = strtolower(pathinfo($d['name'], PATHINFO_EXTENSION));
+        $st = $conn->prepare('SELECT * FROM dms_versions WHERE id = ? AND document_id = ?');
+        $st->bind_param('ss', $d['current_version_id'], $d['id']);
+        $st->execute();
+        $v = $st->get_result()->fetch_assoc();
+        if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_not_found();
+        if ($action === 'view_info') {
+            dms_audit('view_restricted', 'document', $d['id'], $d['workspace_id'], 'success', 'opened watermarked view');
+            dms_json(['pages' => dms_view_page_count($v, $ext)]);
+        }
+        $page = max(1, min(DMS_VIEW_MAX_PAGES, (int) ($_GET['page'] ?? 1)));
+        $w = (int) $DMS_CFG['dl_window_s'];
+        $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action = 'view_page' AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL ? SECOND");
+        $st->bind_param('ii', $u['id'], $w);
+        $st->execute();
+        if ((int) $st->get_result()->fetch_row()[0] >= (int) $DMS_CFG['view_page_limit']) {
+            dms_audit('view_page', 'document', $d['id'], $d['workspace_id'], 'denied', 'rate limit');
+            dms_json(['error' => 'Too many pages viewed in a short time. Wait a few minutes and try again.'], 429);
+        }
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+        $stamp = $u['name'] . ' · ' . ($u['employee_id'] ?? '') . ' · ' . (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('j M Y g:i a') . ' IST · ' . $ip;
+        $png = dms_view_page_png($v, $ext, $page, $stamp);
+        if ($png === null) dms_not_found();
+        dms_audit('view_page', 'document', $d['id'], $d['workspace_id'], 'success', 'page ' . $page);
+        while (ob_get_level()) ob_end_clean();
+        header_remove('X-Frame-Options');
+        header('Content-Type: image/png');
+        header('Content-Length: ' . strlen($png));
+        header('Cache-Control: no-store, private');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Disposition: inline; filename="page.png"');
+        header("Content-Security-Policy: default-src 'none'; sandbox");
+        echo $png;
+        exit;
     }
 
     case 'search': {
@@ -287,128 +333,174 @@ try {
             $doc = null;
             $f = dms_folder_for($u, $str('folder_id'), DMS_P_UPLOAD);
         }
+        if (empty($_FILES['file'])) dms_json(['error' => 'No file was received. The file may be larger than the server allows.'], 400);
+        $fileIn = $_FILES['file'];
+        if (!isset($fileIn['error']) || is_array($fileIn['error'])) dms_json(['error' => 'One file per field.'], 422);
+        if ($fileIn['error'] !== UPLOAD_ERR_OK) {
+            $why = in_array($fileIn['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'The file is larger than the limit.' : 'The upload did not complete. Try again.';
+            dms_audit('upload', 'folder', $f['id'], $f['workspace_id'], 'denied', 'validation: ' . $why);
+            dms_json(['error' => $why], 422);
+        }
+        $r = dms_ingest($u, $f, (string) $fileIn['tmp_name'], (string) $fileIn['name'],
+                        ['title' => $str('title'), 'classification' => $str('classification')], $doc);
+        if (!$r['ok']) {
+            if (!empty($r['gone'])) dms_not_found();
+            dms_json(array_intersect_key($r, ['error' => 1, 'conflict' => 1, 'document_id' => 1, 'quota' => 1]), $r['code']);
+        }
+        dms_json(['ok' => true, 'document_id' => $r['document_id'], 'version' => $r['version'], 'status' => $r['status'],
+                  'scan' => $r['scan'], 'duplicate_of' => $r['duplicate_of']]);
+    }
+
+    /* ── chunked, resumable upload (large files) ───────────────────── */
+    case 'upload_start': {
+        // the same permission, size, type, quota and name checks as a single upload, before any byte is sent
+        $asVersionOf = $str('document_id');
+        if ($asVersionOf !== '') {
+            $doc = dms_doc_for($u, $asVersionOf, DMS_P_NEW_VERSION | DMS_P_VIEW);
+            $f = $doc['folder'];
+            if (!(dms_folder_perms($u, $f) & DMS_P_UPLOAD) && !($doc['perms'] & DMS_P_NEW_VERSION)) dms_deny('upload', 'document', $doc['id'], $doc['workspace_id']);
+        } else {
+            $doc = null;
+            $f = dms_folder_for($u, $str('folder_id'), DMS_P_UPLOAD);
+        }
         $ws = dms_workspace($f['workspace_id']);
         if ($ws['status'] !== 'active' || $ws['project_status'] !== 'active') dms_json(['error' => 'This workspace is read-only.'], 409);
-        if (empty($_FILES['file'])) dms_json(['error' => 'No file was received. The file may be larger than the server allows.'], 400);
-
-        $val = dms_validate_upload($_FILES['file']);
-        if (!$val['ok']) {
-            dms_audit('upload', 'folder', $f['id'], $f['workspace_id'], 'denied', 'validation: ' . $val['error']);
-            dms_json(['error' => $val['error']], 422);
-        }
-        if ($doc && strtolower(pathinfo($doc['name'], PATHINFO_EXTENSION)) !== $val['ext']) {
-            dms_json(['error' => 'A new version must be the same file type as the document (.' . strtolower(pathinfo($doc['name'], PATHINFO_EXTENSION)) . ').'], 422);
-        }
+        $name = dms_clean_name($str('name'), 200);
+        $size = (int) ($in['size'] ?? 0);
+        if ($name === null) dms_json(['error' => 'The file name has characters that are not allowed.'], 422);
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (!isset($DMS_CFG['allowed_types'][$ext])) dms_json(['error' => "Files of type .$ext are not allowed."], 422);
+        if ($doc && strtolower(pathinfo($doc['name'], PATHINFO_EXTENSION)) !== $ext) dms_json(['error' => 'A new version must be the same file type as the document.'], 422);
+        if ($size <= 0) dms_json(['error' => 'The file is empty.'], 422);
+        if ($size > $DMS_CFG['max_upload_bytes']) dms_json(['error' => 'The file is larger than ' . dms_bytes($DMS_CFG['max_upload_bytes']) . '.'], 422);
+        if ($size > dms_quota_remaining($ws)) dms_json(['error' => 'Not enough storage left in this department (' . dms_bytes(dms_quota_remaining($ws)) . ' free).', 'quota' => true], 413);
         if (!$doc) {
             $st = $conn->prepare('SELECT id FROM dms_documents WHERE folder_id = ? AND name_lc = LOWER(?) AND deleted_at IS NULL');
-            $st->bind_param('ss', $f['id'], $val['name']);
+            $st->bind_param('ss', $f['id'], $name);
             $st->execute();
             if ($ex = $st->get_result()->fetch_row()) {
-                dms_json(['error' => "A file named \"{$val['name']}\" is already in this folder. Upload it as a new version or rename it first.", 'conflict' => true, 'document_id' => $ex[0]], 409);
+                dms_json(['error' => "A file named \"$name\" is already in this folder. Upload it as a new version or rename it first.", 'conflict' => true, 'document_id' => $ex[0]], 409);
             }
         }
+        dms_upload_reap($conn, 20);
+        $st = $conn->prepare('SELECT COUNT(*) FROM dms_upload_sessions WHERE user_id = ?');
+        $st->bind_param('i', $u['id']);
+        $st->execute();
+        if ((int) $st->get_result()->fetch_row()[0] >= DMS_UPLOAD_MAX_OPEN) dms_json(['error' => 'You already have ' . DMS_UPLOAD_MAX_OPEN . ' uploads in progress. Let them finish, or cancel one.'], 429);
+        $id = dms_uuid4();
+        $title = mb_substr(trim($str('title')), 0, 250) ?: null;
+        $cls = in_array($str('classification'), ['public', 'internal', 'confidential', 'restricted'], true) ? $str('classification') : 'internal';
+        $docId = $doc['id'] ?? null;
+        $old = umask(0077);
+        $made = @file_put_contents(dms_upload_part($id), '') !== false;
+        umask($old);
+        if (!$made) throw new RuntimeException('upload folder not writable');
+        $st = $conn->prepare('INSERT INTO dms_upload_sessions (id, user_id, workspace_id, folder_id, document_id, name, size_bytes, title, classification, expires_at)
+                              VALUES (?,?,?,?,?,?,?,?,?, NOW() + INTERVAL ' . DMS_UPLOAD_TTL_H . ' HOUR)');
+        $st->bind_param('sissssiss', $id, $u['id'], $ws['id'], $f['id'], $docId, $name, $size, $title, $cls);
+        $st->execute();
+        dms_json(['ok' => true, 'upload_id' => $id, 'chunk_size' => dms_chunk_size(), 'received' => 0]);
+    }
 
-        $size = $val['size'];
-        if (!dms_quota_reserve($ws['id'], $size)) {
-            dms_audit('upload', 'folder', $f['id'], $ws['id'], 'denied', 'quota full');
-            dms_json(['error' => 'Not enough storage left in this department. Ask your Dept Admin to free space or request more.', 'quota' => true], 413);
+    case 'upload_chunk':
+    case 'upload_status':
+    case 'upload_finish':
+    case 'upload_abort': {
+        // an upload belongs to the person who started it; anyone else gets 404
+        $uid = $str('upload_id');
+        if (!dms_is_uuid($uid)) dms_not_found();
+        $st = $conn->prepare('SELECT * FROM dms_upload_sessions WHERE id = ? AND user_id = ? AND expires_at > NOW()');
+        $st->bind_param('si', $uid, $u['id']);
+        $st->execute();
+        $up = $st->get_result()->fetch_assoc();
+        if (!$up) dms_not_found();
+        $part = dms_upload_part($up['id']);
+        $size = (int) $up['size_bytes'];
+
+        if ($action === 'upload_status') dms_json(['ok' => true, 'received' => (int) $up['received_bytes'], 'size' => $size]);
+
+        if ($action === 'upload_abort') {
+            $st = $conn->prepare('DELETE FROM dms_upload_sessions WHERE id = ? AND user_id = ?');
+            $st->bind_param('si', $up['id'], $u['id']);
+            $st->execute();
+            @unlink($part);
+            dms_json(['ok' => true]);
         }
-        // The reservation is released exactly once: on commit it becomes used space; on any other exit — an error,
-        // an early answer, or a fatal error (memory, timeout) that skips catch blocks — the shutdown hook frees it.
-        $resv = ['open' => true];
-        $releaseResv = static function () use (&$resv, $ws, $size) {
-            if ($resv['open']) { $resv['open'] = false; try { dms_quota_release($ws['id'], $size); } catch (Throwable $e) {} }
-        };
-        register_shutdown_function($releaseResv);
-        $stored = null;
-        $committed = false;
-        try {
-            $scan = dms_av_scan($_FILES['file']['tmp_name']);
-            if ($scan === 'infected') {
-                $releaseResv();
-                dms_audit('upload', 'folder', $f['id'], $ws['id'], 'denied', 'antivirus: infected: ' . $val['name']);
-                $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");
-                $st->bind_param('s', $ws['id']);
-                $st->execute();
-                foreach ($st->get_result()->fetch_all() as $r) dms_notify((int) $r[0], 'security_alert', "Antivirus blocked an upload by {$u['name']}: \"{$val['name']}\".");
-                dms_json(['error' => 'The antivirus scan found a threat. The file was not stored.'], 422);
-            }
-            $available = $scan === 'clean' || ($scan === 'not_scanned' && !$DMS_CFG['av_required']);
-            $scanStatus = $scan === 'clean' ? 'clean' : ($available ? 'not_scanned' : 'pending');
 
-            $stored = dms_store_file($_FILES['file']['tmp_name']);   // [key, wrapped_dek, sha256, size]
-            $sha = $stored[2];
-
-            $beforeUsed = (int) $ws['used_bytes'];
+        if ($action === 'upload_chunk') {
+            $offset = (int) ($in['offset'] ?? -1);
+            $c = $_FILES['chunk'] ?? null;
+            if (!$c || !isset($c['error']) || is_array($c['error']) || $c['error'] !== UPLOAD_ERR_OK) dms_json(['error' => 'The chunk did not arrive. Try again.'], 400);
+            $testSeam = PHP_SAPI === 'cli' && defined('DMS_TEST');
+            if (!is_uploaded_file($c['tmp_name']) && !$testSeam) dms_json(['error' => 'Invalid upload.'], 400);
+            $len = (int) filesize($c['tmp_name']);
+            if ($len <= 0 || $len > dms_chunk_size()) dms_json(['error' => 'Chunks must be between 1 byte and ' . dms_bytes(dms_chunk_size()) . '.'], 422);
+            // the row lock serialises chunks of one upload; a chunk at the wrong offset (a retry, or a second tab)
+            // is answered with the offset the server has, so the browser carries on from there
             $conn->begin_transaction();
-            $verId = dms_uuid4();
-            if ($doc) {
-                $docId = $doc['id'];
-                // lock the document: it must still be alive (a purge may have raced this upload)
-                $st = $conn->prepare('SELECT status, deleted_at FROM dms_documents WHERE id = ? FOR UPDATE');
-                $st->bind_param('s', $docId);
+            try {
+                $st = $conn->prepare('SELECT received_bytes FROM dms_upload_sessions WHERE id = ? FOR UPDATE');
+                $st->bind_param('s', $up['id']);
                 $st->execute();
-                $live = $st->get_result()->fetch_assoc();
-                if (!$live || $live['deleted_at'] !== null) throw new DomainException('gone');
-                $st = $conn->prepare('SELECT COALESCE(MAX(version_no),0)+1 FROM dms_versions WHERE document_id = ? FOR UPDATE');
-                $st->bind_param('s', $docId);
+                $have = (int) ($st->get_result()->fetch_row()[0] ?? -1);
+                if ($have < 0) { $conn->rollback(); dms_not_found(); }
+                if ($offset !== $have) { $conn->rollback(); dms_json(['error' => 'Out of order.', 'received' => $have], 409); }
+                if ($have + $len > $size) { $conn->rollback(); dms_json(['error' => 'More data than the file size given at the start.'], 422); }
+                clearstatcache(true, $part);
+                if (!is_file($part) || filesize($part) !== $have) {
+                    // the bytes on disk and the row disagree (a crash mid-write): keep what the row vouches for
+                    $fh = @fopen($part, 'c');
+                    if (!$fh || !ftruncate($fh, $have)) throw new RuntimeException('upload part unusable');
+                    fclose($fh);
+                }
+                $out = fopen($part, 'ab');
+                $in2 = fopen($c['tmp_name'], 'rb');
+                if (!$out || !$in2) throw new RuntimeException('upload part unwritable');
+                $copied = stream_copy_to_stream($in2, $out);
+                fflush($out);
+                fclose($in2);
+                fclose($out);
+                if ($copied !== $len) throw new RuntimeException('short chunk write');
+                $st = $conn->prepare('UPDATE dms_upload_sessions SET received_bytes = received_bytes + ? WHERE id = ?');
+                $st->bind_param('is', $len, $up['id']);
                 $st->execute();
-                $vno = (int) $st->get_result()->fetch_row()[0];
-            } else {
-                $docId = dms_uuid4();
-                $vno = 1;
-                $title = mb_substr(trim($str('title')), 0, 250) ?: null;
-                $cls = in_array($str('classification'), ['public', 'internal', 'confidential', 'restricted'], true) ? $str('classification') : 'internal';
-                $st = $conn->prepare('INSERT INTO dms_documents (id, workspace_id, folder_id, name, title, classification, owner_id, status) VALUES (?,?,?,?,?,?,?,?)');
-                $status = $available ? 'available' : 'scanning';
-                $st->bind_param('ssssssis', $docId, $ws['id'], $f['id'], $val['name'], $title, $cls, $u['id'], $status);
-                $st->execute();
-            }
-            $st = $conn->prepare('INSERT INTO dms_versions (id, document_id, workspace_id, version_no, storage_key, size_bytes, sha256, mime, ext, wrapped_dek, scan_status, uploaded_by)
-                                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
-            $st->bind_param('sssisisssssi', $verId, $docId, $ws['id'], $vno, $stored[0], $size, $sha, $val['mime'], $val['ext'], $stored[1], $scanStatus, $u['id']);
-            $st->execute();
-            if ($available) {
-                // a quarantined document stays quarantined until the Dept Admin reviews it
-                $st = $conn->prepare("UPDATE dms_documents SET current_version_id = ?, size_bytes = ?, status = IF(status = 'quarantined', 'quarantined', 'available') WHERE id = ?");
-                $st->bind_param('sis', $verId, $size, $docId);
-                $st->execute();
-            }
-            dms_quota_commit($ws['id'], $size);
-            $conn->commit();
-            $committed = true;
-            $resv['open'] = false;
-        } catch (Throwable $e) {
-            if (!$committed) {
+                $conn->commit();
+            } catch (Throwable $e) {
                 try { $conn->rollback(); } catch (Throwable $x) {}
-                if ($stored) dms_delete_blob($stored[0]);
-                $releaseResv();
+                throw $e;
             }
-            if ($e instanceof DomainException) dms_not_found();
-            throw $e;
+            dms_json(['ok' => true, 'received' => $have + $len]);
         }
 
-        // after the commit: failures here are logged, never undo the stored file
-        $dupOut = null;
+        // upload_finish: claim the upload (only one request can), check the person may still upload there, ingest
+        if ((int) $up['received_bytes'] !== $size) dms_json(['error' => 'The upload is not complete yet.', 'received' => (int) $up['received_bytes']], 409);
+        $st = $conn->prepare('DELETE FROM dms_upload_sessions WHERE id = ? AND user_id = ? AND received_bytes = size_bytes');
+        $st->bind_param('si', $up['id'], $u['id']);
+        $st->execute();
+        if ($st->affected_rows !== 1) dms_not_found();
+        register_shutdown_function(static function () use ($part) { @unlink($part); });   // also on an early exit (404, 410)
         try {
-            dms_audit($doc ? 'new_version' : 'upload', 'document', $docId, $ws['id'], 'success',
-                      $val['name'] . ' v' . $vno . ' ' . $size . 'B sha256=' . $sha . ' av=' . $scanStatus);
-            dms_quota_thresholds($ws['id'], $beforeUsed);
-            // duplicate hint only for a document the uploader may download anyway (no content oracle)
-            $st = $conn->prepare('SELECT DISTINCT v.document_id FROM dms_versions v JOIN dms_documents d ON d.id = v.document_id
-                                  WHERE v.workspace_id = ? AND v.sha256 = ? AND d.deleted_at IS NULL AND d.id <> ? LIMIT 20');
-            $st->bind_param('sss', $ws['id'], $sha, $docId);
-            $st->execute();
-            foreach ($st->get_result()->fetch_all() as $r) {
-                $dd = dms_fetch_doc($r[0]);
-                $df = $dd ? dms_fetch_folder($dd['folder_id']) : null;
-                if ($df && !dms_folder_in_bin($df) && (dms_doc_perms($u, $dd, $df) & DMS_P_DOWNLOAD)) { $dupOut = ['id' => $dd['id'], 'name' => $dd['name']]; break; }
+            clearstatcache(true, $part);
+            if (!is_file($part) || filesize($part) !== $size) dms_json(['error' => 'The uploaded data was lost on the server. Upload the file again.'], 410);
+            if ($up['document_id'] !== null) {
+                $doc = dms_doc_for($u, $up['document_id'], DMS_P_NEW_VERSION | DMS_P_VIEW);
+                $f = $doc['folder'];
+                if (!(dms_folder_perms($u, $f) & DMS_P_UPLOAD) && !($doc['perms'] & DMS_P_NEW_VERSION)) dms_deny('upload', 'document', $doc['id'], $doc['workspace_id']);
+            } else {
+                $doc = null;
+                $f = dms_folder_for($u, $up['folder_id'], DMS_P_UPLOAD);
             }
-        } catch (Throwable $e) {
-            error_log('[dms] upload post-commit: ' . $e->getMessage());
+            $r = dms_ingest($u, $f, $part, $up['name'], ['title' => $up['title'], 'classification' => $up['classification']], $doc,
+                            ['server_file' => true, 'detail' => 'chunked']);
+        } finally {
+            @unlink($part);
         }
-        dms_json(['ok' => true, 'document_id' => $docId, 'version' => $vno, 'status' => $available ? 'available' : 'scanning',
-                  'scan' => $scanStatus, 'duplicate_of' => $dupOut]);
+        if (!$r['ok']) {
+            if (!empty($r['gone'])) dms_not_found();
+            dms_json(array_intersect_key($r, ['error' => 1, 'conflict' => 1, 'document_id' => 1, 'quota' => 1]), $r['code']);
+        }
+        dms_json(['ok' => true, 'document_id' => $r['document_id'], 'version' => $r['version'], 'status' => $r['status'],
+                  'scan' => $r['scan'], 'duplicate_of' => $r['duplicate_of']]);
     }
 
     /* ── folders ────────────────────────────────────────────────── */
@@ -515,6 +607,7 @@ try {
         $st->bind_param(str_repeat('s', count($ids)), ...$ids);
         $st->execute();
         if ((int) $st->get_result()->fetch_row()[0] > 0) dms_json(['error' => 'A file in this folder is checked out. It must be checked in first.'], 409);
+        if (($why = dms_folder_delete_block($ids)) !== null) { dms_audit('delete', 'folder', $f['id'], $f['workspace_id'], 'denied', 'retention/hold'); dms_json(['error' => 'This folder cannot be deleted. ' . $why], 409); }
         $st = $conn->prepare('UPDATE dms_folders SET deleted_at = NOW(), deleted_by = ? WHERE id = ?');
         $st->bind_param('is', $u['id'], $f['id']);
         $st->execute();
@@ -625,9 +718,20 @@ try {
         if ($rank[$cls] < $rank[$d['classification']] && dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') {
             dms_json(['error' => 'Only the Dept Admin can lower a classification.'], 403);
         }
+        // type and date decide retention: while a file is held or under retention only the Dept Admin may change them
+        $retNow = dms_delete_block($d) !== null;
+        if ($retNow && (mb_strtolower((string) $type) !== mb_strtolower((string) $d['doc_type']) || $date !== $d['doc_date'])
+            && dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') {
+            dms_json(['error' => 'This file is under legal hold or a retention rule: only the Dept Admin can change its type or date.'], 403);
+        }
         $st = $conn->prepare('UPDATE dms_documents SET title = ?, doc_number = ?, doc_type = ?, tags = ?, doc_date = ?, classification = ? WHERE id = ?');
         $st->bind_param('sssssss', $title, $num, $type, $tags, $date, $cls, $d['id']);
         $st->execute();
+        if (in_array($cls, ['confidential', 'restricted'], true) && dms_text_index_available()) {
+            $st = $conn->prepare('DELETE FROM dms_doc_text WHERE document_id = ?');   // never keep plain text of a confidential file
+            $st->bind_param('s', $d['id']);
+            $st->execute();
+        }
         dms_audit('edit_metadata', 'document', $d['id'], $d['workspace_id'], 'success', $cls !== $d['classification'] ? "classification {$d['classification']} → $cls" : null);
         dms_json(['ok' => true]);
     }
@@ -678,10 +782,32 @@ try {
         dms_json(['ok' => true]);
     }
 
+    case 'legal_hold': {
+        // Dept Admin only: put a live file under legal hold (reason required) or lift it
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        if (dms_ws_role($u, $d['workspace_id']) !== 'dept_admin') dms_deny('legal_hold', 'document', $d['id'], $d['workspace_id']);
+        $on = !empty($in['on']) && $in['on'] !== '0' && $in['on'] !== 'false';
+        $reason = mb_substr(trim($str('reason')), 0, 500);
+        if ($on && mb_strlen($reason) < 10) dms_json(['error' => 'Give the reason for the hold (case, order or inquiry number): at least 10 characters.'], 422);
+        if (!$on && mb_strlen($reason) < 5) dms_json(['error' => 'Say why the hold is being lifted: at least 5 characters.'], 422);
+        if ($on) {
+            $st = $conn->prepare('UPDATE dms_documents SET legal_hold = 1, legal_hold_reason = ?, legal_hold_by = ?, legal_hold_at = NOW() WHERE id = ? AND deleted_at IS NULL AND legal_hold = 0');
+            $st->bind_param('sis', $reason, $u['id'], $d['id']);
+        } else {
+            $st = $conn->prepare('UPDATE dms_documents SET legal_hold = 0, legal_hold_reason = NULL, legal_hold_by = NULL, legal_hold_at = NULL WHERE id = ? AND legal_hold = 1');
+            $st->bind_param('s', $d['id']);
+        }
+        $st->execute();
+        if ($st->affected_rows !== 1) dms_json(['error' => $on ? 'This file is already under legal hold.' : 'This file is not under legal hold.'], 409);
+        dms_audit($on ? 'legal_hold_set' : 'legal_hold_lift', 'document', $d['id'], $d['workspace_id'], 'success', $reason);
+        dms_json(['ok' => true, 'legal_hold' => $on]);
+    }
+
     case 'delete_doc': {
         $d = dms_doc_for($u, $str('id'), DMS_P_DELETE);
         if ($d['locked_by'] && (int) $d['locked_by'] !== $u['id']) dms_json(['error' => 'This file is checked out by someone else.'], 409);
-        $st = $conn->prepare('UPDATE dms_documents SET deleted_at = NOW(), deleted_by = ?, locked_by = NULL, locked_at = NULL WHERE id = ?');
+        if (($why = dms_delete_block($d)) !== null) { dms_audit('delete', 'document', $d['id'], $d['workspace_id'], 'denied', 'retention/hold'); dms_json(['error' => $why], 409); }
+        $st = $conn->prepare('UPDATE dms_documents SET deleted_at = NOW(), deleted_by = ?, locked_by = NULL, locked_at = NULL WHERE id = ? AND legal_hold = 0');
         $st->bind_param('is', $u['id'], $d['id']);
         $st->execute();
         dms_audit('delete', 'document', $d['id'], $d['workspace_id'], 'success', $d['name']);
@@ -799,6 +925,7 @@ try {
 
     case 'restore_version': {
         $d = dms_doc_for($u, $str('id'), DMS_P_NEW_VERSION);
+        if ((int) $d['legal_hold'] === 1) dms_json(['error' => 'This file is under legal hold: its versions cannot be changed until the Dept Admin lifts it.'], 409);
         $vid = $str('version_id');
         $st = $conn->prepare("SELECT * FROM dms_versions WHERE id = ? AND document_id = ? AND scan_status IN ('clean','not_scanned')");
         $st->bind_param('ss', $vid, $d['id']);

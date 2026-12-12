@@ -16,12 +16,12 @@ $cfg = [
     'master_key_b64'   => $env('DMS_MASTER_KEY', ''),
     'key_file'         => $env('DMS_KEY_FILE', dirname(__DIR__, 2) . '/sjvn_dms_keys/master.key'),   // NOT inside storage_dir: back them up separately
 
-    'max_upload_bytes' => (int) $env('DMS_MAX_UPLOAD_MB', 50) * 1024 * 1024,
+    'max_upload_bytes' => (int) $env('DMS_MAX_UPLOAD_MB', 500) * 1024 * 1024,   // the browser sends anything larger than one chunk in chunks
     'max_folder_depth' => (int) $env('DMS_MAX_FOLDER_DEPTH', 8),
     'recycle_days'     => (int) $env('DMS_RECYCLE_DAYS', 30),
     'idle_timeout_s'   => (int) $env('DMS_IDLE_TIMEOUT_MIN', 15) * 60,
     'page_size'        => 100,
-    'zip_uncompressed_cap' => 300 * 1024 * 1024,   // zip-bomb guard for Office files
+    'zip_uncompressed_cap' => 1024 * 1024 * 1024,  // zip-bomb guard for Office files
 
     // Antivirus: 'clamd' (clamdscan), 'clamscan', or 'none'. With av_required=true a file that could not be
     // scanned stays "scanning" and can never be opened. Only switch av_required off on a developer machine.
@@ -31,6 +31,12 @@ $cfg = [
     // Rate limit and anomaly alert: more downloads than this in the window → blocked and logged.
     'dl_limit'         => (int) $env('DMS_DOWNLOAD_LIMIT', 60),
     'dl_window_s'      => (int) $env('DMS_DOWNLOAD_WINDOW_S', 600),
+    // Restricted files: people with view rights (not the Dept Admin) see server-rendered page images with a
+    // watermark naming them, never the file itself. Font: any TTF; the first one found is used.
+    'restricted_view'  => $env('DMS_RESTRICTED_VIEW', 'true') !== 'false',
+    'view_page_limit'  => (int) $env('DMS_VIEW_PAGE_LIMIT', 150),   // page images per user per dl_window_s
+    'watermark_fonts'  => array_values(array_filter([$env('DMS_WATERMARK_FONT', ''), '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+                                                     '/usr/share/fonts/dejavu/DejaVuSans.ttf', '/System/Library/Fonts/Supplemental/Arial.ttf'])),
     'denied_alert'     => 10,                       // this many denied attempts in the window → alert row
 
     'break_glass_hours'=> 2,

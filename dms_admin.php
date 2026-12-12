@@ -53,6 +53,8 @@ include 'partials/icons.php';
     <?php endif; ?>
     <button class="app-nav" type="button" data-view="workspace" data-mode="create"><?= icon('building-2') ?>Add department</button>
     <button class="app-nav" type="button" data-view="roles"><?= icon('users') ?>Roles and people</button>
+    <button class="app-nav" type="button" data-view="bulk"><?= icon('upload') ?>Bulk setup and imports</button>
+    <button class="app-nav" type="button" data-view="retention"><?= icon('clock') ?>Retention rules</button>
     <?php if ($isSuper): ?>
     <button class="app-nav" type="button" data-view="org"><?= icon('gauge') ?>Storage pool</button>
     <button class="app-nav" type="button" data-view="bg"><?= icon('key-round') ?>Break-glass access</button>
@@ -251,6 +253,86 @@ include 'partials/icons.php';
             <p id="rl-count"></p>
           </div>
           <div id="rl-body"></div>
+        </section>
+      </div>
+
+      <!-- retention rules per document type (Super Admin edits; everyone who manages sees them) -->
+      <div class="app-view app-view--stack" data-view="retention" hidden>
+        <section class="panel-box" aria-labelledby="rt-h">
+          <h2 id="rt-h">Retention rules</h2>
+          <p class="dms-hint">How long each type of document must be kept, counted from its document date (or the upload date if it has none). A file inside its retention period cannot be deleted. Nothing is ever deleted automatically: once a period ends, the department's Dept Admins are told the files can be reviewed. Dept Admins can also put single files under <b>legal hold</b> from the file's details; a held file cannot be deleted or replaced at all.</p>
+          <p id="rt-held" class="dms-hint" hidden></p>
+          <p id="rt-empty" hidden>No retention rules yet.</p>
+          <div class="tbl-wrap" id="rt-wrap" hidden>
+            <table class="tbl">
+              <caption class="sr-only">Retention rules</caption>
+              <thead><tr><th scope="col">Document type</th><th scope="col" class="num">Keep for</th><th scope="col">Note</th><th scope="col">Set by</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="rt-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <?php if ($isSuper): ?>
+        <section class="panel-box" aria-labelledby="rtf-h">
+          <h2 id="rtf-h">Add or change a rule</h2>
+          <form class="form" id="retForm">
+            <div class="field">
+              <label for="rt-type">Document type <abbr class="req" title="required">*</abbr></label>
+              <input id="rt-type" name="doc_type" maxlength="60" required aria-describedby="rt-type-hint">
+              <p class="dms-hint" id="rt-type-hint">As it is typed in the file's "Document type", for example Contract or Board minutes. Matching ignores capital letters.</p>
+            </div>
+            <div class="field">
+              <label for="rt-years">Keep for (years) <abbr class="req" title="required">*</abbr></label>
+              <input id="rt-years" name="keep_years" type="number" min="1" max="100" required inputmode="numeric">
+            </div>
+            <div class="field field--full">
+              <label for="rt-note">Note</label>
+              <input id="rt-note" name="note" maxlength="250" aria-describedby="rt-note-hint">
+              <p class="dms-hint" id="rt-note-hint">For example the circular or rule that sets this period.</p>
+            </div>
+            <div class="btn-row"><button class="btn btn--primary" type="submit">Save rule</button></div>
+            <p class="form__status" data-form-status id="rt-status" aria-live="polite"></p>
+          </form>
+        </section>
+        <?php endif; ?>
+      </div>
+
+      <!-- many projects and departments from a CSV file (Super Admin), and the bulk import history -->
+      <div class="app-view app-view--stack" data-view="bulk" hidden>
+        <?php if ($isSuper): ?>
+        <section class="panel-box" aria-labelledby="cs-h">
+          <h2 id="cs-h">Set up projects and departments from a CSV file</h2>
+          <p class="dms-hint">One row per department, with the columns <code>project_code, project_name, project_quota_gb, department, department_quota_gb</code>. A project that does not exist yet is created from its first row. Nothing is changed until you have checked the file and pressed Create.</p>
+          <form class="form" id="csvForm">
+            <div class="field field--full">
+              <label for="cs-file">CSV file (UTF-8, up to 900 KB) <abbr class="req" title="required">*</abbr></label>
+              <input id="cs-file" name="csv" type="file" accept=".csv,text/csv" required>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn--primary" type="submit" id="cs-check">Check the file</button>
+              <button class="btn btn--secondary" type="button" id="cs-go" hidden>Create these</button>
+            </div>
+            <p class="form__status" data-form-status id="cs-status" aria-live="polite"></p>
+          </form>
+          <div class="tbl-wrap" id="cs-result" hidden>
+            <table class="tbl">
+              <caption class="sr-only">What the CSV file would do, row by row</caption>
+              <thead><tr><th scope="col">Row</th><th scope="col">Result</th><th scope="col">Project</th><th scope="col">Department</th><th scope="col">Details</th></tr></thead>
+              <tbody id="cs-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <?php endif; ?>
+        <section class="panel-box" aria-labelledby="ir-h">
+          <h2 id="ir-h">Bulk imports of existing documents</h2>
+          <p class="dms-hint">Imports of old folders are run on the server by the IT team (<code>dms/cli/import.php</code>, see docs/dms-bulk-import.md). Every file is checked, scanned, encrypted and audited like a browser upload. The last 50 runs:</p>
+          <p id="ir-empty" hidden>No bulk imports yet.</p>
+          <div class="tbl-wrap" id="ir-wrap" hidden>
+            <table class="tbl">
+              <caption class="sr-only">Bulk import runs</caption>
+              <thead><tr><th scope="col">Started (IST)</th><th scope="col">Department</th><th scope="col">Owner</th><th scope="col" class="num">Imported</th><th scope="col" class="num">Skipped</th><th scope="col" class="num">Failed</th><th scope="col" class="num">Size</th></tr></thead>
+              <tbody id="ir-rows"></tbody>
+            </table>
+          </div>
         </section>
       </div>
 

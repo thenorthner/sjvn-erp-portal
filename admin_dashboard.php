@@ -85,6 +85,7 @@ include 'partials/format.php';
     <a class="app-nav" href="notices_admin.php"><?= icon('megaphone') ?>Notices</a>
     <a class="app-nav" href="manuals_feedback.php"><?= icon('thumbs-up') ?>Manual feedback</a>
     <a class="app-nav" href="profile.php"><?= icon('circle-user') ?>My profile</a>
+    <a class="app-nav" href="directory.php"><?= icon('users') ?>Employee directory</a>
     <a class="app-nav" href="security.php"><?= icon('shield-check') ?>Account security</a>
     <a class="app-nav" href="index.php"><?= icon('house') ?>Home</a>
     <?php require_once __DIR__ . '/partials/signout.php'; ?>

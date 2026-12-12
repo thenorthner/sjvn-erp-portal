@@ -749,3 +749,24 @@ html.a11y-dark .viewer__more-row input { background: #000; color: #fff; }
 .app-main .tbl th, .app-main .tbl td { padding-inline: 12px; }
 .app-main .tbl .row-actions .btn--sm { padding-inline: 12px; }
 .imp input[type="file"] { font: 400 .875rem/1.4 var(--pt-sans); letter-spacing: 0; padding: 8px; height: auto; }
+
+/* ------------------------------------------------------------------ employee directory */
+.dir__search { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; margin-bottom: 20px; }
+.dir__search .field { margin: 0; }
+.dir__search .btn { height: 44px; }
+.dir__count { color: var(--pt-ink-2); margin: 0 0 12px; font-size: .9375rem; }
+.dir__list { list-style: none; margin: 0 0 24px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.dir__card { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; padding: 16px; background: var(--pt-surface, #fff); border: 1px solid var(--pt-line); border-radius: 14px; }
+.dir__avatar { grid-row: span 2; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--pt-accent-soft, #e8eef8); color: var(--pt-accent, #1f4e8c); font: 500 .9375rem/1 var(--pt-sans); }
+.dir__name { margin: 0; font-weight: 500; color: var(--pt-ink); }
+.dir__meta { margin: 0; font-size: .875rem; color: var(--pt-ink-2); }
+.dir__contact { grid-column: 2; display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: .875rem; min-width: 0; }
+.dir__contact a { display: inline-flex; gap: 8px; align-items: center; color: var(--pt-ink-2); text-decoration: none; min-width: 0; }
+.dir__contact a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dir__contact a:hover span { color: var(--pt-accent); text-decoration: underline; }
+.dir__contact .ic { width: 16px; height: 16px; flex: none; }
+.dir__pager { display: flex; gap: 12px; align-items: center; margin-bottom: 20px; }
+.prof__dir { margin-top: 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.prof__check { display: inline-flex; gap: 8px; align-items: flex-start; font-size: .9375rem; }
+.prof__check input { margin-top: 3px; width: 18px; height: 18px; }
+@media (max-width: 720px) { .dir__search { grid-template-columns: 1fr; } .dir__list { grid-template-columns: 1fr; } }

@@ -354,3 +354,11 @@
   .page-dms .dms-dialog[open], .page-dms .dms-sheet[open], .page-dms .dms-menu__list { animation: none; }
 }
 @media print { .page-dms .row-actions, .page-dms .dms-head-actions, .page-dms .dms-toolbar .field { display: none !important; } }
+.page-dms .dms-notice--hold { display: flex; gap: 8px; align-items: flex-start; }
+.page-dms .dms-notice--hold .ic { width: 16px; height: 16px; flex: none; margin-top: 3px; }
+.page-dms .dms-name__snip { display: block; margin-top: 2px; color: var(--pt-ink-3, #6b6b6b); font-size: .8125rem; max-width: 60ch; }
+.page-dms .dms-view-nav { align-items: center; margin-bottom: 12px; }
+.page-dms .dms-view-count { color: var(--pt-ink-2, #555); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.page-dms .dms-view-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--pt-line, rgba(0,0,0,.08)); border-radius: 12px; background: #f4f3f0; }
+.page-dms .dms-view-page { display: block; max-width: 100%; height: auto; margin: 0 auto; user-select: none; -webkit-user-drag: none; }
+@media print { .page-dms .dms-view-wrap { display: none !important; } }

@@ -20,6 +20,7 @@ foreach (['sess', 'storage/objects', 'files', 'meta'] as $d) mkdir("$TMP/$d", 07
 $ENV = array_merge(getenv(), [
     'DMS_STORAGE_DIR' => "$TMP/storage",
     'DMS_AV_REQUIRED' => 'false',
+    'DMS_MAX_UPLOAD_MB' => '50',   // the size checks below use 50 MB (the default is 500 MB)
 ]);
 $RUN = strtoupper(bin2hex(random_bytes(2)));
 

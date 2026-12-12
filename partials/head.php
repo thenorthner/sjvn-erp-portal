@@ -65,6 +65,7 @@ $docTitle     = (stripos($pageTitle, 'SJVN') === false) ? $pageTitle . ' | SJVN 
 <link rel="stylesheet" href="assets/portal-theme.css"><!-- calm portal theme (DMS look); remove this line for the plain DBIM look -->
 <script src="assets/portal-actions.js"></script>
 <script src="assets/portal-motion.js" defer></script>
+<?php if (($lang ?? 'en') === 'hi'): ?><script src="assets/i18n/hi-live.js"></script><script src="assets/i18n-live.js"></script><?php endif; ?>
 <link rel="stylesheet" href="assets/print.css" media="print">
 <script nonce="<?= portal_csp_nonce() ?>">document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 <script src="assets/backgrounds/backgrounds.js"></script>

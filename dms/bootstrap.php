@@ -19,6 +19,9 @@ require_once __DIR__ . '/lib/authz.php';
 require_once __DIR__ . '/lib/quota.php';
 require_once __DIR__ . '/lib/storage.php';
 require_once __DIR__ . '/lib/repo.php';
+require_once __DIR__ . '/lib/ingest.php';
+require_once __DIR__ . '/lib/setup_csv.php';
+require_once __DIR__ . '/lib/viewpages.php';
 
 /* security headers for every DMS response (download/preview set their own stricter ones) */
 header('X-Content-Type-Options: nosniff');

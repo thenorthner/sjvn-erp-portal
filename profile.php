@@ -13,7 +13,7 @@ header('Cache-Control: no-store, private');
 
 $load = static function () use ($conn, $uid): ?array {
     $st = mysqli_prepare($conn, "SELECT id, name, employee_id, phone, email, department, role, created_at, pw_changed_at,
-                                        (totp_secret IS NOT NULL AND totp_secret <> '') AS has_2fa FROM users WHERE id = ?");
+                                        (totp_secret IS NOT NULL AND totp_secret <> '') AS has_2fa, phone_in_directory FROM users WHERE id = ?");
     mysqli_stmt_bind_param($st, 'i', $uid);
     mysqli_stmt_execute($st);
     return mysqli_fetch_assoc(mysqli_stmt_get_result($st)) ?: null;
@@ -22,6 +22,19 @@ $me = $load();
 if (!$me) { header('Location: login.php'); exit; }
 
 $msg = null; $msgOk = false;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_dir'])) {
+    if (!portal_csrf_ok()) {
+        $msg = 'The request was refused (security token). Reload the page and try again.';
+    } else {
+        $show = isset($_POST['phone_in_directory']) ? 1 : 0;
+        $st = mysqli_prepare($conn, "UPDATE users SET phone_in_directory = ? WHERE id = ?");
+        mysqli_stmt_bind_param($st, 'ii', $show, $uid);
+        mysqli_stmt_execute($st);
+        portal_audit('profile_directory_phone', $uid, (string) $uid, 'success', $show ? 'shown' : 'hidden');
+        $msgOk = true;
+        $msg = $show ? 'Colleagues can now see your mobile number in the employee directory.' : 'Your mobile number is now hidden from the employee directory.';
+    }
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_phone'])) {
     $phone = is_string($_POST['phone'] ?? null) ? trim(preg_replace('/\s+/', ' ', $_POST['phone'])) : '';
     $digits = preg_replace('/\D/', '', $phone);
@@ -151,6 +164,11 @@ foreach (array_slice(preg_split('/\s+/', trim((string) $me['name']), -1, PREG_SP
             <input type="tel" id="phone" name="phone" value="<?= $e($me['phone']) ?>" autocomplete="tel" inputmode="tel" maxlength="20" aria-describedby="phone-hint" required>
           </div>
           <button class="btn btn--primary" type="submit" name="save_phone" value="1"><?= $px('prof.save', 'Save') ?></button>
+        </form>
+        <form class="sec__form prof__dir" method="POST" action="profile.php">
+          <input type="hidden" name="_csrf" value="<?= $e(portal_csrf_token()) ?>">
+          <label class="prof__check"><input type="checkbox" name="phone_in_directory" value="1"<?= (int) ($me['phone_in_directory'] ?? 1) === 1 ? ' checked' : '' ?>> <span>Show my mobile number to colleagues in the <a href="directory.php">employee directory</a></span></label>
+          <button class="btn btn--secondary btn--sm" type="submit" name="save_dir" value="1">Save choice</button>
         </form>
       </article>
 

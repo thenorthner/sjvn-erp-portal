@@ -10,9 +10,9 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const ADM_GET  = ['overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles'];
+const ADM_GET  = ['overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles', 'import_runs', 'retention_rules'];
 const ADM_POST = ['create_project', 'update_project', 'create_workspace', 'update_workspace', 'assign_role', 'revoke_role',
-                  'set_org_quota', 'bg_request', 'bg_decide', 'bg_end'];
+                  'set_org_quota', 'bg_request', 'bg_decide', 'bg_end', 'csv_setup', 'retention_set', 'retention_remove'];
 
 if (in_array($action, ADM_POST, true)) {
     if (!$isPost) dms_json(['error' => 'Use POST.'], 405);
@@ -135,6 +135,76 @@ try {
         }
         dms_audit('create_project', 'project', $id, null, 'success', "$code quota=$q");
         dms_json(['ok' => true, 'id' => $id]);
+    }
+
+    case 'csv_setup': {
+        // many projects and departments from one CSV (same rules as one at a time); dry=1 only checks
+        $requireSuper();
+        $csv = is_string($in['csv'] ?? null) ? (string) $in['csv'] : '';
+        $dry = !empty($in['dry']);
+        if (trim($csv) === '') dms_json(['error' => 'Choose a CSV file first.'], 422);
+        $r = dms_csv_setup($u, $csv, $dry, 'bulk setup screen');
+        if (!$r['ok']) dms_json(['error' => $r['error']], 422);
+        if (!$dry) dms_audit('csv_setup', null, null, null, 'success', "projects {$r['counts']['projects']}, departments {$r['counts']['created']}, refused {$r['counts']['refused']}");
+        dms_json(['ok' => true, 'dry' => $dry, 'rows' => $r['rows'], 'counts' => $r['counts']]);
+    }
+
+    case 'retention_rules': {
+        $rows = $conn->query('SELECT r.id, r.doc_type, r.keep_years, r.note, r.created_at, u.name AS by_name FROM dms_retention_rules r
+                              LEFT JOIN users u ON u.id = r.created_by ORDER BY r.doc_type')->fetch_all(MYSQLI_ASSOC);
+        $held = $u['is_super'] ? (int) $conn->query('SELECT COUNT(*) FROM dms_documents WHERE legal_hold = 1')->fetch_row()[0] : null;
+        dms_json(['rules' => $rows, 'held' => $held, 'can_edit' => $u['is_super']]);
+    }
+
+    case 'retention_set': {
+        // one rule per document type, org-wide; Super Admin only (the records-retention schedule is an org decision)
+        $requireSuper();
+        $type = mb_substr($str('doc_type'), 0, 60);
+        $years = (int) ($in['keep_years'] ?? 0);
+        $note = mb_substr($str('note'), 0, 250) ?: null;
+        if ($type === '' || !preg_match('/^[\p{L}\p{N} ._&\/()-]+$/u', $type)) dms_json(['error' => 'Give the document type, as people type it on files (for example Contract).'], 422);
+        if ($years < 1 || $years > 100) dms_json(['error' => 'Keep for 1 to 100 years.'], 422);
+        $st = $conn->prepare('INSERT INTO dms_retention_rules (doc_type, keep_years, note, created_by) VALUES (?,?,?,?)
+                              ON DUPLICATE KEY UPDATE keep_years = VALUES(keep_years), note = VALUES(note), created_by = VALUES(created_by)');
+        $st->bind_param('sisi', $type, $years, $note, $u['id']);
+        $st->execute();
+        dms_audit('retention_rule_set', null, null, null, 'success', "$type: $years years" . ($note ? " ($note)" : ''));
+        dms_json(['ok' => true]);
+    }
+
+    case 'retention_remove': {
+        $requireSuper();
+        $id = (int) ($in['id'] ?? 0);
+        $st = $conn->prepare('SELECT doc_type, keep_years FROM dms_retention_rules WHERE id = ?');
+        $st->bind_param('i', $id);
+        $st->execute();
+        $r = $st->get_result()->fetch_assoc();
+        if (!$r) dms_not_found();
+        $st = $conn->prepare('DELETE FROM dms_retention_rules WHERE id = ?');
+        $st->bind_param('i', $id);
+        $st->execute();
+        dms_audit('retention_rule_remove', null, null, null, 'success', "{$r['doc_type']}: {$r['keep_years']} years");
+        dms_json(['ok' => true]);
+    }
+
+    case 'import_runs': {
+        // bulk imports run from the server (dms/cli/import.php): who, where, how many. No file names or content here.
+        $managed = dms_managed_project_ids($u);   // null = every project (Super Admin)
+        if ($managed !== null && !$managed) dms_not_found();
+        $sql = 'SELECT r.id, r.started_at, r.finished_at, r.imported, r.skipped, r.failed, r.bytes, p.code, w.department, us.name AS owner
+                FROM dms_import_runs r JOIN dms_workspaces w ON w.id = r.workspace_id JOIN dms_projects p ON p.id = w.project_id
+                LEFT JOIN users us ON us.id = r.owner_id';
+        if ($managed !== null) $sql .= ' WHERE w.project_id IN (' . implode(',', array_fill(0, count($managed), '?')) . ')';
+        $st = $conn->prepare($sql . ' ORDER BY r.started_at DESC LIMIT 50');
+        if ($managed !== null) $st->bind_param(str_repeat('s', count($managed)), ...$managed);
+        $st->execute();
+        $out = [];
+        foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+            $out[] = ['started' => $r['started_at'], 'finished' => $r['finished_at'], 'workspace' => $r['code'] . ' / ' . $r['department'],
+                      'owner' => $r['owner'], 'imported' => (int) $r['imported'], 'skipped' => (int) $r['skipped'], 'failed' => (int) $r['failed'],
+                      'size' => dms_bytes((int) $r['bytes'])];
+        }
+        dms_json(['runs' => $out]);
     }
 
     case 'update_project': {

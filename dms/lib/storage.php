@@ -253,7 +253,9 @@ function dms_delete_blob(string $storageKey): void
  * Validates one entry of $_FILES. Returns ['ok'=>true, 'name','ext','mime','size'] or ['ok'=>false,'error'].
  * Extension allowlist + content sniffing + structure checks (macro-free Office, zip-bomb cap).
  */
-function dms_validate_upload(array $f): array
+/** $serverFile: tmp_name was written by the server itself (an assembled chunked upload, or the bulk import CLI
+    reading a source folder), not a PHP upload; every other check is the same. */
+function dms_validate_upload(array $f, bool $serverFile = false): array
 {
     global $DMS_CFG;
     $err = static fn(string $m) => ['ok' => false, 'error' => $m];
@@ -263,7 +265,8 @@ function dms_validate_upload(array $f): array
     if ($f['error'] !== UPLOAD_ERR_OK) return $err('The upload did not complete. Try again.');
     // DMS_TEST is defined only by the CLI test runner (dms/tests), never on a web request
     $testSeam = PHP_SAPI === 'cli' && defined('DMS_TEST');
-    if (!is_uploaded_file($f['tmp_name']) && !$testSeam) return $err('Invalid upload.');
+    if (!$serverFile && !is_uploaded_file($f['tmp_name']) && !$testSeam) return $err('Invalid upload.');
+    if ($serverFile && (!is_file($f['tmp_name']) || is_link($f['tmp_name']))) return $err('Invalid upload.');
 
     $size = (int) filesize($f['tmp_name']);
     if ($size <= 0) return $err('The file is empty.');

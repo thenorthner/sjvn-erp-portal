@@ -161,31 +161,121 @@ function dms_search(array $u, string $q, ?string $wsId = null): array
     $wsIds = array_column(dms_content_workspaces($u), 'id');
     if ($wsId !== null) $wsIds = in_array($wsId, $wsIds, true) ? [$wsId] : [];
     if (!$wsIds) return [];
-    $like = '%' . addcslashes(mb_strtolower($q), '%_\\') . '%';
     $in = implode(',', array_fill(0, count($wsIds), '?'));
-    $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
-                          FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
-                          WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
-                            AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
-                                 OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?)
-                          ORDER BY d.updated_at DESC LIMIT 300");
-    $types = str_repeat('s', count($wsIds)) . 'sssss';
-    $st->bind_param($types, ...array_merge($wsIds, [$like, $like, $like, $like, $like]));
-    $st->execute();
+    $rows = [];
+    // 1. the full-text index (dms_bulk.sql): every word must match, as a word or the start of one ("turb" → turbine)
+    $ft = dms_ft_query($q);
+    if ($ft !== null && dms_ft_available()) {
+        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id,
+                                     MATCH(d.name, d.title, d.doc_number, d.doc_type, d.tags) AGAINST (? IN BOOLEAN MODE) AS score
+                              FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
+                              WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+                                AND MATCH(d.name, d.title, d.doc_number, d.doc_type, d.tags) AGAINST (? IN BOOLEAN MODE)
+                              ORDER BY score DESC, d.updated_at DESC LIMIT 300");
+        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's', $ft, ...array_merge($wsIds, [$ft]));
+        $st->execute();
+        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    }
+    // 2. nothing there (short words, part of a word, a document number with symbols): the substring search
+    if (!$rows) {
+        $like = '%' . addcslashes(mb_strtolower($q), '%_\\') . '%';
+        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
+                              FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
+                              WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+                                AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
+                                     OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?)
+                              ORDER BY d.updated_at DESC LIMIT 300");
+        $types = str_repeat('s', count($wsIds)) . 'sssss';
+        $st->bind_param($types, ...array_merge($wsIds, [$like, $like, $like, $like, $like]));
+        $st->execute();
+        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    }
+    // 3. words inside the file (dms_doc_text, Public and Internal files only): shown only to people who may open it
+    $seen = array_flip(array_column($rows, 'id'));
+    if ($ft !== null && dms_text_index_available()) {
+        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id, t.body AS _body,
+                                     MATCH(t.body) AGAINST (? IN BOOLEAN MODE) AS score
+                              FROM dms_doc_text t JOIN dms_documents d ON d.id = t.document_id JOIN dms_folders f ON f.id = d.folder_id
+                              WHERE t.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+                                AND d.classification IN ('public','internal') AND t.version_id = d.current_version_id
+                                AND MATCH(t.body) AGAINST (? IN BOOLEAN MODE)
+                              ORDER BY score DESC LIMIT 200");
+        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's', $ft, ...array_merge($wsIds, [$ft]));
+        $st->execute();
+        foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+            if (isset($seen[$r['id']])) continue;
+            $r['_content'] = true;
+            $rows[] = $r;
+        }
+    }
     $out = [];
-    foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $d) {
+    foreach ($rows as $d) {
         $folder = ['id' => $d['folder_id'], 'workspace_id' => $d['workspace_id'], 'path' => $d['path'], 'inherit_perms' => $d['inherit_perms']];
         if (dms_folder_in_bin($folder)) continue;
         $bits = dms_doc_perms($u, $d, $folder);
         if (!($bits & DMS_P_VIEW)) continue;
+        $snippet = null;
+        if (!empty($d['_content'])) {
+            if (!($bits & (DMS_P_PREVIEW | DMS_P_DOWNLOAD))) continue;   // no peeking at words of a file you cannot open
+            $snippet = dms_snippet((string) $d['_body'], $q);
+        }
         $ws = dms_workspace($d['workspace_id']);
         $out[] = ['id' => $d['id'], 'workspace_id' => $d['workspace_id'], 'name' => $d['name'], 'title' => $d['title'], 'doc_number' => $d['doc_number'],
                   'classification' => $d['classification'], 'status' => $d['status'], 'size' => dms_bytes((int) $d['size_bytes']),
                   'updated_at' => $d['updated_at'], 'folder_id' => $d['folder_id'], 'folder_name' => $d['folder_name'],
-                  'workspace' => $ws['project_code'] . ' / ' . $ws['department'], 'perms' => dms_perm_names($bits)];
+                  'workspace' => $ws['project_code'] . ' / ' . $ws['department'], 'perms' => dms_perm_names($bits),
+                  'match' => $snippet !== null ? 'content' : 'details', 'snippet' => $snippet];
         if (count($out) >= 100) break;
     }
     return $out;
+}
+
+/** Boolean-mode full-text query for $q: each word required, matched as a prefix. Null when no word can use the
+    index (all shorter than innodb_ft_min_token_size or stopwords); the caller then uses the substring search. */
+function dms_ft_query(string $q): ?string
+{
+    static $stop = ['a', 'about', 'an', 'are', 'as', 'at', 'be', 'by', 'com', 'de', 'en', 'for', 'from', 'how', 'i', 'in', 'is', 'it',
+                    'la', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'und', 'www'];
+    $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY);
+    $use = [];
+    foreach (array_slice($words, 0, 12) as $w) {
+        if (mb_strlen($w) < 3 || in_array($w, $stop, true)) continue;
+        $use[] = '+' . $w . '*';
+    }
+    return $use ? implode(' ', array_unique($use)) : null;
+}
+
+/** True when the document text table from dms_text.sql exists. */
+function dms_text_index_available(): bool
+{
+    global $conn;
+    static $ok = null;
+    if ($ok === null) $ok = (bool) $conn->query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'dms_doc_text' LIMIT 1")->fetch_row();
+    return $ok;
+}
+
+/** About 160 characters of $body around the first word of $q found in it. */
+function dms_snippet(string $body, string $q): string
+{
+    $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY);
+    $lc = mb_strtolower($body);
+    $pos = 0;
+    foreach ($words as $w) { if (mb_strlen($w) >= 3 && ($p = mb_strpos($lc, $w)) !== false) { $pos = $p; break; } }
+    $start = max(0, $pos - 60);
+    $s = trim(preg_replace('/\s+/u', ' ', mb_substr($body, $start, 170)));
+    return ($start > 0 ? '…' : '') . $s . (mb_strlen($body) > $start + 170 ? '…' : '');
+}
+
+/** True when the full-text index from dms_bulk.sql exists (checked once per request). */
+function dms_ft_available(): bool
+{
+    global $conn;
+    static $ok = null;
+    if ($ok === null) {
+        $r = $conn->query("SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'dms_documents' AND index_name = 'ft_doc_meta' LIMIT 1");
+        $ok = (bool) $r->fetch_row();
+    }
+    return $ok;
 }
 
 /** Creates a workspace with its root folder and the department folder template. */
@@ -254,12 +344,12 @@ function dms_purge_document_locked(mysqli $conn, string $docId, string $mode, ?s
 {
     // Only locking reads here: MariaDB's snapshot isolation refuses a locking read of a row changed after an earlier
     // plain read in the same transaction, and a plain read would also let us decide on stale data.
-    $st = $conn->prepare('SELECT workspace_id, folder_id, (deleted_at IS NOT NULL AND (? IS NULL OR deleted_at < ?)) AS expired
+    $st = $conn->prepare('SELECT workspace_id, folder_id, legal_hold, (deleted_at IS NOT NULL AND (? IS NULL OR deleted_at < ?)) AS expired
                           FROM dms_documents WHERE id = ? FOR UPDATE');
     $st->bind_param('sss', $olderThan, $olderThan, $docId);
     $st->execute();
     $d = $st->get_result()->fetch_assoc();
-    if (!$d) return null;
+    if (!$d || (int) $d['legal_hold'] === 1) return null;   // a held file is never purged
 
     $chainDeleted = false;
     if ($mode !== 'self') {
@@ -373,4 +463,50 @@ function dms_purge_folder(mysqli $conn, string $folderId, ?string $olderThanUtc 
     foreach ($keys as $k) dms_delete_blob($k);
     dms_purge_last_stats(['documents' => count($docIds), 'folders' => count($order), 'freed' => $freed, 'folder_ids' => $order]);
     return count($docIds);
+}
+
+/* ── retention and legal hold ─────────────────────────────────────────────────────────────────────────────────
+ * Legal hold: set on a live document by its Dept Admin with a reason; blocks delete, purge and new versions.
+ * Retention: one org-wide rule per document type (keep N years from doc_date, else from created_at). A document
+ * still inside its retention period cannot go to the recycle bin. Nothing is ever deleted automatically. */
+
+/** The date (Y-m-d) until which the document must be kept, or null if no rule applies. */
+function dms_retention_until(array $d): ?string
+{
+    global $conn;
+    static $rules = null;
+    if ($rules === null) {
+        $rules = [];
+        foreach ($conn->query('SELECT LOWER(doc_type), keep_years FROM dms_retention_rules')->fetch_all() as [$t, $y]) $rules[$t] = (int) $y;
+    }
+    $type = mb_strtolower(trim((string) ($d['doc_type'] ?? '')));
+    if ($type === '' || !isset($rules[$type])) return null;
+    $from = $d['doc_date'] ?: substr((string) $d['created_at'], 0, 10);
+    return (new DateTimeImmutable($from))->modify('+' . $rules[$type] . ' years')->format('Y-m-d');
+}
+
+/** Why this document may not be deleted now, or null. */
+function dms_delete_block(array $d): ?string
+{
+    if ((int) ($d['legal_hold'] ?? 0) === 1) return 'This file is under legal hold' . (($d['legal_hold_reason'] ?? '') !== '' ? ' (' . $d['legal_hold_reason'] . ')' : '') . '. The Dept Admin must lift the hold first.';
+    $until = dms_retention_until($d);
+    if ($until !== null && $until > date('Y-m-d')) return 'Files of type "' . $d['doc_type'] . '" must be kept until ' . date('j M Y', strtotime($until)) . ' (retention rule).';
+    return null;
+}
+
+/** Why the folder subtree may not be deleted now (first blocking document), or null. */
+function dms_folder_delete_block(array $folderIds): ?string
+{
+    global $conn;
+    if (!$folderIds) return null;
+    $in = implode(',', array_fill(0, count($folderIds), '?'));
+    $st = $conn->prepare("SELECT name, doc_type, doc_date, created_at, legal_hold, legal_hold_reason FROM dms_documents
+                          WHERE folder_id IN ($in) AND deleted_at IS NULL AND (legal_hold = 1 OR doc_type IS NOT NULL)");
+    $st->bind_param(str_repeat('s', count($folderIds)), ...$folderIds);
+    $st->execute();
+    foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $d) {
+        $why = dms_delete_block($d);
+        if ($why !== null) return '"' . $d['name'] . '": ' . $why;
+    }
+    return null;
 }

@@ -155,7 +155,9 @@
     'workspace:edit': ['Edit department', 'Change a department\'s storage quota, or archive it.'],
     roles: ['Roles and people', 'Who runs each project and department.'],
     org: ['Storage pool', 'The storage the whole organisation shares among its projects.'],
-    bg: ['Break-glass access', 'Emergency, time-limited read access for a Super Admin, approved by a second Super Admin.']
+    bg: ['Break-glass access', 'Emergency, time-limited read access for a Super Admin, approved by a second Super Admin.'],
+    retention: ['Retention rules', 'How long each type of document must be kept, and legal holds.'],
+    bulk: ['Bulk setup and imports', 'Many projects and departments from one CSV file, and the history of document imports.']
   };
 
   function show(view, mode, keepFlash) {
@@ -182,6 +184,8 @@
     if (view === 'roles') prepRoles(opts);
     if (view === 'org') prepOrg();
     if (view === 'bg') { prepBg(); loadBg(); }
+    if (view === 'bulk') loadBulk();
+    if (view === 'retention') loadRetention();
     show(view, view === 'project' || view === 'workspace' ? mode || 'create' : null, opts.keepFlash);
     focusHead();
   }
@@ -724,6 +728,102 @@
     reasonCount();
   }
   if (bf) $('bf-reason').addEventListener('input', reasonCount);
+
+  /* ------------------------------------------------------------------ bulk setup (CSV) and import history */
+  let csvText = '';
+  const RESULT_LABEL = { project: 'New project', would: 'Will be added', created: 'Added', exists: 'Already there', refused: 'Refused' };
+  function istTime(ts) {
+    if (!ts) return '';
+    const d = new Date(String(ts).replace(' ', 'T') + '+05:30');
+    return isNaN(d) ? ts : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+  async function loadBulk() {
+    try {
+      const r = await api('import_runs');
+      const rows = Array.isArray(r.runs) ? r.runs : [];
+      $('ir-empty').hidden = rows.length > 0;
+      $('ir-wrap').hidden = rows.length === 0;
+      const tb = $('ir-rows');
+      tb.textContent = '';
+      rows.forEach(x => tb.appendChild(el('tr', null,
+        el('td', { class: 'num', text: istTime(x.started) + (x.finished ? '' : ' (running or stopped)') }),
+        el('td', { text: x.workspace }), el('td', { text: x.owner || '' }),
+        el('td', { class: 'num', text: String(x.imported) }), el('td', { class: 'num', text: String(x.skipped) }),
+        el('td', { class: 'num', text: String(x.failed) }), el('td', { class: 'num', text: x.size }))));
+    } catch (e) { flash(e.message, false); }
+  }
+  function showCsv(r) {
+    const tb = $('cs-rows');
+    tb.textContent = '';
+    (r.rows || []).forEach(x => tb.appendChild(el('tr', { class: x.result === 'refused' ? 'is-bad' : null },
+      el('td', { class: 'num', text: String(x.row) }), el('td', { text: RESULT_LABEL[x.result] || x.result }),
+      el('td', { text: x.project }), el('td', { text: x.department }), el('td', { text: x.message }))));
+    $('cs-result').hidden = !(r.rows || []).length;
+    const c = r.counts || {};
+    const what = `${c.projects || 0} new project(s) and ${c.created || 0} department(s)`;
+    $('cs-status').textContent = r.dry
+      ? `${what} can be created; ${c.exists || 0} already there; ${c.refused || 0} refused.` + ((c.projects || c.created) ? ' Press Create these to make them.' : '')
+      : `Created ${what}; ${c.exists || 0} already there; ${c.refused || 0} refused.`;
+    $('cs-go').hidden = !r.dry || !(c.projects || c.created);
+  }
+  const csvForm = $('csvForm');
+  if (csvForm) {
+    $('cs-file').addEventListener('change', () => { csvText = ''; $('cs-go').hidden = true; $('cs-result').hidden = true; $('cs-status').textContent = ''; });
+    csvForm.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const f = $('cs-file').files[0];
+      if (!f) { $('cs-status').textContent = 'Choose a CSV file first.'; return; }
+      if (f.size > 900 * 1024) { $('cs-status').textContent = 'The file is larger than 900 KB. Split it into smaller files.'; return; }
+      csvText = await f.text();
+      $('cs-status').textContent = 'Checking…';
+      try { showCsv(await api('csv_setup', { csv: csvText, dry: 1 })); } catch (e) { $('cs-status').textContent = e.message; }
+    });
+    $('cs-go').addEventListener('click', async () => {
+      if (!csvText) return;
+      $('cs-go').disabled = true;
+      $('cs-status').textContent = 'Creating…';
+      try {
+        showCsv(await api('csv_setup', { csv: csvText, dry: 0 }));
+        csvText = '';
+        await loadOverview(true);
+        show('bulk', null, true);
+      } catch (e) { $('cs-status').textContent = e.message; } finally { $('cs-go').disabled = false; }
+    });
+  }
+
+  /* ------------------------------------------------------------------ retention rules */
+  async function loadRetention() {
+    try {
+      const r = await api('retention_rules');
+      const rows = Array.isArray(r.rules) ? r.rules : [];
+      $('rt-empty').hidden = rows.length > 0;
+      $('rt-wrap').hidden = rows.length === 0;
+      if (r.held !== null && r.held !== undefined) { $('rt-held').hidden = false; $('rt-held').textContent = `Files under legal hold across the organisation: ${r.held}.`; }
+      const tb = $('rt-rows');
+      tb.textContent = '';
+      rows.forEach(x => {
+        const act = el('td');
+        if (r.can_edit) act.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Remove',
+          'aria-label': `Remove the rule for ${x.doc_type}`,
+          onclick: async () => {
+            if (!window.confirm(`Remove the retention rule for "${x.doc_type}"? Files of this type can then be deleted.`)) return;
+            try { await api('retention_remove', { id: x.id }); flash(`Rule for ${x.doc_type} removed.`); loadRetention(); } catch (e) { flash(e.message, false); }
+          } }));
+        tb.appendChild(el('tr', null, el('td', { text: x.doc_type }), el('td', { class: 'num', text: `${x.keep_years} year${x.keep_years == 1 ? '' : 's'}` }),
+          el('td', { text: x.note || '' }), el('td', { text: x.by_name || '' }), act));
+      });
+    } catch (e) { flash(e.message, false); }
+  }
+  const retForm = $('retForm');
+  if (retForm) retForm.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    try {
+      await api('retention_set', { doc_type: $('rt-type').value.trim(), keep_years: $('rt-years').value, note: $('rt-note').value.trim() });
+      $('rt-status').textContent = 'Rule saved.';
+      retForm.reset();
+      loadRetention();
+    } catch (e) { $('rt-status').textContent = e.message; }
+  });
 
   async function loadBg() {
     const body = $('bl-body');

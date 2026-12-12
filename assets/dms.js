@@ -12,6 +12,7 @@
   var API = 'dms_api.php';
   var CSRF = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
   var MAX_UPLOAD = parseInt(root.getAttribute('data-max-upload'), 10) || 0;
+  var CHUNK = parseInt(root.getAttribute('data-chunk'), 10) || 0;   // files larger than this go up in chunks
   var ALLOWED = (root.getAttribute('data-allowed') || '').split(',').filter(Boolean);
   var PREVIEWABLE = ['pdf', 'png', 'jpg', 'jpeg'];
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -224,7 +225,7 @@
     form.onsubmit = function (e) {
       e.preventDefault();
       var v = inp.value.trim();
-      if (!v) { showErr('Enter a name.'); return; }
+      if (!v) { showErr(label.indexOf('Name') === 0 || label === 'Name' ? 'Enter a name.' : 'Fill this in.'); return; }
       $('dms-prompt-ok').disabled = true;
       submit(v).then(function () { d.close(); }, function (ex) {
         if (ex && ex.sessionEnded) return;
@@ -685,6 +686,40 @@
     openDialog($('dms-preview'));
   }
 
+  /* Restricted files: server-rendered page images stamped with the viewer's name; the file itself never comes here */
+  function viewPages(d) {
+    var body = clear($('dms-preview-body'));
+    $('dms-preview-h').textContent = 'View: ' + d.name;
+    body.appendChild(el('p', { class: 'form__note', text: 'Loading…' }));
+    openDialog($('dms-preview'));
+    api('view_info', { id: d.id }).then(function (r) {
+      var total = Math.max(1, r.pages || 1), page = 1;
+      clear(body);
+      var img = el('img', { class: 'dms-view-page', alt: 'Page 1 of ' + total + ' of ' + d.name, draggable: 'false' });
+      img.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      var label = el('span', { class: 'dms-view-count', 'aria-live': 'polite' });
+      var prev = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Previous page' });
+      var next = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Next page' });
+      var err = el('p', { class: 'flash flash--err', hidden: true });
+      function show(n) {
+        page = n;
+        img.src = url('view_page', { id: d.id, page: n });
+        img.alt = 'Page ' + n + ' of ' + total + ' of ' + d.name;
+        label.textContent = 'Page ' + n + ' of ' + total;
+        prev.disabled = n <= 1; next.disabled = n >= total;
+        err.hidden = true;
+      }
+      img.addEventListener('error', function () { err.textContent = 'This page could not be shown. You may have viewed too many pages in a short time: wait a few minutes.'; err.hidden = false; });
+      prev.addEventListener('click', function () { if (page > 1) show(page - 1); });
+      next.addEventListener('click', function () { if (page < total) show(page + 1); });
+      body.appendChild(el('div', { class: 'btn-row dms-view-nav' }, prev, label, next));
+      body.appendChild(err);
+      body.appendChild(el('div', { class: 'dms-view-wrap' }, img));
+      body.appendChild(el('p', { class: 'form__note', text: 'Every page you open is recorded in the audit log and marked with your name, employee ID, the time and your network address.' }));
+      show(1);
+    }).catch(function (e) { clear(body); if (!(e && e.sessionEnded)) body.appendChild(el('p', { class: 'flash flash--err', text: e.message })); });
+  }
+
   /* ── document details ──────────────────────────────────────────── */
   function openDoc(id) {
     var d = $('dms-doc'), body = clear($('dms-doc-body'));
@@ -712,7 +747,15 @@
       classBadge(doc.classification, p), statusChips(doc),
       el('p', { class: 'form__note', text: (doc.owner ? 'Owner: ' + doc.owner.name + '. ' : '') + 'Size ' + doc.size + '. Updated ' + when(doc.updated_at) + '.' })));
     if (doc.classification === 'restricted' && !has(p, 'DOWNLOAD')) {
-      body.appendChild(el('p', { class: 'dms-notice', text: 'Restricted document: only the Dept Admin can open or download it. Everyone else sees its details only.' }));
+      body.appendChild(el('p', { class: 'dms-notice', text: doc.view_pages
+        ? 'Restricted document: you can read it as page images marked with your name. It cannot be downloaded or printed from here.'
+        : 'Restricted document: only the Dept Admin can open or download it. Everyone else sees its details only.' }));
+    }
+    if (doc.legal_hold) {
+      body.appendChild(el('p', { class: 'dms-notice dms-notice--hold' }, icon('lock'),
+        el('span', { text: 'Legal hold since ' + when(doc.legal_hold.at) + ': ' + (doc.legal_hold.reason || '') + '. It cannot be deleted or given new versions until the Dept Admin lifts the hold.' })));
+    } else if (doc.retention_until && doc.retention_until > new Date().toISOString().slice(0, 10)) {
+      body.appendChild(el('p', { class: 'form__note', text: 'Kept under the retention rule for ' + (doc.doc_type || '') + ' files until ' + doc.retention_until + '. It cannot be deleted before then.' }));
     }
 
     // actions
@@ -720,6 +763,7 @@
     var previewable = doc.previewable && PREVIEWABLE.indexOf(ext(doc.name)) !== -1;
     if (has(p, 'PREVIEW') && previewable) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { preview(doc); } }, icon('eye'), 'Preview'));
     if (has(p, 'DOWNLOAD')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--primary btn--sm', onclick: function () { download(doc.id, doc.name); } }, icon('download'), 'Download'));
+    if (doc.view_pages) acts.appendChild(el('button', { type: 'button', class: 'btn btn--primary btn--sm', onclick: function () { viewPages(doc); } }, icon('eye'), 'View (watermarked)'));
     if (!doc.locked_by && has(p, 'NEW_VERSION')) {
       acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Check out',
         title: 'Lock the file while you edit it, so nobody else adds a version',
@@ -732,6 +776,14 @@
     if (has(p, 'NEW_VERSION')) acts.appendChild(newVersionPicker(doc));
     if (has(p, 'RENAME')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Rename', onclick: function () { renameDoc(doc, refreshDoc); } }));
     if (has(p, 'MOVE')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Move', onclick: function () { moveItem('doc', doc, refreshDoc); } }));
+    if (doc.can_hold) acts.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: doc.legal_hold ? 'Lift legal hold' : 'Legal hold',
+      title: doc.legal_hold ? 'Allow this file to be deleted or changed again' : 'Stop anyone deleting or replacing this file (court case, inquiry, audit)',
+      onclick: function () {
+        var on = !doc.legal_hold;
+        promptBox(on ? 'Put under legal hold' : 'Lift legal hold', on ? 'Reason (case, order or inquiry number)' : 'Why the hold is lifted', '', on ? 'Put on hold' : 'Lift hold', function (v) {
+          return post('legal_hold', { id: doc.id, on: on ? 1 : 0, reason: v }).then(function () { flash(on ? 'The file is now under legal hold.' : 'Legal hold lifted.'); refreshDoc(); });
+        });
+      } }));
     if (has(p, 'DELETE')) acts.appendChild(el('button', { type: 'button', class: 'btn btn--danger btn--sm', text: 'Delete',
       onclick: function () { deleteDoc(doc, function () { $('dms-doc').close(); }); } }));
     if (acts.firstChild) body.appendChild(acts);
@@ -922,6 +974,72 @@
     });
   }
 
+  /** One chunk as multipart (works within the server's per-request upload limit). Resolves with the JSON. */
+  function sendChunk(uploadId, offset, blob, onProgress) {
+    return new Promise(function (resolve, reject) {
+      if (state.ended) { reject({ sessionEnded: true }); return; }
+      var fd = new FormData();
+      fd.append('upload_id', uploadId);
+      fd.append('offset', String(offset));
+      fd.append('chunk', blob, 'chunk');
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', url('upload_chunk'));
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('X-CSRF-Token', CSRF);
+      xhr.setRequestHeader('Accept', 'application/json');
+      xhr.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(e.loaded); };
+      xhr.onload = function () {
+        if (xhr.status === 401) { sessionEnded(); reject({ sessionEnded: true }); return; }
+        var data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (e) { data = {}; }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new ApiError(data.error || defaultError(xhr.status), xhr.status, data));
+      };
+      xhr.onerror = function () { reject(new ApiError('The connection dropped.', 0)); };
+      xhr.send(fd);
+    });
+  }
+
+  /** Large files: start (or carry on with) a chunked upload. A dropped connection is retried with a growing wait,
+      from the offset the server says it has; after that the item keeps its upload id, so pressing Upload again
+      resumes instead of starting over. */
+  function sendChunked(it, extra, onProgress) {
+    var file = it.file, size = file.size;
+    var start = it.uploadId
+      ? post('upload_status', { upload_id: it.uploadId }).then(function (r) { return { id: it.uploadId, received: r.received, chunk: it.chunk }; },
+          function (e) { if (e && e.status === 404) { it.uploadId = null; return begin(); } throw e; })
+      : begin();
+    function begin() {
+      return post('upload_start', Object.assign({ name: file.name, size: size }, extra)).then(function (r) {
+        it.uploadId = r.upload_id; it.chunk = r.chunk_size;
+        return { id: r.upload_id, received: r.received, chunk: r.chunk_size };
+      });
+    }
+    return start.then(function (s) {
+      var offset = s.received, tries = 0;
+      function next() {
+        if (offset >= size) return post('upload_finish', { upload_id: s.id });
+        var blob = file.slice(offset, Math.min(size, offset + s.chunk));
+        return sendChunk(s.id, offset, blob, function (loaded) { onProgress(Math.round((offset + loaded) * 100 / size)); })
+          .then(function (r) { offset = r.received; tries = 0; return next(); }, function (e) {
+            if (e && e.sessionEnded) throw e;
+            if (e && e.status === 409 && e.data && typeof e.data.received === 'number') { offset = e.data.received; return next(); }
+            if (e && e.status === 0 && tries < 5) {
+              tries++;
+              return new Promise(function (res) { setTimeout(res, 1000 * Math.pow(2, tries)); }).then(function () {
+                return post('upload_status', { upload_id: s.id }).then(function (r) { offset = r.received; return next(); });
+              }).catch(function (x) { if (x && x.status === 0) return next(); throw x; });
+            }
+            if (e && e.status === 0) {
+              throw new ApiError('The connection dropped at ' + Math.round(offset * 100 / size) + '%. Press Upload again to carry on from there.', 0, { resumable: true });
+            }
+            throw e;
+          });
+      }
+      return next();
+    }).then(function (r) { it.uploadId = null; return r; });
+  }
+
   function openUpload(files) {
     if (!state.listing || !has(state.listing.folder.perms, 'UPLOAD')) { flash('You cannot upload to this folder.', true); return; }
     $('dms-upload-to').textContent = 'Uploading to: ' + (state.listing.breadcrumb || []).map(function (c) { return c.name; }).join(' / ');
@@ -951,7 +1069,7 @@
       var li = el('li', { class: 'dms-queue__item dms-queue__item--' + it.status },
         el('div', { class: 'dms-queue__name' }, fileIcon(it.file.name), el('span', { text: it.file.name }), el('small', { text: bytes(it.file.size) })));
       if (it.status === 'sending') li.appendChild(el('progress', { max: '100', value: String(it.pct), 'aria-label': 'Upload progress for ' + it.file.name }));
-      var msg = { ready: 'Ready to upload', checking: 'Checking…', sending: 'Uploading ' + it.pct + '%', done: it.msg || 'Uploaded', error: it.msg, conflict: it.msg, skipped: 'Skipped' }[it.status];
+      var msg = { ready: it.msg || 'Ready to upload', checking: 'Checking…', sending: 'Uploading ' + it.pct + '%', done: it.msg || 'Uploaded', error: it.msg, conflict: it.msg, skipped: 'Skipped' }[it.status];
       li.appendChild(el('p', { class: 'dms-queue__msg', text: msg }));
       var acts = el('div', { class: 'row-actions' });
       if (it.status === 'conflict') {
@@ -973,7 +1091,8 @@
     var extra = asVersionOf ? { document_id: asVersionOf }
       : { folder_id: state.folderId, classification: $('dms-up-class').value, title: $('dms-up-title').value.trim() };
     var lastPaint = 0;
-    return sendFile(it.file, extra, function (pct) {
+    var send = CHUNK && it.file.size > CHUNK ? function (f, x, p) { return sendChunked(it, x, p); } : sendFile;
+    return send(it.file, extra, function (pct) {
       it.pct = pct;
       var now = Date.now();
       if (now - lastPaint > 200 || pct === 100) { lastPaint = now; renderQueue(); }
@@ -988,6 +1107,8 @@
         it.status = 'conflict'; it.conflictId = e.data.document_id; it.msg = e.message;
       } else if (asVersionOf && e.status === 404) {
         it.status = 'error'; it.msg = 'You cannot add a version to that file (it may be checked out by someone else). Rename your file and upload it again.';
+      } else if (e.data && e.data.resumable) {
+        it.status = 'ready'; it.msg = e.message;   // keeps it.uploadId: the next Upload carries on
       } else { it.status = 'error'; it.msg = e.message; }
     }).then(renderQueue);
   }
@@ -1070,7 +1191,8 @@
         var href = 'dms.php' + hashFor({ ws: wsId, f: d.folder_id, d: d.id });
         tb.appendChild(el('tr', null,
           el('td', null, el('a', { href: href, class: 'dms-name' }, fileIcon(d.name),
-            el('span', null, el('span', { class: 'dms-name__file', text: d.name }), d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null))),
+            el('span', null, el('span', { class: 'dms-name__file', text: d.name }), d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null,
+              d.snippet ? el('small', { class: 'dms-name__snip', text: 'In the file: ' + d.snippet }) : null))),
           el('td', { text: d.doc_number || '' }),
           el('td', null, el('span', { text: d.workspace }), el('br'), el('a', { href: 'dms.php' + hashFor({ ws: wsId, f: d.folder_id }), text: 'Folder: ' + d.folder_name })),
           el('td', null, classBadge(d.classification, d.perms)),

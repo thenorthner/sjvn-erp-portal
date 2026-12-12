@@ -48,7 +48,12 @@ display_startup_errors = Off
 log_errors = On
 expose_php = Off
 session.cookie_secure = 1
+; large documents arrive in chunks of up to 4 MB (dms_chunk_size), so these need not be huge
+upload_max_filesize = 8M
+post_max_size = 10M
 ```
+
+Nginx: `client_max_body_size 10m;` in the server block (one chunk plus form fields).
 
 ## Before go-live
 
@@ -67,4 +72,27 @@ Set two environment variables for PHP (Apache `SetEnv`, Nginx/PHP-FPM `env[...]`
 PHP's `mail()` must reach SJVN's mail relay (sendmail/postfix on the server, or `sendmail_path` in php.ini).
 On the local `php -S` dev server mail is not sent; each message is written to `../sjvn_dev_mail/`.
 
-Run `portal_2fa.sql`, `portal_login_limits.sql`, `portal_password_reset.sql` and `portal_notices.sql` once on the production database. Notice times are India time: keep the database server on IST (Asia/Kolkata).
+Run `portal_2fa.sql`, `portal_login_limits.sql`, `portal_password_reset.sql`, `portal_notices.sql`, `portal_manuals.sql`, `portal_user_status.sql`, `portal_directory.sql`, `dms_bulk.sql`, `dms_retention.sql` and `dms_text.sql` once on the production database. Notice times are India time: keep the database server on IST (Asia/Kolkata).
+
+## Documents at organisation scale
+
+- Storage: about 1 TB of documents, plus versions and encryption overhead, so plan for about 1.5 TB on a separate disk or NAS mounted at `DMS_STORAGE_DIR`. Back it up daily to another place, and back up the master key (`DMS_KEY_FILE`) separately.
+- Projects and departments in bulk: `php dms/cli/workspaces.php --csv=workspaces.csv --as=<it admin email> --dry-run`, then without `--dry-run`.
+- Existing documents: see `docs/dms-bulk-import.md`.
+- Cron (nightly): `php dms/cli/import.php --reap` clears browser uploads abandoned for more than 24 hours and stale quota reservations.
+
+
+## Scheduled jobs (cron)
+
+Run these as the web server's user, not root. Each one is safe to run again if a run is missed.
+
+```
+*/10 * * * *  php /var/www/sjvn/dms/cli/textindex.php          # file text for content search (Public and Internal files only)
+30 2 * * *    php /var/www/sjvn/dms/cli/import.php --reap      # clears unfinished chunked uploads
+0 6 1 * *     php /var/www/sjvn/dms/cli/retention.php          # tells Dept Admins which files have passed their retention period; never deletes
+0 3 2 1 *     php /var/www/sjvn/dms/cli/audit_archive.php --export --from=<last year start> --to=<last year end> --out=/backup/audit/
+```
+
+- `textindex.php` needs `pdftotext`, `pdftoppm` and `tesseract` (with the `eng` data; add `hin` for Hindi scans).
+- The Restricted watermarked viewer needs `pdftoppm`, `pdfinfo` and PHP GD with FreeType. Set `DMS_WATERMARK_FONT` to a TTF file if DejaVu Sans is not installed.
+- `audit_archive.php` only copies the audit log into a sealed, gzipped file; it never deletes rows. Check an archive with `php dms/cli/audit_archive.php --verify --in=<file> --against-db`. Keep archives with the backups, away from the database server.

@@ -103,6 +103,7 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
     <?php endif; ?>
     <a class="app-nav" href="dms.php"><?= icon('folder-open') ?>Documents</a>
     <a class="app-nav" href="profile.php"><?= icon('circle-user') ?>My profile</a>
+    <a class="app-nav" href="directory.php"><?= icon('users') ?>Employee directory</a>
     <a class="app-nav" href="security.php"><?= icon('shield-check') ?>Account security</a>
     <a class="app-nav" href="pdf.php"><?= icon('book-open') ?>User Manuals</a>
     <a class="app-nav" href="portal.php"><?= icon('grid-2x2') ?>Web Portals</a>
