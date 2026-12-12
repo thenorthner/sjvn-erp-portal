@@ -162,6 +162,24 @@
 .page-dms .dms-chip--lock { color: var(--d-accent); background: var(--d-accent-soft); box-shadow: inset 0 0 0 1px rgb(29 58 124 / .12); }
 .page-dms .dms-chip--warn { color: #7a4a00; background: #fff4d6; box-shadow: inset 0 0 0 1px rgb(199 134 28 / .35); }
 /* document numbers (dms/lib/doctypes.php) */
+.page-dms .dms-cmts { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 12px; }
+.page-dms .dms-cmt { border: 1px solid var(--d-line); border-radius: var(--d-r-card); padding: 10px 14px; }
+.page-dms .dms-cmt.is-gone { background: var(--d-sunk); }
+.page-dms .dms-cmt__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 4px; font-size: 13px; color: var(--d-ink-2); }
+.page-dms .dms-cmt__head strong { color: var(--d-ink); font-weight: 600; }
+.page-dms .dms-cmt__del { margin-left: auto; }
+.page-dms .dms-cmt__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.page-dms .dms-cmt__gone { margin: 0; font-style: italic; color: var(--d-ink-2); }
+.page-dms .dms-mention { color: var(--d-accent); font-weight: 600; background: var(--d-accent-soft); border-radius: 4px; padding: 0 2px; }
+.page-dms .dms-cmt-box { position: relative; }
+.page-dms .dms-cmt-box textarea { width: 100%; resize: vertical; }
+.page-dms .dms-cmt-sugg { position: absolute; left: 0; top: 100%; z-index: 5; min-width: 240px; max-width: 100%; margin: 2px 0 0; padding: 4px 0; list-style: none;
+  background: var(--d-panel); border: 1px solid var(--d-line); border-radius: 8px; box-shadow: var(--d-shadow-pop); }
+.page-dms .dms-cmt-sugg[hidden] { display: none; }
+.page-dms .dms-cmt-opt { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; cursor: pointer; }
+.page-dms .dms-cmt-opt small { color: var(--d-ink-2); font-family: var(--d-mono); }
+.page-dms .dms-cmt-opt[aria-selected="true"] { background: var(--d-accent-soft); }
+.page-dms .dms-cmt-count { font-size: 13px; }
 .page-dms .dms-namecell { display: flex; align-items: flex-start; gap: 10px; }
 .page-dms .dms-selcell { display: inline-flex; align-items: center; min-height: 24px; padding-top: 2px; }
 .page-dms th .dms-selcell { vertical-align: middle; margin-right: 10px; padding-top: 0; }

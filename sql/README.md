@@ -26,6 +26,7 @@ for f in sql/0[0-9][0-9]_*.sql; do [ "$f" = sql/001_setup.sql ] || mysql -uroot 
 | `015_dms_doc_types.sql` | DMS document types with their own fields, automatic document numbers (`SJVN/<project>/<dept>/<type>/<year>/<nnnn>`), department codes, expiry dates and the reminder log (see `docs/dms-design.md` 6.4) | new |
 | `016_dms_my_docs.sql` | DMS My documents: stars per person, index for "checked out by me" (see `docs/dms-design.md` 6.5) | new |
 | `017_dms_renditions.sql` | DMS Office and text previews: encrypted PDF copies made with LibreOffice (see `docs/dms-design.md` 6.6) | new |
+| `018_dms_comments.sql` | DMS comments and @mentions; `dms_notifications.document_id` (see `docs/dms-design.md` 6.8) | new |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 

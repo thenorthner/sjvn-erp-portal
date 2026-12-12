@@ -33,6 +33,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/016_dms_my_docs.sql`, `dms/lib/mydocs.php` | My documents: checked out by me, starred, recently opened (section 6.5) |
 | `sql/017_dms_renditions.sql`, `dms/lib/rendition.php` | Office and text previews: DOCX, XLSX, PPTX, TXT and CSV converted to an encrypted PDF copy with LibreOffice on first preview; also feeds the watermarked viewer (section 6.6) |
 | `dms/lib/bulk.php` | Several files at once: classification per file and ZIP download (section 6.7). Moving and deleting several files reuse `move_doc` / `delete_doc` per file |
+| `sql/018_dms_comments.sql`, `dms/lib/comments.php` | Comments on documents with @mentions; notifications that open the file (section 6.8) |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -412,6 +413,10 @@ Common rules for both endpoints:
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
 | `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `comments` | GET | open the content | `id`: the file's comments, oldest first; a removed one has no text (6.8) |
+| `comment_people` | GET | open the content | `id`: members who can open this file, for @mentions |
+| `comment_add` | POST | open the content | `id`, `body` (≤ 2,000 characters), `mentions` (≤ 10 user ids): kept only for people who can open the file and are named in the text |
+| `comment_delete` | POST | writer or Dept Admin | `id`, `comment_id`: the row stays, marked removed |
 | `bulk_classify` | POST | EDIT_METADATA on each file | `ids` (≤ 100), `classification`: one result per file; the same rules as `update_meta` (6.7) |
 | `download_zip` | POST | DOWNLOAD on every file | `ids` (≤ 50, ≤ 200 MB): one ZIP, checked before sending, rate-limited and audited per file (6.7) |
 | `my_docs` | GET | signed in | `kind=recent|starred|checkouts`: one of the My documents lists, at most 50 rows, each permission-checked; `counts` for the badge (6.5) |
@@ -536,6 +541,18 @@ The file list has a checkbox on every file and one in the Name heading for the w
 | Move, Delete | The browser calls `move_doc` / `delete_doc` once per file, one after another, and then reports what was done and what was not, with the reason for each | Exactly the single-file checks and audit: nothing new on the server to get wrong |
 | Change classification | `bulk_classify` | EDIT_METADATA on each file; lowering only by the Dept Admin; plain text dropped for Confidential and Restricted; audited per file (`edit_metadata`, "(bulk)"). A file the person cannot see is answered "not found" without its name, and the refusal is audited |
 | Download as ZIP | `download_zip` (POST with CSRF, so another site cannot start one) | DOWNLOAD on **every** file, or nothing is sent (so a Restricted file stops it for anyone but the Dept Admin). At most 50 files and `DMS_ZIP_MAX_MB` (200). Every file counts against the download rate limit and gets its own `download` audit row ("in a ZIP of N"); break-glass downloads notify the Dept Admins as usual. First pass: each file is decrypted and checked against its stored SHA-256 (and its CRC-32 taken) **before any byte is sent**, so a tampered file gives a clean `500` and an alert. Second pass: the ZIP is written on the fly ("stored", UTF-8 names, exact `Content-Length`, no data descriptors, so Windows and macOS open it); plain text never touches the disk. Repeated names get " (2)" |
+
+### 6.8 Comments and @mentions
+
+The file panel has a Comments section: who wrote what, when and on which version, oldest first. Typing `@` and a name offers the people who can be mentioned (keyboard: arrows, Enter or Tab to pick, Escape to close); Ctrl/⌘+Enter sends.
+
+- **Who sees and writes comments:** whoever can open the file's content (preview, download, or the watermarked page viewer for Restricted files). Someone who sees only a file's details does not see the section, and the API answers `403`. Another department gets `404` as for the file itself. No comments can be added in a read-only workspace.
+- **Who can be mentioned:** active members of the workspace who can open this file, not IT Super Admins and not oneself. A mention is kept only if the person is such a member and "@Their Name" is still in the text. Any other mention is dropped and only counted ("1 mention was not sent"), so a comment never tells its writer who exists elsewhere or what others may open.
+- **Notifications:** each mentioned person gets a `mention` notification, and the file's owner a `comment` notification (not both). The notification carries the file (`dms_notifications.document_id`), so the Notifications list shows "Open file". Opening it still goes through the normal permission check.
+- **Text:** plain text only, shown with `textContent` and `white-space: pre-wrap`. Control and direction-override characters are removed. At most 2,000 characters and 10 mentions. The Hindi layer never translates comment text or names.
+- **Removal:** by the writer or the Dept Admin. The row stays (`deleted_at`, `deleted_by`) and the text is no longer sent. The section shows "Comment removed by … on …".
+- **Audit:** `comment` (with who was mentioned) and `comment_delete` (success or denied). Comments go with the file when it is purged.
+- Comments are stored in the database in plain text, like file names and details. Unlike file content, they are not encrypted at rest.
 ---
 
 ## 7. Upload pipeline
@@ -689,7 +706,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **27 / 27 tests pass, 595 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **28 / 28 tests pass, 627 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -724,6 +741,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 25 | My documents: a star needs access (`404` for another department, nothing stored), is personal, idempotent, POST and CSRF only; recent is per person, newest first, with UTC time, and a refused open does not count; a deny rule hides a file from recent and starred but keeps the star; checkouts list, count and check-in; the recycle bin hides a file and a purge removes its star (30 checks) | 6.5 |
 | 26 | Office previews: with the converter off a docx is not previewable (`415`); with LibreOffice the first preview converts, the PDF holds the text, the stored copy is encrypted with size and hash recorded, the second preview reuses it, both are audited as a PDF copy; another department `404`; download still gives the original; a Restricted docx: the viewer cannot preview it but gets a page count and a watermarked PNG; a file LibreOffice cannot load → `422`, recorded, not converted again; a new version gets its own copy; purge shreds every copy (27 checks) | 6.6 |
 | 27 | Bulk: classification per file (another department refused without its name and audited; a contributor cannot lower; unchanged reported; a viewer changes nothing; over 100 files, unknown value, missing CSRF refused); ZIP: valid, original contents, repeated names get (2), one audit row per file; a file of another department or a Restricted file for a viewer → nothing sent, the Dept Admin may; GET, missing CSRF, over 50 files, over the size cap and over the rate limit refused with no download rows; a tampered file → clean `500` with no ZIP bytes (29 checks) | 6.7 |
+| 28 | Comments: a viewer reads and writes, another department gets 404; the people to mention leave out oneself, other departments and IT; a mention is kept only for such people named in the text, with a notification carrying the file; the owner is told once; text stored plain and cleaned; empty, over 2,000 characters, over 10 mentions, missing CSRF and GET refused; removal by someone else refused and audited, by the writer or the Dept Admin allowed, the row kept and its text no longer sent; Restricted: readable with the watermarked viewer, `403` and not mentionable with details only (32 checks) | 6.8 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 

@@ -23,6 +23,20 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* comments and @mentions (dms/lib/comments.php) */
+    'Comments': 'टिप्पणियाँ', 'No comments yet.': 'अभी कोई टिप्पणी नहीं।', 'Add a comment': 'टिप्पणी जोड़ें', 'Add comment': 'टिप्पणी जोड़ें',
+    'Type @ and a name to mention someone who can open this file. They get a notification.': 'किसी का उल्लेख करने के लिए @ और नाम लिखें; केवल वे लोग जो यह फ़ाइल खोल सकते हैं। उन्हें सूचना मिलेगी।',
+    'People you can mention': 'जिनका आप उल्लेख कर सकते हैं', 'Comment added.': 'टिप्पणी जोड़ी गई।', 'Comment removed.': 'टिप्पणी हटाई गई।',
+    'Remove this comment?': 'यह टिप्पणी हटाएँ?',
+    'It is removed for everyone. The record of who wrote it and who removed it stays.': 'यह सभी के लिए हट जाएगी। किसने लिखी और किसने हटाई, इसका रिकॉर्ड बना रहेगा।',
+    'Write a comment first.': 'पहले टिप्पणी लिखें।', 'Open file': 'फ़ाइल खोलें',
+    'This workspace is read-only, so no comments can be added.': 'यह कार्यक्षेत्र केवल-पढ़ने योग्य है, इसलिए टिप्पणियाँ नहीं जोड़ी जा सकतीं।',
+    'Only people who can open this file can see and write its comments.': 'केवल वे लोग जो यह फ़ाइल खोल सकते हैं, इसकी टिप्पणियाँ देख और लिख सकते हैं।',
+    'Only the person who wrote a comment, or the Dept Admin, can remove it.': 'टिप्पणी केवल उसे लिखने वाला या डिपार्टमेंट एडमिन हटा सकता है।',
+    'That comment was not found, or it was already removed.': 'वह टिप्पणी नहीं मिली, या पहले ही हटाई जा चुकी है।',
+    'A comment can be at most 2000 characters.': 'टिप्पणी अधिकतम 2000 अक्षरों की हो सकती है।',
+    'Mention at most 10 people in one comment.': 'एक टिप्पणी में अधिकतम 10 लोगों का उल्लेख करें।',
+    'This workspace is read-only (archived or project closed), so no comments can be added.': 'यह कार्यक्षेत्र केवल-पढ़ने योग्य है (संग्रहीत या परियोजना बंद), इसलिए टिप्पणियाँ नहीं जोड़ी जा सकतीं।',
     /* several files at once (dms/lib/bulk.php) */
     'Not found.': 'नहीं मिली।',
     'New classification': 'नया वर्गीकरण', 'Apply': 'लागू करें',
@@ -639,6 +653,19 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* comments */
+    [/^(.+?) mentioned you on "(.+?)": ([\s\S]*)$/, '$1 ने "$2" पर आपका उल्लेख किया: $3'],
+    [/^(.+?) commented on your file "(.+?)": ([\s\S]*)$/, '$1 ने आपकी फ़ाइल "$2" पर टिप्पणी की: $3'],
+    [/^on v(\d+)$/, 'v$1 पर'],
+    [/^Remove the comment by (.+)$/, '$1 की टिप्पणी हटाएँ'],
+    [/^(\d+) characters left$/, '$1 अक्षर शेष'],
+    [/^Comment removed by (.+) on (\d.+)\.$/, 'टिप्पणी $1 ने $2 को हटाई।'],
+    [/^Comment added\.(?: (1 person was|\d+ people were) notified\.)?(?: (1 mention was|\d+ mentions were) not sent: only people who can open this file can be mentioned\.)?$/, function (m, a, b) {
+      var out = 'टिप्पणी जोड़ी गई।';
+      if (a) out += ' ' + parseInt(a, 10) + (a.indexOf('1 person') === 0 ? ' व्यक्ति' : ' लोगों') + ' को सूचना भेजी गई।';
+      if (b) out += ' ' + parseInt(b, 10) + (b.indexOf('1 mention') === 0 ? ' उल्लेख नहीं भेजा गया' : ' उल्लेख नहीं भेजे गए') + ': केवल वे लोग जो यह फ़ाइल खोल सकते हैं, उनका उल्लेख किया जा सकता है।';
+      return out;
+    }],
     /* several files at once */
     [/^Select (.+)$/, '$1 चुनें'],
     [/^(\d+) files selected$/, '$1 फ़ाइलें चुनी गईं'],

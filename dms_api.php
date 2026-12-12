@@ -10,9 +10,9 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
-const DMS_POST_ACTIONS = ['bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+const DMS_POST_ACTIONS = ['comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -133,6 +133,26 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── comments and @mentions (dms/lib/comments.php) ── */
+    case 'comments':
+    case 'comment_people':
+    case 'comment_add':
+    case 'comment_delete': {
+        if (!dms_comments_available()) dms_json(['error' => 'Comments are not set up yet (run sql/018_dms_comments.sql).'], 503);
+        $d = dms_doc_for($u, $action === 'comments' || $action === 'comment_people' ? $str('id') : (string) ($in['id'] ?? ''), DMS_P_VIEW);
+        if (!dms_comment_can_read($u, $d)) dms_json(['error' => 'Only people who can open this file can see and write its comments.'], 403);
+        if ($action === 'comments') dms_json(['comments' => dms_comment_list($u, $d), 'max' => DMS_COMMENT_MAX]);
+        if ($action === 'comment_people') dms_json(['people' => array_values(dms_comment_people($u, $d))]);
+        if ($action === 'comment_add') {
+            $r = dms_comment_add($u, $d, (string) ($in['body'] ?? ''), is_array($in['mentions'] ?? null) ? $in['mentions'] : []);
+            if (isset($r['error'])) dms_json($r, 422);
+            dms_json($r);
+        }
+        $why = dms_comment_delete($u, $d, (int) ($in['comment_id'] ?? 0));
+        if ($why !== null) dms_json(['error' => $why], str_starts_with($why, 'Only') ? 403 : 404);
+        dms_json(['ok' => true]);
     }
 
     /* ── several files at once (dms/lib/bulk.php); moving and deleting several use move_doc / delete_doc per file ── */
@@ -435,7 +455,13 @@ try {
     }
 
     case 'notifications': {
-        $st = $conn->prepare('SELECT id, kind, message, is_read, created_at FROM dms_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50');
+        // a notification about a file (mentions, comments) carries where it is, so the list can open it; the file
+        // itself is still checked when it is opened
+        $st = $conn->prepare(dms_comments_available()
+            ? 'SELECT n.id, n.kind, n.message, n.is_read, n.created_at, n.document_id, d.workspace_id, d.folder_id
+               FROM dms_notifications n LEFT JOIN dms_documents d ON d.id = n.document_id AND d.deleted_at IS NULL
+               WHERE n.user_id = ? ORDER BY n.id DESC LIMIT 50'
+            : 'SELECT id, kind, message, is_read, created_at FROM dms_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50');
         $st->bind_param('i', $u['id']);
         $st->execute();
         dms_json(['notifications' => $st->get_result()->fetch_all(MYSQLI_ASSOC)]);

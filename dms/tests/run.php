@@ -1399,6 +1399,79 @@ test(27, 'Bulk: classification per file with the single-file rules; ZIP needs DO
     check($r['status'] === 500 && !str_starts_with($r['body'], 'PK') && str_contains($r['json']['error'] ?? '', 'integrity'), 'tampered file → clean 500, no ZIP bytes', $r['status']);
 });
 
+/* ══ 28. comments and @mentions (dms/lib/comments.php) ═══════════════════════════════════════════════════════ */
+$CD = $fx(upload('fin_con', $FIN_ROOT, "Comment-$RUN.pdf", pdf("comment $RUN")), 'commented doc')['document_id'];
+
+test(28, 'Comments: only people who can open the file read and write them; mentions only reach such people and notify them with a link; removal by the writer or the Dept Admin, kept and audited', function () use ($CD, $RUN, $AUD0) {
+    global $USERS, $ENV;
+    $name = static fn(string $k) => (string) q1('SELECT name FROM users WHERE id = ?', [$USERS[$k]]);
+    $notes = static fn(string $k, string $kind) => qall('SELECT message, document_id FROM dms_notifications WHERE user_id = ? AND kind = ? ORDER BY id', [$USERS[$k], $kind]);
+
+    $r = api('fin_view', 'comments', ['id' => $CD]);
+    check($r['status'] === 200 && ($r['json']['comments'] ?? null) === [], 'a viewer of the department reads the (empty) comments', $r['status']);
+    expect(api('hr_mem', 'comments', ['id' => $CD]), 404, 'another department: not found');
+    expect(post('hr_mem', 'comment_add', ['id' => $CD, 'body' => 'hi']), 404, 'another department cannot comment');
+
+    $pp = array_column(api('fin_view', 'comment_people', ['id' => $CD])['json']['people'] ?? [], 'id');
+    check(in_array($USERS['fin_da'], $pp, true) && in_array($USERS['fin_con2'], $pp, true) && !in_array($USERS['hr_mem'], $pp, true)
+        && !in_array($USERS['fin_view'], $pp, true) && !in_array($USERS['sa1'], $pp, true), 'people to mention: members who can open it, not oneself, not another department, not IT', $pp);
+
+    // fin_view mentions the Dept Admin (named in the text), HR (cannot open it) and fin_con2 (not named in the text)
+    $body = "Please check page 2, @{$name('fin_da')}.\r\n<b>not bold</b>\x07";
+    $r = post('fin_view', 'comment_add', ['id' => $CD, 'body' => $body, 'mentions' => [$USERS['fin_da'], $USERS['hr_mem'], (string) $USERS['fin_con2']]]);
+    expect($r, 200, 'comment added');
+    check(($r['json']['notified'] ?? 0) === 1 && ($r['json']['dropped'] ?? 0) === 2, 'one mention kept, two dropped', $r['json'] ?? null);
+    $m = $notes('fin_da', 'mention');
+    check(count($m) === 1 && $m[0]['document_id'] === $CD && str_contains($m[0]['message'], $name('fin_view') . ' mentioned you on "Comment-' . $RUN . '.pdf"'), 'the Dept Admin is notified with the file', $m);
+    check(!$notes('hr_mem', 'mention') && !$notes('fin_con2', 'mention'), 'nobody else is notified');
+    $o = $notes('fin_con', 'comment');
+    check(count($o) === 1 && $o[0]['document_id'] === $CD, 'the owner hears about the comment', $o);
+
+    $n = api('fin_da', 'notifications')['json']['notifications'][0] ?? [];
+    check(($n['document_id'] ?? '') === $CD && ($n['workspace_id'] ?? '') !== '' && ($n['folder_id'] ?? '') !== '', 'the notification list can open the file', $n);
+
+    // mentioning the owner: one mention, no second "comment" notification
+    expect(post('fin_da', 'comment_add', ['id' => $CD, 'body' => "Done. @{$name('fin_con')} please upload v2", 'mentions' => [$USERS['fin_con']]]), 200, 'Dept Admin mentions the owner');
+    check(count($notes('fin_con', 'mention')) === 1 && count($notes('fin_con', 'comment')) === 1, 'the owner gets the mention only');
+
+    $list = api('fin_con2', 'comments', ['id' => $CD])['json']['comments'] ?? [];
+    check(count($list) === 2 && $list[0]['body'] === "Please check page 2, @{$name('fin_da')}.\n<b>not bold</b>" && ($list[0]['mentions'][0]['id'] ?? 0) === $USERS['fin_da']
+        && $list[0]['can_delete'] === false && ($list[0]['version_no'] ?? 0) === 1, 'stored as plain text (line ends and control characters cleaned), with its mention and version', $list[0] ?? null);
+
+    expect(post('fin_view', 'comment_add', ['id' => $CD, 'body' => "  \n "]), 422, 'empty comment');
+    expect(post('fin_view', 'comment_add', ['id' => $CD, 'body' => str_repeat('x', 2001)]), 422, 'over 2,000 characters');
+    expect(post('fin_view', 'comment_add', ['id' => $CD, 'body' => 'x', 'mentions' => range(1, 11)]), 422, 'more than 10 mentions');
+    expect(post('fin_view', 'comment_add', ['id' => $CD, 'body' => 'x'], [], ['csrf' => 'none']), 403, 'without CSRF');
+    expect(api('fin_view', 'comment_add', ['id' => $CD, 'body' => 'x']), 405, 'over GET');
+
+    // removal
+    $c1 = $list[0]['id']; $c2 = $list[1]['id'];
+    expect(post('fin_con2', 'comment_delete', ['id' => $CD, 'comment_id' => $c1]), 403, 'someone else cannot remove it');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'comment_delete' AND result = 'denied' AND object_id = ?", [$AUD0, $CD]) === 1, 'the refusal is audited');
+    expect(post('fin_view', 'comment_delete', ['id' => $CD, 'comment_id' => $c1]), 200, 'the writer removes it');
+    expect(post('fin_view', 'comment_delete', ['id' => $CD, 'comment_id' => $c1]), 404, 'already removed');
+    expect(post('fin_da', 'comment_delete', ['id' => $CD, 'comment_id' => $c2]), 200, 'the Dept Admin removes their own');
+    $list = api('fin_con', 'comments', ['id' => $CD])['json']['comments'] ?? [];
+    check(count($list) === 2 && $list[0]['body'] === null && $list[0]['mentions'] === [] && ($list[0]['deleted']['by'] ?? '') === $name('fin_view'), 'shown as removed, text gone from the answer', $list[0] ?? null);
+    check(q1('SELECT body FROM dms_comments WHERE id = ?', [$c1]) !== null, 'the row is kept');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'comment' AND object_id = ?", [$AUD0, $CD]) === 2
+        && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'comment_delete' AND result = 'success' AND object_id = ?", [$AUD0, $CD]) === 2, 'comments and removals audited');
+    $c3 = post('fin_con', 'comment_add', ['id' => $CD, 'body' => 'third'])['json']['comment'] ?? 0;
+    expect(post('fin_da', 'comment_delete', ['id' => $CD, 'comment_id' => $c3]), 200, 'the Dept Admin removes another person\'s comment');
+    expect(post('fin_con', 'comment_delete', ['id' => $CD, 'comment_id' => 999999999]), 404, 'unknown comment');
+
+    // Restricted: the viewer reads comments only while they can read the file (watermarked pages)
+    expect(post('fin_da', 'update_meta', ['id' => $CD, 'classification' => 'restricted']), 200, 'made Restricted');
+    expect(api('fin_view', 'comments', ['id' => $CD]), 200, 'viewer with the watermarked view still reads comments');
+    $ENV['DMS_RESTRICTED_VIEW'] = 'false';
+    $r = api('fin_view', 'comments', ['id' => $CD]);
+    $r2 = post('fin_view', 'comment_add', ['id' => $CD, 'body' => 'x']);
+    $pp = array_column(api('fin_da', 'comment_people', ['id' => $CD])['json']['people'] ?? [], 'id');
+    unset($ENV['DMS_RESTRICTED_VIEW']);
+    check($r['status'] === 403 && $r2['status'] === 403, 'details only: no comments to read or write', [$r['status'], $r2['status']]);
+    check(!in_array($USERS['fin_view'], $pp, true) && !in_array($USERS['fin_con'], $pp, true), 'and such people cannot be mentioned', $pp);
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
