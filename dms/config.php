@@ -15,6 +15,16 @@ $cfg = [
     // In production this comes from the KMS/HSM; see docs/dms-design.md.
     'master_key_b64'   => $env('DMS_MASTER_KEY', ''),
     'key_file'         => $env('DMS_KEY_FILE', dirname(__DIR__, 2) . '/sjvn_dms_keys/master.key'),   // NOT inside storage_dir: back them up separately
+    // Key management (dms/lib/keys.php, docs/dms-design.md 6.14). key_active: the key that wraps new file keys
+    // (k1, k2, … local; v:<name> a HashiCorp Vault Transit key, which may sit on an HSM). Empty = keyring.json, then k1.
+    'key_active'       => $env('DMS_KEY_ACTIVE', ''),
+    'master_key_wrapped_file' => $env('DMS_MASTER_KEY_WRAPPED_FILE', ''),   // k1 kept wrapped by Vault instead of in the key file
+    'vault_addr'       => $env('DMS_VAULT_ADDR', ''),                      // https://vault.sjvn.local:8200
+    'vault_token'      => $env('DMS_VAULT_TOKEN', ''),
+    'vault_token_file' => $env('DMS_VAULT_TOKEN_FILE', ''),                // preferred: a file only the PHP user can read
+    'vault_mount'      => $env('DMS_VAULT_MOUNT', 'transit'),
+    'vault_namespace'  => $env('DMS_VAULT_NAMESPACE', ''),
+    'vault_ca_file'    => $env('DMS_VAULT_CA_FILE', ''),
 
     'max_upload_bytes' => (int) $env('DMS_MAX_UPLOAD_MB', 500) * 1024 * 1024,   // the browser sends anything larger than one chunk in chunks
     'max_folder_depth' => (int) $env('DMS_MAX_FOLDER_DEPTH', 8),

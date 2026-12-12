@@ -155,6 +155,7 @@
     'workspace:edit': ['Edit department', 'Change a department\'s storage quota, or archive it.'],
     roles: ['Roles and people', 'Who runs each project and department.'],
     org: ['Storage pool', 'The storage the whole organisation shares among its projects.'],
+    keys: ['Encryption keys', 'Which key protects the stored files, and whether it works.'],
     bg: ['Break-glass access', 'Emergency, time-limited read access for a Super Admin, approved by a second Super Admin.'],
     retention: ['Retention rules', 'How long each type of document must be kept, and legal holds.'],
     bulk: ['Bulk setup and imports', 'Many projects and departments from one CSV file, and the history of document imports.']
@@ -186,6 +187,7 @@
     if (view === 'bg') { prepBg(); loadBg(); }
     if (view === 'bulk') loadBulk();
     if (view === 'retention') loadRetention();
+    if (view === 'keys') loadKeys();
     show(view, view === 'project' || view === 'workspace' ? mode || 'create' : null, opts.keepFlash);
     focusHead();
   }
@@ -705,6 +707,43 @@
 
   /* ------------------------------------------------------------------ org pool (Super Admin) */
   const of = $('orgForm');
+  /* ------------------------------------------------------------------ encryption keys (read only) */
+  async function loadKeys() {
+    const sum = $('ky-summary'), use = $('ky-usage'), hist = $('ky-history');
+    if (!sum) return;
+    clear(sum).append(el('p', { class: 'dms-hint', text: 'Checking the key…' }));
+    let k;
+    try { k = await api('key_status'); } catch (e) { clear(sum).append(el('p', { class: 'dms-hint', text: e.message })); return; }
+    const where = k.active_kind === 'vault' ? 'Held in Vault' + (k.vault ? ' at ' + k.vault : '') + '. The key never leaves it.' : 'A local key in the key folder on this server.';
+    const master = { env: 'From the DMS_MASTER_KEY setting.', file: 'In the key file on this server.', vault: 'Kept wrapped by Vault; no plain copy on disk.', missing: 'Missing.' }[k.master];
+    clear(sum).append(el('dl', { class: 'kpis dms-kpis--3' },
+      el('div', { class: 'kpi' }, el('dt', { text: 'Active key' }), el('dd', null, el('code', { text: k.active }))),
+      el('div', { class: 'kpi' }, el('dt', { text: 'Where it is' }), el('dd', { class: 'dms-ky-small', text: where })),
+      el('div', { class: 'kpi' }, el('dt', { text: 'Check' }), el('dd', null, k.check === 'ok'
+        ? el('span', { class: 'dms-ky-chip dms-ky-chip--ok', text: 'Works' })
+        : el('span', { class: 'dms-ky-chip dms-ky-chip--err', text: 'Failed' })))),
+      el('p', { class: 'dms-hint' }, el('span', { text: 'Master key k1 (also keys the audit log and review seals):' }), ' ', el('span', { text: master })));
+    if (k.check !== 'ok') sum.append(el('p', { class: 'dms-ky-err', role: 'alert' }, el('span', { text: 'New uploads will fail until this is fixed:' }), ' ', el('span', { lang: 'en', 'data-no-i18n': '', text: k.check_error || '' })));
+    const lost = k.keys.filter(x => x.missing && x.versions + x.previews);
+    if (lost.length) sum.append(el('p', { class: 'dms-ky-err', role: 'alert', text: 'Some stored files are wrapped by a key that is not on this server and cannot be read. Restore the key folder from the key backup.' }));
+    clear(use).append(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl' },
+      el('caption', { class: 'sr-only', text: 'Files by key' }),
+      el('thead', null, el('tr', null, ['Key', 'Kind', 'File versions', 'Preview copies', ''].map(h => el('th', { scope: 'col', text: h })))),
+      el('tbody', null, k.keys.map(x => el('tr', null,
+        el('td', null, el('code', { text: x.id })),
+        el('td', { text: x.kind === 'vault' ? 'Vault' : 'Local' }),
+        el('td', { class: 'num', text: String(x.versions) }),
+        el('td', { class: 'num', text: String(x.previews) }),
+        el('td', null, x.missing ? el('span', { class: 'dms-ky-chip dms-ky-chip--err', text: 'Key missing' })
+          : x.active ? el('span', { class: 'dms-ky-chip dms-ky-chip--ok', text: 'Active' })
+          : x.versions + x.previews ? el('span', { class: 'dms-ky-chip', text: 'Keep until rewrapped' }) : el('span', { class: 'dms-ky-chip', text: 'No longer needed for files' }))))))));
+    clear(hist);
+    if (k.history.length) {
+      hist.append(el('h3', { class: 'dms-sub-h', text: 'Recent key changes' }),
+        el('ul', { class: 'dms-ky-steps' }, k.history.map(h => el('li', null, el('span', { 'lang': 'en', text: h.detail || h.action }), ' · ', el('time', { text: new Date(String(h.ts).replace(' ', 'T') + 'Z').toLocaleString('en-IN') })))));
+    }
+  }
+
   function prepOrg() {
     if (!of || !state.data || !state.data.org) return;
     resetErrors(of);

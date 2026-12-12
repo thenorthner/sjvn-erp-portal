@@ -715,7 +715,7 @@ test(14, 'Blobs are encrypted; a tampered blob fails closed', function () use ($
     check(str_starts_with($blob, 'DMS2'), 'blob has the chunked DMS2 envelope header');
     check((fileperms($path) & 0777) === 0600, 'blob is 0600', decoct(fileperms($path) & 0777));
     $wrapped = (string) q1('SELECT wrapped_dek FROM dms_versions WHERE storage_key = ?', [$key]);
-    check(strlen($wrapped) === 12 + 16 + 32, 'DEK stored wrapped (iv+tag+ct)', strlen($wrapped));
+    check(strlen($wrapped) === 8 + 12 + 16 + 32 && str_starts_with($wrapped, "DMSK\x01\x02k1"), 'DEK stored wrapped (key id header + iv+tag+ct)', strlen($wrapped));
     $ok = api('fin_con', 'download', ['id' => $id]);
     check($ok['status'] === 200 && $ok['body'] === $c, 'download decrypts (control)', $ok);
     $t = $blob;
@@ -1893,6 +1893,138 @@ test(33, 'Intake: Dept Admin sets up email and scanner; only a member who may up
     check(!array_filter($l['log'] ?? [], static fn($x) => isset($x['token'])) && !str_contains((string) json_encode($l['log'] ?? []), $S['token']), 'the log does not show tokens');
 });
 
+/* ══ 34. key management (dms/lib/keys.php, dms/cli/keys.php) ════════════════════════════════════════════════ */
+test(34, 'Keys: wrapped file keys name their key; a new local key and a Vault (HSM) key take over new files; rewrap moves old ones without touching the files; Vault down or wrong token fails closed with nothing left behind; key bound to its file; k1 kept wrapped by Vault still keys the audit chain; IT sees status', function () use ($RUN, $AUD0, $FIN_ROOT, $WS_FIN, $ROOT, $TMP) {
+    global $ENV;
+    $saved = $ENV;
+    // keys in a temp folder: the real key folder and the developer's files are never touched
+    $k1 = getenv('DMS_MASTER_KEY') ?: trim((string) @file_get_contents(dirname($ROOT) . '/sjvn_dms_keys/master.key'));
+    if ($k1 === '') { check(false, 'k1 readable for the test'); return; }
+    @mkdir("$TMP/keys", 0700, true);
+    @mkdir("$TMP/vault", 0700, true);
+    file_put_contents("$TMP/vault/token", "tok-$RUN");
+    $ENV['DMS_MASTER_KEY'] = $k1;
+    $ENV['DMS_KEY_FILE'] = "$TMP/keys/master.key";
+    $sock = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int) substr(strrchr(stream_socket_get_name($sock, false), ':'), 1);
+    fclose($sock);
+    $vault = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", "$ROOT/dms/tests/vault_mock.php"], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $vp, $ROOT, $ENV + ['MOCK_VAULT_DIR' => "$TMP/vault"]);
+    for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) usleep(100000);
+    $keys = static function (string ...$args) use ($ROOT, &$ENV): array {
+        $p = proc_open(array_merge([PHP_BINARY, "$ROOT/dms/cli/keys.php"], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV);
+        $out = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        return [proc_close($p), $out];
+    };
+    $kid = static fn(string $docId) => (string) q1("SELECT CASE WHEN LEFT(wrapped_dek,5) = CONCAT('DMSK', CHAR(1)) THEN CAST(SUBSTRING(wrapped_dek, 7, ORD(SUBSTRING(wrapped_dek, 6, 1))) AS CHAR) ELSE 'k1' END
+                                                    FROM dms_versions WHERE document_id = ? ORDER BY version_no DESC LIMIT 1", [$docId]);
+    $blobHash = static function (string $docId) use ($TMP): string {
+        $k = (string) q1('SELECT storage_key FROM dms_versions WHERE document_id = ? ORDER BY version_no DESC LIMIT 1', [$docId]);
+        return (string) @hash_file('sha256', "$TMP/storage/objects/" . substr($k, 0, 2) . '/' . substr($k, 2, 2) . "/$k");
+    };
+    $up = static fn(string $name, string $body) => upload('fin_con', $FIN_ROOT, $name, $body)['json']['document_id'] ?? '';
+    $reads = static fn(string $id, string $body) => ($r = api('fin_con', 'download', ['id' => $id]))['status'] === 200 && $r['body'] === $body;
+    $others = static fn() => (string) q1("SELECT SHA2(GROUP_CONCAT(HEX(wrapped_dek) ORDER BY id), 256) FROM dms_versions WHERE workspace_id <> ?", [$WS_FIN]);
+    $othersBefore = $others();
+    $objs = static fn() => count(glob("$TMP/storage/objects/*/*/*") ?: []);
+
+    try {
+        [$c, $o] = $keys('status');
+        check(str_contains($o, 'Active key (wraps new files): k1') && str_contains($o, 'the active key works'), 'status: k1 active and working', $o);
+        $A = $up("KeyA-$RUN.txt", "file A $RUN\n");
+        check($kid($A) === 'k1' && $reads($A, "file A $RUN\n"), 'a new file names k1');
+
+        [$c, $o] = $keys('new-local-key');
+        check($c === 0 && is_file("$TMP/keys/master-k2.key") && (fileperms("$TMP/keys/master-k2.key") & 0777) === 0600 && !is_file(dirname($ROOT) . '/sjvn_dms_keys/master-k2.key'), 'k2 made, 0600, only in the test key folder', $o);
+        $B = $up("KeyB-$RUN.txt", "file B $RUN\n");
+        check($kid($B) === 'k2' && $reads($B, "file B $RUN\n") && $reads($A, "file A $RUN\n"), 'new files use k2; k1 files still read');
+
+        $hA = $blobHash($A);
+        // the options must never be lost: a rewrap with no scope, or with an option it does not know, does nothing
+        [$c, $o] = $keys('rewrap');
+        [$c2, $o2] = $keys('rewrap', '--dryrun', "--workspace=$WS_FIN");
+        check($c === 2 && $c2 === 2 && str_contains($o, '--all') && $kid($A) === 'k1' && $others() === $othersBefore, 'rewrap without a scope or with an unknown option is refused and changes nothing', [$o, $o2]);
+        [$c, $o] = $keys('rewrap', '--dry-run', "--workspace=$WS_FIN");
+        check($c === 0 && $kid($A) === 'k1' && str_contains($o, 'Would move'), 'a dry run changes nothing', $o);
+        [$c, $o] = $keys('rewrap', "--workspace=$WS_FIN");
+        check($c === 0 && $kid($A) === 'k2' && $blobHash($A) === $hA && $reads($A, "file A $RUN\n"), 'rewrap moves A to k2 without rewriting the file', $o);
+        check(!q1("SELECT COUNT(*) FROM dms_versions WHERE workspace_id = ? AND LEFT(wrapped_dek, 8) <> CONCAT('DMSK', CHAR(1), CHAR(2), 'k2')", [$WS_FIN]), 'every Finance file is on k2');
+        check($others() === $othersBefore, 'files of other workspaces untouched');
+
+        // a lost key is reported, not hidden
+        rename("$TMP/keys/master-k2.key", "$TMP/keys/k2.away");
+        [$c, $o] = $keys('status');
+        $s0 = admin('sa1', 'key_status');
+        rename("$TMP/keys/k2.away", "$TMP/keys/master-k2.key");
+        $k2row = array_values(array_filter($s0['json']['keys'] ?? [], static fn($x) => $x['id'] === 'k2'))[0] ?? [];
+        check($c === 1 && str_contains($o, 'KEY MISSING') && !empty($k2row['missing']) && $reads($A, "file A $RUN\n"), 'a missing key: status exits 1 and IT sees it; restored, files read again', $o);
+
+        // Vault Transit (stand-in) as the KMS/HSM
+        $ENV['DMS_VAULT_ADDR'] = "http://127.0.0.1:$port";
+        $ENV['DMS_VAULT_TOKEN'] = "wrong-$RUN";
+        [$c, $o] = $keys('use', '--key=v:sjvn-dms');
+        check($c === 1 && str_contains($o, 'permission denied') && json_decode((string) file_get_contents("$TMP/keys/keyring.json"), true)['active'] === 'k2', 'a wrong token: refused, k2 stays active', $o);
+        $ENV['DMS_VAULT_TOKEN'] = "tok-$RUN";
+        [$c, $o] = $keys('use', '--key=v:sjvn-dms');
+        check($c === 0, 'Vault key made active', $o);
+        $C = $up("KeyC-$RUN.txt", "file C $RUN\n");
+        $w = (string) q1('SELECT wrapped_dek FROM dms_versions WHERE document_id = ?', [$C]);
+        check($kid($C) === 'v:sjvn-dms' && str_contains($w, 'vault:v1:') && $reads($C, "file C $RUN\n"), 'a new file is wrapped by Vault and reads back');
+
+        // Vault down: uploads fail closed, nothing left behind; reads fail closed
+        touch("$TMP/vault/down");
+        $n0 = $objs();
+        $r = upload('fin_con', $FIN_ROOT, "KeyD-$RUN.txt", "file D\n");
+        $cDown = api('fin_con', 'download', ['id' => $C]);
+        unlink("$TMP/vault/down");
+        check($r['status'] >= 500 && !q1('SELECT COUNT(*) FROM dms_documents WHERE name = ?', ["KeyD-$RUN.txt"]) && $objs() === $n0, 'Vault down: the upload fails and leaves no file or row', $r['status']);
+        check($cDown['status'] >= 500 && !str_contains($cDown['body'], "file C $RUN"), 'Vault down: a download fails closed', $cDown['status']);
+
+        // a wrapped key only opens its own file
+        $vb = (string) q1('SELECT id FROM dms_versions WHERE document_id = ?', [$B]);
+        $wb = (string) q1('SELECT wrapped_dek FROM dms_versions WHERE id = ?', [$vb]);
+        q('UPDATE dms_versions SET wrapped_dek = ? WHERE id = ?', [$w, $vb]);
+        $bad = api('fin_con', 'download', ['id' => $B]);
+        q('UPDATE dms_versions SET wrapped_dek = ? WHERE id = ?', [$wb, $vb]);
+        check($bad['status'] >= 500 && $reads($B, "file B $RUN\n"), "C's wrapped key does not open B");
+
+        [$c, $o] = $keys('rewrap', "--workspace=$WS_FIN");
+        check($c === 0 && $kid($A) === 'v:sjvn-dms' && $kid($B) === 'v:sjvn-dms' && $reads($A, "file A $RUN\n") && $reads($B, "file B $RUN\n"), 'rewrap moves k2 files to Vault', $o);
+        check($others() === $othersBefore, 'other workspaces still untouched');
+
+        // Vault rotates its key: new files on v2, old ones still read
+        $ch = curl_init("http://127.0.0.1:$port/v1/transit/rotate/sjvn-dms");
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => '{}', CURLOPT_HTTPHEADER => ["X-Vault-Token: tok-$RUN"], CURLOPT_RETURNTRANSFER => true]);
+        curl_exec($ch);
+        curl_close($ch);
+        $E = $up("KeyE-$RUN.txt", "file E $RUN\n");
+        check(str_contains((string) q1('SELECT wrapped_dek FROM dms_versions WHERE document_id = ?', [$E]), 'vault:v2:') && $reads($C, "file C $RUN\n") && $reads($E, "file E $RUN\n"), 'after a Vault rotation: new files on v2, old ones read');
+
+        // k1 kept wrapped by Vault: no plain master key, and the audit chain still verifies with it
+        [$c, $o] = $keys('protect-master', '--key=v:sjvn-dms', "--out=$TMP/keys/master.wrapped");
+        check($c === 0 && (fileperms("$TMP/keys/master.wrapped") & 0777) === 0600 && !str_contains((string) file_get_contents("$TMP/keys/master.wrapped"), $k1), 'k1 written wrapped by Vault, 0600, not in plain', $o);
+        $env2 = ['DMS_MASTER_KEY' => '', 'DMS_MASTER_KEY_WRAPPED_FILE' => "$TMP/keys/master.wrapped"] + $ENV;
+        $p = proc_open([PHP_BINARY, "$ROOT/dms/cli/verify_audit.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $env2);
+        $vo = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        check(proc_close($p) === 0, 'the audit chain verifies with k1 from Vault', $vo);
+        $ENV = $env2;
+        check($reads($A, "file A $RUN\n"), 'files read with k1 coming from Vault');
+
+        // IT's view
+        $s = admin('sa1', 'key_status');
+        check($s['status'] === 200 && ($s['json']['active'] ?? '') === 'v:sjvn-dms' && ($s['json']['check'] ?? '') === 'ok' && ($s['json']['master'] ?? '') === 'vault', 'IT sees the active key, a passing check and k1 in Vault', $s['json'] ?? $s['status']);
+        check(!str_contains($s['body'], $k1) && !str_contains($s['body'], "tok-$RUN"), 'no key or token in the status');
+        expect(admin('fin_da', 'key_status'), 404, 'a Dept Admin cannot see key status');
+        foreach (['key_new', 'key_use', 'key_rewrap', 'key_protect_master', 'key_status'] as $a) {
+            check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = ? AND result = 'success'", [$AUD0, $a]) >= 1, "$a audited");
+        }
+        check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'key_use' AND result = 'error'", [$AUD0]) >= 1, 'the refused key change is audited');
+    } finally {
+        proc_terminate($vault);
+        proc_close($vault);
+        $ENV = $saved;
+    }
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
@@ -1901,7 +2033,7 @@ printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", coun
        $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
 if ($failed) echo 'FAILED: ' . implode(', ', array_map(static fn($r) => $r['n'], $failed)) . "\n";
 if (is_file("$TMP/php-errors.log") && filesize("$TMP/php-errors.log") > 0) {
-    echo "\nServer-side error log (unique messages; the tampered-blob tests (14, 27, 31) are expected to log 'integrity check failed'):\n";
+    echo "\nServer-side error log (unique messages; the tampered-blob tests (14, 27, 31) and the key tests (34: Vault sealed, a swapped key) are expected to log 'integrity check failed'):\n";
     $seen = [];
     foreach (file("$TMP/php-errors.log") as $l) {
         $m = trim(preg_replace('/^\[[^\]]+\]\s*/', '', $l));

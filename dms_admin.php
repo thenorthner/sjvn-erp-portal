@@ -58,6 +58,7 @@ include 'partials/icons.php';
     <?php if ($isSuper): ?>
     <button class="app-nav" type="button" data-view="org"><?= icon('gauge') ?>Storage pool</button>
     <button class="app-nav" type="button" data-view="bg"><?= icon('key-round') ?>Break-glass access</button>
+    <button class="app-nav" type="button" data-view="keys"><?= icon('shield') ?>Encryption keys</button>
     <?php endif; ?>
     <?php endif; ?>
     <?php if ($hasDms): ?><a class="app-nav" href="dms.php"><?= icon('folder-open') ?>Documents</a><?php endif; ?>
@@ -353,6 +354,29 @@ include 'partials/icons.php';
             </div>
             <p class="form__status" data-form-status></p>
           </form>
+        </section>
+      </div>
+
+      <!-- encryption keys (dms/lib/keys.php): read only; changes are made on the server with php dms/cli/keys.php -->
+      <div class="app-view app-view--stack" data-view="keys" hidden>
+        <section class="panel-box" aria-labelledby="ky-h">
+          <h2 id="ky-h">Key that protects new files</h2>
+          <div id="ky-summary" aria-live="polite"></div>
+        </section>
+        <section class="panel-box" aria-labelledby="ky-use-h">
+          <h2 id="ky-use-h">Files by key</h2>
+          <p class="dms-hint">Each file has its own key. That key is stored wrapped by one of these. Until every file is on the active key, the older keys must be kept.</p>
+          <div id="ky-usage"></div>
+        </section>
+        <section class="panel-box" aria-labelledby="ky-how-h">
+          <h2 id="ky-how-h">Changing keys</h2>
+          <p class="dms-hint">Keys are changed on the server by IT, not from this page, so that nobody can change them through a browser session:</p>
+          <ul class="dms-ky-steps">
+            <li><code>php dms/cli/keys.php new-local-key</code> <span>makes a new local key and uses it for new files.</span></li>
+            <li><code>php dms/cli/keys.php use --key=v:sjvn-dms</code> <span>uses a key held in Vault (which can sit on an HSM).</span></li>
+            <li><code>php dms/cli/keys.php rewrap --all</code> <span>moves older files to the active key. The files themselves are not rewritten. Back up the key folder first.</span></li>
+          </ul>
+          <div id="ky-history"></div>
         </section>
       </div>
 

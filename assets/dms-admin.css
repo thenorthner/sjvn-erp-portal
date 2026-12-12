@@ -84,3 +84,12 @@
   .page-dms-admin .dms-bar { box-shadow: inset 0 0 0 1px #000; }
   .page-dms-admin .dms-actions, .page-dms-admin .row-actions, .page-dms-admin .dms-revoke { display: none !important; }
 }
+
+/* encryption keys (read only) */
+.dms-ui .dms-ky-steps { margin: 8px 0; padding-left: 20px; display: grid; gap: 6px; }
+.dms-ui .dms-ky-steps code, .dms-ui #ky-summary code, .dms-ui #ky-usage code { font: 500 13px/20px var(--d-mono); background: var(--d-sunk); border: 1px solid var(--d-line); border-radius: 6px; padding: 1px 6px; }
+.dms-ui .dms-ky-small { font: 400 14px/20px var(--d-sans) !important; }
+.dms-ui .dms-ky-err { margin: 8px 0; padding: 10px 12px; border-radius: var(--d-r-ctl); background: var(--d-err-soft); color: var(--d-err); font-weight: 600; }
+.dms-ui .dms-ky-chip { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 10px; font: 500 12px/20px var(--d-sans); color: var(--d-ink-2); background: var(--d-sunk); box-shadow: inset 0 0 0 1px var(--d-line-2); }
+.dms-ui .dms-ky-chip--ok { color: var(--d-ok); background: var(--d-ok-soft); box-shadow: inset 0 0 0 1px rgb(44 106 76 / .2); }
+.dms-ui .dms-ky-chip--err { color: var(--d-err); background: var(--d-err-soft); box-shadow: inset 0 0 0 1px rgb(163 48 43 / .2); }

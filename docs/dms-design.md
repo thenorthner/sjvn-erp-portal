@@ -38,6 +38,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/020_dms_shares.sql`, `dms/lib/shares.php` | Sharing one file with a named employee outside the department, for a fixed time (section 6.10); `dms_doc_perms` asks `dms_share_bits` only when the person has no workspace rights |
 | `dms/lib/compare.php` | Comparing the text of two versions, line by line with word marks (section 6.11); no table: nothing is stored |
 | `dms/lib/reports.php` | The Reports view: a department's figures for its Dept Admin (section 6.12); no table: counted afresh from existing tables |
+| `sql/022_dms_keys.sql`, `dms/lib/keys.php`, `dms/cli/keys.php` | Encryption keys (section 6.14): key ids in wrapped file keys, local keys and Vault Transit / HSM keys, rotation by rewrap, and the read-only key status for IT |
 | `sql/021_dms_intake.sql`, `dms/lib/intake.php`, `dms/cli/intake.php` | Files that arrive by email or from a network scanner (section 6.13): intake channels, the intake log, the MIME reader and the cron job that stores what arrived |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
@@ -59,7 +60,7 @@ Source files referred to (paths are relative to the project root):
 | D6 | **Upload limit 50 MB** (env `DMS_MAX_UPLOAD_MB`) and an **allowlist** of types: pdf, docx, xlsx, pptx, dwg, jpg, jpeg, png, txt, csv. Macro-enabled Office files, ActiveX, embedded OLE packages / programs and external template / OLE / frame links are refused. | `dms/config.php` `allowed_types`; `dms_validate_upload`, `dms_check_ooxml` |
 | D7 | **Quota counts every version and everything in the recycle bin** until it is purged. Hierarchy: org pool (default 1 TiB) > project > workspace. | `dms_quota_*` in `dms/lib/quota.php`; `used_bytes` is only reduced by `dms_purge_document` |
 | D8 | **Antivirus (ClamAV) is required in production.** With `av_required = true` a file that could not be scanned stays in status `scanning` and can never be previewed or downloaded until `dms/cli/rescan.php` clears it. | `dms_av_scan`; upload action; `rescan.php`; `dms_doc_perms` removes PREVIEW/DOWNLOAD unless status is `available` |
-| D9 | **Encryption at rest:** AES-256-GCM, random per-file key (DEK), file encrypted in 1 MiB authenticated chunks (DMS2 format, 7.1); the DEK is wrapped by a master key (KEK) with the blob's storage key as associated data. The KEK comes from env `DMS_MASTER_KEY` or a key file **outside the storage directory** (default `../sjvn_dms_keys/master.key`), never from code or the database. In production the KEK moves to a KMS/HSM. | `dms/lib/storage.php`, `dms/config.php` |
+| D9 | **Encryption at rest:** AES-256-GCM, random per-file key (DEK), file encrypted in 1 MiB authenticated chunks (DMS2 format, 7.1); the DEK is wrapped by a master key (KEK) with the blob's storage key as associated data. The KEK comes from env `DMS_MASTER_KEY` or a key file **outside the storage directory** (default `../sjvn_dms_keys/master.key`), never from code or the database. Each wrapped DEK names its KEK, which can be a newer local key or a key in Vault Transit / an HSM (6.14). | `dms/lib/storage.php`, `dms/lib/keys.php`, `dms/config.php` |
 | D10 | **Anything unauthorised returns 404**, the same answer as "does not exist", so ids cannot be probed. The refusal is written to the audit log. A `403` is used only where the caller can already see the object and the refusal is a business rule (for example "you can rename only folders you created", "you cannot give yourself access"). | `dms_not_found`, `dms_deny` |
 | D11 | **Restricted documents are metadata-only** for everyone except the workspace's Dept Admin: they can be listed, found in search and their details read, but **not previewed and not downloaded**. A browser "preview" delivers the full original file to the browser (which can save or print it), so "view but not download" cannot be honoured honestly with an inline preview. The Phase 2 answer is a server-rendered, watermarked page-image viewer. | `dms_doc_perms` |
 | D12 | **Audit log is append-only and HMAC-chained** (HMAC-SHA256 keyed from the master key). Database triggers refuse UPDATE and DELETE on `dms_audit_log`. The chain head is printed and sent to syslog by `dms/cli/verify_audit.php` so it can be anchored outside the database. | `dms_setup.sql`, `dms/lib/audit.php`, `dms/cli/verify_audit.php` |
@@ -634,6 +635,19 @@ The Dept Admin has "Email and scanner" in the side menu. It sets up ways for fil
 - **For IT:** the mail server delivers mail for `dms+*@sjvn.nic.in` (or `DMS_INTAKE_ADDRESS`) into the Maildir `<intake_dir>/mail/new`. Each scanner's drop folder is shared to that scanner alone (SMB or FTP, write only). `intake_dir` defaults to `<storage_dir>/intake`, outside the web root.
 ---
 
+### 6.14 Encryption keys (KMS / HSM)
+
+Every file version and preview copy has its own random AES-256 key (DEK). The DEK is stored only wrapped by a key-encryption key (KEK). `dms/lib/keys.php` decides which KEK wraps new DEKs and reads which one wrapped an old one.
+
+- **Key id in every wrapped key:** `"DMSK" | 0x01 | id length | id | wrapped DEK`. Rows from before this (60 bytes, no header) are `k1`. The AAD is `dek:<storage key>|<key id>`, so a wrapped key opens only its own file, and only with the key it names. `sql/022_dms_keys.sql` widens `wrapped_dek` to 512 bytes for the header and Vault's ciphertext.
+- **Local keys:** `k1` is the existing master key (`DMS_MASTER_KEY` or the key file). `k2`, `k3`, … are `master-kN.key` (base64, 0600) in the same key folder, made by `new-local-key`.
+- **Vault Transit / HSM:** a key id `v:<name>` sends the DEK to HashiCorp Vault's Transit engine (`DMS_VAULT_ADDR`, `DMS_VAULT_TOKEN_FILE`, `DMS_VAULT_MOUNT`, `DMS_VAULT_NAMESPACE`, `DMS_VAULT_CA_FILE`) with the AAD as `associated_data`. The KEK never leaves Vault, which can keep it on an HSM (Vault Enterprise managed keys / seal). Only `https://`, except a Vault agent on this machine. Vault's own key versions (`vault:v2:`) are handled by Vault: rotating there needs nothing here, and old files still read.
+- **Active key:** `DMS_KEY_ACTIVE` if set, else `keyring.json` in the key folder, else `k1`. A key is made active only after a wrap-and-unwrap check passes.
+- **Fails closed:** the DEK is wrapped before the encrypted file is given its final name, so if Vault is down or refuses, the upload fails and leaves no file and no row. Reads of Vault-wrapped files fail with a server error; nothing falls back to another key.
+- **Rotation:** `new-local-key` (or `use --key=v:<name>`), then `rewrap --all` (or `--workspace=UUID`), in batches with `--limit`. Only the wrapped DEKs change, by a conditional update (`WHERE wrapped_dek = <old>`), so a file changed meanwhile is left for the next run; the encrypted files are not rewritten. A rewrap with no scope, or with an option the command does not know, is refused. **Back up the key folder before every rewrap**: a DEK moved to a key that is then lost cannot be recovered. An old key may be retired only when `status` shows 0 files on it and a full backup cycle has passed.
+- **k1 stays the HMAC root:** the audit chain and the review seals are keyed from `k1` and do not change with rotation (11.4). With `protect-master`, `k1` is kept wrapped by Vault (`DMS_MASTER_KEY_WRAPPED_FILE`) and no plain copy needs to stay on disk; keep an offline copy in the safe (11.2).
+- **Separation of duties:** keys are changed only with `php dms/cli/keys.php` on the server. The DMS administration page shows the Super Admin a read-only view (**Encryption keys**): the active key, where it is held, a live check, and how many files each key wraps. Changes are audited `key_new`, `key_use`, `key_rewrap`, `key_protect_master`; viewing is audited `key_status`.
+
 ## 7. Upload pipeline
 
 ```mermaid
@@ -747,7 +761,7 @@ Residual risks summary for sign-off:
 | R1 | No watermark; Confidential previews/downloads and the Dept Admin's Restricted copy leave the system unmarked | Phase 2: watermark, server-rendered page images |
 | R2 | Collusion between independent people (two Super Admins, or a Super Admin and a Project Admin); lineage depends on `created_by` / `role_changed_by` (`NULL` for older accounts, editable by a DBA); project flag is one-person. Side effect of the lineage rule: a single-root-admin deployment cannot appoint Project Admins or auditors or approve break-glass until an independent Super Admin exists (11.1) | Phase 2: accounts only from HRMS, two-person approval of the flag; review `user_create` + `role_grant` pairs weekly; go-live check in 11.1 |
 | R3 | Audit chain anchoring needs `verify_audit.php` scheduled and the syslog line shipped off-box and compared; triggers can be dropped by a DBA | Schedule it; forward syslog to SIEM; alert on head mismatch |
-| R4 | Master key is a file on the application server until KMS/HSM; key holder + DB write can forge content and audit | KMS/HSM [Phase 2] |
+| R4 | Master key is a file on the application server unless file keys are wrapped by Vault / HSM and k1 is kept wrapped (6.14); key holder + DB write can forge content and audit | Vault Transit / HSM (6.14); audit key id [Phase 2] |
 | R5 | `db.php` uses MariaDB `root` with an **empty password** | Create a least-privilege DB user (T5) and read credentials from the environment **before go-live** |
 | R5b | `php -S` used in development | Production on Apache/Nginx + PHP-FPM with TLS only |
 | R6 | Audit `detail` contains file names and search terms, visible to Auditors | Accept or redact [decision] |
@@ -897,6 +911,7 @@ Built (CLI only, each refuses a web request and takes a `GET_LOCK` so only one c
 | Audit verify + anchor | `php dms/cli/verify_audit.php --quiet` | Daily (or hourly) | Recomputes the chain; on success writes `audit head rows=<n> hash=<h>` to syslog; on a break prints the row id to stderr, exit 1 (cron mails on failure) |
 | HR/ERP sync | `php dms/cli/erp_sync.php [--dry-run] <hr_export.csv>` | Nightly | **Stub** reading a CSV (`employee_id,status,department,project_code`). Leavers: all DMS roles, user ACLs and locks removed (`erp_separation`). Movers: workspace roles that no longer match removed (`erp_transfer`); new access never granted automatically, Dept Admins of the new workspace notified |
 | Email and scanner intake | `php dms/cli/intake.php [--quiet]` | Every minute | Reads the intake Maildir and the active scanners' drop folders and stores what arrived through `dms_ingest()` (6.13). Exit 2 if another run is still working |
+| Key check | `php dms/cli/keys.php status` | Daily | Shows the active key and how many files each key wraps, and wraps and unwraps a test key with the active key. Exit 1 if the active key does not work (cron mails on failure), so a Vault outage is seen before uploads fail (6.14) |
 | Expiry reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]` | Daily (06:30 IST) | Notifies owners and Dept Admins at 30 days, 7 days and on expiry of contracts, bank guarantees and certificates, once per step per date (6.4) |
 | ClamAV signatures | `freshclam` | Hourly | — |
 
@@ -921,9 +936,9 @@ Not built yet [Phase 2]:
 
 ### 11.4 Key rotation plan
 
-Today `dms_versions.wrapped_dek` has no key-version column, and the audit HMAC key is derived from the same master key, so only one master key can be active.
-1. [Phase 2] Add `kek_id` to `dms_versions` and a key id to audit rows (`alg = 3`, key id in the row); `dms_kek()` returns the key by id; new writes use the newest id. **Do not rotate before this**: a new master key would make every existing `alg = 2` audit row fail verification.
-2. Rotation = re-wrap every DEK with the new master key (small, fast: blobs are not touched; the AAD stays the storage key), in batches, then retire the old key after the next full backup cycle. Keep retired keys (escrowed) for verifying old audit rows.
+Each wrapped DEK names its key (6.14), so file keys can rotate; the audit HMAC key stays `k1`.
+1. File keys: `php dms/cli/keys.php new-local-key` (or `use --key=v:<name>`), back up the key folder, then `rewrap --all` until `status` shows 0 on the old key; retire it after the next full backup cycle. Blobs are not touched.
+2. [Phase 2] The audit HMAC key: a key id in audit rows (`alg = 3`). Until then `k1` must not be replaced (a new `k1` would make every `alg = 2` audit row fail verification); it can be moved into Vault with `protect-master`.
 3. Compromise of one file key: re-encrypt that version (as `restore_version` does, with `dms_copy_version_blob`) and purge the old one.
 4. Rotate yearly and on custodian change or suspected compromise. Move to KMS/HSM wrap/unwrap calls so the master key never sits in PHP memory or on disk.
 

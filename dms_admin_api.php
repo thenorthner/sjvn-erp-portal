@@ -10,7 +10,7 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const ADM_GET  = ['overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles', 'import_runs', 'retention_rules'];
+const ADM_GET  = ['key_status', 'overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles', 'import_runs', 'retention_rules'];
 const ADM_POST = ['create_project', 'update_project', 'create_workspace', 'update_workspace', 'assign_role', 'revoke_role',
                   'set_org_quota', 'bg_request', 'bg_decide', 'bg_end', 'csv_setup', 'retention_set', 'retention_remove'];
 
@@ -148,6 +148,23 @@ try {
         if (!$r['ok']) dms_json(['error' => $r['error']], 422);
         if (!$dry) dms_audit('csv_setup', null, null, null, 'success', "projects {$r['counts']['projects']}, departments {$r['counts']['created']}, refused {$r['counts']['refused']}");
         dms_json(['ok' => true, 'dry' => $dry, 'rows' => $r['rows'], 'counts' => $r['counts']]);
+    }
+
+    /* ── encryption keys (dms/lib/keys.php): read only here; changes are made with php dms/cli/keys.php ── */
+    case 'key_status': {
+        $requireSuper();
+        $active = dms_key_active();
+        $err = dms_key_check();
+        $last = $conn->query("SELECT action, ts, detail, result FROM dms_audit_log WHERE action IN ('key_new','key_use','key_rewrap','key_protect_master') ORDER BY id DESC LIMIT 5")->fetch_all(MYSQLI_ASSOC);
+        $usage = [];
+        foreach (dms_key_usage() as $id => $n) $usage[] = ['id' => $id, 'kind' => str_starts_with($id, 'v:') ? 'vault' : 'local', 'versions' => $n['versions'], 'previews' => $n['previews'], 'active' => $id === $active, 'missing' => dms_key_present($id) === false];
+        if (!array_filter($usage, static fn($x) => $x['active'])) $usage[] = ['id' => $active, 'kind' => str_starts_with($active, 'v:') ? 'vault' : 'local', 'versions' => 0, 'previews' => 0, 'active' => true, 'missing' => dms_key_present($active) === false];
+        dms_audit('key_status', 'key', $active, null, $err === null ? 'success' : 'error', $err === null ? 'check passed' : 'check failed: ' . mb_substr($err, 0, 200));
+        dms_json(['active' => $active, 'active_kind' => str_starts_with($active, 'v:') ? 'vault' : 'local', 'check' => $err === null ? 'ok' : 'failed',
+                  'check_error' => $err === null ? null : mb_substr($err, 0, 200),
+                  'master' => ($DMS_CFG['master_key_b64'] ?? '') !== '' ? 'env' : (is_file($DMS_CFG['key_file']) ? 'file' : (($DMS_CFG['master_key_wrapped_file'] ?? '') !== '' ? 'vault' : 'missing')),
+                  'vault' => ($DMS_CFG['vault_addr'] ?? '') !== '' ? (string) parse_url($DMS_CFG['vault_addr'], PHP_URL_HOST) : null,
+                  'keys' => $usage, 'history' => $last]);
     }
 
     case 'retention_rules': {

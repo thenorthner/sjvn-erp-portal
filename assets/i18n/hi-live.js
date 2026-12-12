@@ -23,6 +23,8 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* encryption keys (dms/lib/keys.php) */
+    'Files by key': 'कुंजी के अनुसार फ़ाइलें', 'Key missing': 'कुंजी उपलब्ध नहीं', 'Master key k1 (also keys the audit log and review seals):': 'मास्टर कुंजी k1 (ऑडिट लॉग और समीक्षा मुहरों की भी कुंजी):', 'New uploads will fail until this is fixed:': 'जब तक यह ठीक नहीं होता, नए अपलोड विफल होंगे:', 'From the DMS_MASTER_KEY setting.': 'DMS_MASTER_KEY सेटिंग से।', 'In the key file on this server.': 'इस सर्वर की कुंजी फ़ाइल में।', 'Kept wrapped by Vault; no plain copy on disk.': 'Vault द्वारा लिपटी हुई रखी गई; डिस्क पर कोई सादी प्रति नहीं।', 'Missing.': 'उपलब्ध नहीं।', 'Some stored files are wrapped by a key that is not on this server and cannot be read. Restore the key folder from the key backup.': 'कुछ संग्रहीत फ़ाइलें ऐसी कुंजी से लिपटी हैं जो इस सर्वर पर नहीं है, इसलिए वे पढ़ी नहीं जा सकतीं। कुंजी फ़ोल्डर को कुंजी बैकअप से वापस लाएँ।', 'Encryption keys': 'एन्क्रिप्शन कुंजियाँ', 'Which key protects the stored files, and whether it works.': 'कौन सी कुंजी संग्रहीत फ़ाइलों की सुरक्षा करती है, और क्या वह काम करती है।', 'Checking the key…': 'कुंजी जाँची जा रही है…', 'Active key': 'सक्रिय कुंजी', 'Where it is': 'कहाँ है', 'Check': 'जाँच', 'Works': 'काम करती है', 'Failed': 'विफल', 'A local key in the key folder on this server.': 'इस सर्वर के कुंजी फ़ोल्डर में स्थानीय कुंजी।', 'Held in Vault. The key never leaves it.': 'Vault में रखी गई। कुंजी कभी उससे बाहर नहीं जाती।', 'Key': 'कुंजी', 'Kind': 'प्रकार', 'File versions': 'फ़ाइल संस्करण', 'Preview copies': 'पूर्वावलोकन प्रतियाँ', 'Local': 'स्थानीय', 'Vault': 'Vault', 'Keep until rewrapped': 'दोबारा लपेटे जाने तक रखें', 'No longer needed for files': 'अब फ़ाइलों के लिए आवश्यक नहीं', 'Recent key changes': 'हाल के कुंजी बदलाव',
     /* email and scanner intake (dms/lib/intake.php) */
     'Email and scanner': 'ईमेल और स्कैनर', 'No email address or scanner yet.': 'अभी कोई ईमेल पता या स्कैनर नहीं।', 'Nothing received yet.': 'अभी कुछ प्राप्त नहीं हुआ।',
     'By': 'किससे', 'Result': 'परिणाम', 'Copy': 'कॉपी करें', 'Address copied.': 'पता कॉपी हो गया।',
@@ -737,6 +739,8 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* keys */
+    [/^Held in Vault at (.+)\. The key never leaves it\.$/, 'Vault ($1) में रखी गई। कुंजी कभी उससे बाहर नहीं जाती।'],
     /* intake */
     [/^Ways for files to arrive in (.+) without uploading them one by one\.$/, '$1 में फ़ाइलें एक-एक करके अपलोड किए बिना लाने के तरीके।'],
     [/^Turn on (.+)\?$/, '$1 चालू करें?'],

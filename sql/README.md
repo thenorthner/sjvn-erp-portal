@@ -30,6 +30,7 @@ for f in sql/0[0-9][0-9]_*.sql; do [ "$f" = sql/001_setup.sql ] || mysql -uroot 
 | `019_dms_links.sql` | DMS related files: links between documents (see `docs/dms-design.md` 6.9) | new |
 | `020_dms_shares.sql` | DMS sharing of one file with a named employee outside the department (see `docs/dms-design.md` 6.10) | new |
 | `021_dms_intake.sql` | DMS email and scanner intake: intake channels and the intake log (see `docs/dms-design.md` 6.13) | new |
+| `022_dms_keys.sql` | DMS encryption keys: `wrapped_dek` widened to 512 bytes for the key id header and Vault ciphertext (see `docs/dms-design.md` 6.14) | changes |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 
