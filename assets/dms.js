@@ -978,6 +978,10 @@
 
     // versions
     var vs = el('section', { class: 'dms-doc-sec', 'aria-labelledby': 'dms-ver-h' }, el('h3', { id: 'dms-ver-h', class: 'dms-sub-h', text: 'Versions' }));
+    var cmpOk = versions.filter(function (v) { return v.scan_status === 'clean' || v.scan_status === 'not_scanned'; });
+    if (cmpOk.length >= 2 && has(p, 'PREVIEW') && COMPARE_EXT.indexOf(ext(doc.name)) !== -1) {
+      vs.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-cmp-open', text: 'Compare versions', onclick: function () { compareDialog(doc, cmpOk); } }));
+    }
     var tbl = el('table', { class: 'tbl dms-tbl dms-tbl--compact' },
       el('caption', { class: 'sr-only', text: 'Versions of ' + doc.name + ', newest first' }),
       el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Version' }), el('th', { scope: 'col', text: 'Uploaded' }),
@@ -1815,6 +1819,75 @@
       }).catch(function (ex) { if (!(ex && ex.sessionEnded)) status.textContent = ex.message; });
     });
     body.appendChild(form);
+  }
+
+  /* ── comparing two versions (dms/lib/compare.php) ───────────────── */
+  var COMPARE_EXT = ['pdf', 'docx', 'xlsx', 'pptx', 'txt', 'csv'];
+  function compareDialog(doc, versions) {   // versions: newest first
+    var d = $('dms-cmp-d'), from = clear($('dms-cmp-from')), to = clear($('dms-cmp-to')), out = clear($('dms-cmp-out'));
+    $('dms-cmp-h').textContent = 'Compare versions of ' + doc.name;
+    versions.forEach(function (v) {
+      var t = 'v' + v.version_no + ' · ' + when(v.created_at) + (v.uploaded_by ? ' · ' + v.uploaded_by : '');
+      from.appendChild(el('option', { value: v.id, text: t }));
+      to.appendChild(el('option', { value: v.id, text: t }));
+    });
+    to.value = versions[0].id;
+    from.value = versions[1].id;
+    $('dms-cmp-form').onsubmit = function (e) {
+      e.preventDefault();
+      if (from.value === to.value) { clear(out).appendChild(el('p', { class: 'flash flash--err', text: 'Choose two different versions.' })); return; }
+      var ok = $('dms-cmp-ok');
+      ok.disabled = true;
+      clear(out).appendChild(el('p', { class: 'form__note', text: 'Comparing…' }));
+      api('compare', { id: doc.id, from: from.value, to: to.value }).then(function (r) { renderCompare(out, r); })
+        .catch(function (ex) { if (ex && ex.sessionEnded) return; clear(out).appendChild(el('p', { class: 'flash flash--err', text: ex.message })); })
+        .then(function () { ok.disabled = false; });
+    };
+    openDialog(d);
+    $('dms-cmp-form').requestSubmit();
+  }
+  function wordsEl(words) {
+    var span = el('span');
+    words.forEach(function (w) { span.appendChild(w[1] ? el('mark', { class: 'dms-diff__chg', text: w[0] }) : document.createTextNode(w[0])); });
+    return span;
+  }
+  function renderCompare(out, r) {
+    clear(out);
+    var res = r.result, a = 'v' + r.from.version_no, b = 'v' + r.to.version_no;
+    var head = el('p', { class: 'dms-cmp-sum' });
+    if (r.identical) head.textContent = a + ' and ' + b + ' are the same file, byte for byte.';
+    else if (res === null) head.textContent = a + ' and ' + b + ' are too different to show line by line. Preview both versions instead.';
+    else if (res.same) head.textContent = a + ' and ' + b + ' have the same text. They differ only in layout, formatting or pictures.';
+    else {
+      head.appendChild(el('span', { class: 'dms-diff__n dms-diff__n--add', text: res.added === 1 ? '1 line added' : res.added + ' lines added' }));
+      head.appendChild(document.createTextNode(' '));
+      head.appendChild(el('span', { class: 'dms-diff__n dms-diff__n--del', text: res.removed === 1 ? '1 line removed' : res.removed + ' lines removed' }));
+      head.appendChild(el('span', { class: 'form__note', text: ' ' + a + ' → ' + b + '. Changed lines come in pairs: the old line, then the new one.' }));
+    }
+    out.appendChild(head);
+    out.appendChild(el('p', { class: 'form__note', text: a + ': ' + r.from.size + ', ' + when(r.from.created_at) + (r.from.uploaded_by ? ', ' + r.from.uploaded_by : '') + '. ' +
+      b + ': ' + r.to.size + ', ' + when(r.to.created_at) + (r.to.uploaded_by ? ', ' + r.to.uploaded_by : '') + '.' }));
+    if (!res || !res.rows || !res.rows.length) return;
+    var tb = el('tbody');
+    res.rows.forEach(function (row) {
+      if (row.t === '…') {
+        tb.appendChild(el('tr', { class: 'dms-diff__skip' }, el('td', { colspan: 4, text: row.skip === 1 ? '1 unchanged line' : row.skip + ' unchanged lines' })));
+        return;
+      }
+      var cls = row.t === '+' ? 'dms-diff__add' : row.t === '-' ? 'dms-diff__del' : 'dms-diff__ctx';
+      var sign = row.t === '+' ? '+' : row.t === '-' ? '−' : '';
+      tb.appendChild(el('tr', { class: cls },
+        el('td', { class: 'dms-diff__no', text: row.a ? String(row.a) : '' }),
+        el('td', { class: 'dms-diff__no', text: row.b ? String(row.b) : '' }),
+        el('td', { class: 'dms-diff__sign' }, el('span', { 'aria-hidden': 'true', text: sign }),
+          el('span', { class: 'sr-only', text: row.t === '+' ? 'Added' : row.t === '-' ? 'Removed' : 'Unchanged' })),
+        el('td', { class: 'dms-diff__text', 'data-no-i18n': '' }, row.words ? wordsEl(row.words) : document.createTextNode(row.text))));
+    });
+    out.appendChild(el('div', { class: 'tbl-wrap dms-diff-wrap' }, el('table', { class: 'dms-diff' },
+      el('caption', { class: 'sr-only', text: 'Changes from ' + a + ' to ' + b }),
+      el('thead', null, el('tr', null, el('th', { scope: 'col', text: a }), el('th', { scope: 'col', text: b }),
+        el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Change' })), el('th', { scope: 'col', text: 'Text' }))), tb)));
+    if (res.truncated) out.appendChild(el('p', { class: 'form__note', text: 'Only the first part of the changes is shown. Download both versions to see the rest.' }));
   }
 
   /* ── sharing one file outside the department (dms/lib/shares.php) ── */

@@ -1623,6 +1623,91 @@ test(30, 'Sharing: Dept Admin only, to a named non-member with a reason and an e
         && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'unshare' AND result = 'success' AND object_id = ?", [$AUD0, $SH]) === 2, 'shares and endings audited');
 });
 
+/* ══ 31. comparing two versions (dms/lib/compare.php) ════════════════════════════════════════════════════════ */
+test(31, 'Compare: text of two versions line by line with word marks; needs PREVIEW; nothing kept on disk; identical, no-text, Restricted, scanning, rate limit and tampering handled', function () use ($RUN, $AUD0, $FIN_ROOT, $TMP) {
+    global $ENV;
+    $vid = static fn(string $doc, int $no) => (string) q1('SELECT id FROM dms_versions WHERE document_id = ? AND version_no = ?', [$doc, $no]);
+    $tmpLeft = static fn() => count(glob("$TMP/storage/tmp/cmp-*") ?: []);
+
+    $v1 = "Overhaul plan\nRate is Rs 5,000 per unit\nLine three stays\nThis line goes away\n";
+    $v2 = "Overhaul plan\nRate is Rs 10,000 per unit\nLine three stays\nA new closing line\n";
+    $D = upload('fin_con', $FIN_ROOT, "Compare-$RUN.txt", $v1)['json']['document_id'] ?? '';
+    expect(upload('fin_con', null, "Compare-$RUN.txt", $v2, ['document_id' => $D]), 200, 'v2 uploaded');
+    $r = api('fin_view', 'compare', ['id' => $D, 'from' => $vid($D, 2), 'to' => $vid($D, 1)]);
+    expect($r, 200, 'a viewer compares (versions given the other way round)');
+    $res = $r['json']['result'] ?? [];
+    check(($r['json']['from']['version_no'] ?? 0) === 1 && ($r['json']['to']['version_no'] ?? 0) === 2, 'older first');
+    check(($res['added'] ?? 0) === 2 && ($res['removed'] ?? 0) === 2 && !$res['same'], 'two lines out, two in', $res);
+    $del = array_values(array_filter($res['rows'] ?? [], static fn($x) => $x['t'] === '-'));
+    $add = array_values(array_filter($res['rows'] ?? [], static fn($x) => $x['t'] === '+'));
+    $chg = static fn(array $row) => implode('|', array_map(static fn($w) => $w[0], array_filter($row['words'] ?? [], static fn($w) => $w[1])));
+    check($chg($del[0] ?? []) === '5,000' && $chg($add[0] ?? []) === '10,000', 'the changed word is marked', [$del[0] ?? null, $add[0] ?? null]);
+    check(($del[0]['a'] ?? 0) === 2 && ($add[0]['b'] ?? 0) === 2, 'with line numbers');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'compare' AND result = 'success' AND object_id = ? AND detail LIKE 'v1 with v2: +2 -2%'", [$AUD0, $D]) === 1, 'audited');
+    check($tmpLeft() === 0, 'no decrypted copy left on disk');
+
+    expect(api('fin_view', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 1)]), 422, 'the same version twice');
+    expect(api('fin_view', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => '00000000-0000-4000-8000-000000000000']), 422, 'a version of another file');
+    expect(api('hr_mem', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 2)]), 404, 'another department');
+
+    expect(upload('fin_con', null, "Compare-$RUN.txt", $v2, ['document_id' => $D]), 200, 'v3 = v2');
+    $r = api('fin_view', 'compare', ['id' => $D, 'from' => $vid($D, 2), 'to' => $vid($D, 3)]);
+    check(($r['json']['identical'] ?? false) === true, 'identical files are said to be identical');
+
+    // Word: paragraphs
+    $docx = static function (array $paras) use ($TMP): string {
+        $p = "$TMP/files/" . bin2hex(random_bytes(6)) . '.docx';
+        $z = new ZipArchive();
+        $z->open($p, ZipArchive::CREATE);
+        $z->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+        $z->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+        $body = implode('', array_map(static fn($t) => '<w:p><w:r><w:t>' . htmlspecialchars($t) . '</w:t></w:r></w:p>', $paras));
+        $z->addFromString('word/document.xml', '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' . $body . '</w:body></w:document>');
+        $z->close();
+        $c = (string) file_get_contents($p);
+        unlink($p);
+        return $c;
+    };
+    $W = upload('fin_con', $FIN_ROOT, "Compare-$RUN.docx", $docx(['Scope of work', 'Penalty is 2 percent per week', 'Signed']))['json']['document_id'] ?? '';
+    expect(upload('fin_con', null, "Compare-$RUN.docx", $docx(['Scope of work', 'Penalty is 5 percent per week', 'Signed']), ['document_id' => $W]), 200, 'Word v2');
+    $r = api('fin_view', 'compare', ['id' => $W, 'from' => $vid($W, 1), 'to' => $vid($W, 2)]);
+    $rows = $r['json']['result']['rows'] ?? [];
+    check($r['status'] === 200 && ($r['json']['result']['added'] ?? 0) === 1 && $chg(array_values(array_filter($rows, static fn($x) => $x['t'] === '+'))[0] ?? []) === '5', 'Word paragraphs compared', $r['json'] ?? $r['status']);
+
+    // a PDF with no text layer (scanned)
+    $P = upload('fin_con', $FIN_ROOT, "Scan-$RUN.pdf", pdf("scan a $RUN"))['json']['document_id'] ?? '';
+    expect(upload('fin_con', null, "Scan-$RUN.pdf", pdf("scan b $RUN"), ['document_id' => $P]), 200, 'PDF v2');
+    $r = api('fin_view', 'compare', ['id' => $P, 'from' => $vid($P, 1), 'to' => $vid($P, 2)]);
+    check($r['status'] === 422 && str_contains($r['json']['error'] ?? '', 'no text'), 'no text: said so', $r['json'] ?? null);
+
+    // a version still being scanned
+    q("UPDATE dms_versions SET scan_status = 'pending' WHERE id = ?", [$vid($D, 1)]);
+    $r = api('fin_view', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 2)]);
+    q("UPDATE dms_versions SET scan_status = 'not_scanned' WHERE id = ?", [$vid($D, 1)]);
+    expect($r, 409, 'a version being scanned');
+
+    // rate limit: a comparison counts as two files
+    $ENV['DMS_DOWNLOAD_LIMIT'] = '1';
+    $r = api('fin_con2', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 2)]);
+    unset($ENV['DMS_DOWNLOAD_LIMIT']);
+    check($r['status'] === 429 && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'compare' AND result = 'denied' AND object_id = ?", [$AUD0, $D]) === 1, 'rate limited and audited', $r['status']);
+
+    // tampered version: clean 500, nothing left on disk
+    $key = (string) q1('SELECT storage_key FROM dms_versions WHERE id = ?', [$vid($D, 1)]);
+    $bp = "$TMP/storage/objects/" . substr($key, 0, 2) . '/' . substr($key, 2, 2) . '/' . $key;
+    $orig = (string) file_get_contents($bp);
+    $bad = $orig; $bad[strlen($bad) - 20] = chr(ord($bad[strlen($bad) - 20]) ^ 1);
+    file_put_contents($bp, $bad);
+    $r = api('fin_view', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 2)]);
+    file_put_contents($bp, $orig);
+    check($r['status'] === 500 && str_contains($r['json']['error'] ?? '', 'integrity') && $tmpLeft() === 0, 'tampered: clean 500, no copy left', $r['status']);
+
+    // Restricted: the viewer has page pictures at most, never text
+    expect(post('fin_da', 'update_meta', ['id' => $D, 'classification' => 'restricted']), 200, 'made Restricted');
+    expect(api('fin_view', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 2)]), 404, 'viewer cannot compare a Restricted file');
+    expect(api('fin_da', 'compare', ['id' => $D, 'from' => $vid($D, 1), 'to' => $vid($D, 2)]), 200, 'the Dept Admin can');
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
@@ -1631,7 +1716,7 @@ printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", coun
        $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
 if ($failed) echo 'FAILED: ' . implode(', ', array_map(static fn($r) => $r['n'], $failed)) . "\n";
 if (is_file("$TMP/php-errors.log") && filesize("$TMP/php-errors.log") > 0) {
-    echo "\nServer-side error log (unique messages; the tampered-blob tests (14, 27) are expected to log 'integrity check failed'):\n";
+    echo "\nServer-side error log (unique messages; the tampered-blob tests (14, 27, 31) are expected to log 'integrity check failed'):\n";
     $seen = [];
     foreach (file("$TMP/php-errors.log") as $l) {
         $m = trim(preg_replace('/^\[[^\]]+\]\s*/', '', $l));

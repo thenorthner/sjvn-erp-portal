@@ -400,6 +400,29 @@ include __DIR__ . '/partials/head.php';
   </div>
 </dialog>
 
+<!-- compare two versions (dms/lib/compare.php) -->
+<dialog class="dms-dialog dms-dialog--wide" id="dms-cmp-d" aria-labelledby="dms-cmp-h">
+  <div class="dms-dialog__head">
+    <h2 id="dms-cmp-h">Compare versions</h2>
+    <button class="gov-iconbtn dms-dialog__close" type="button" data-close><?= icon('x') ?><span class="sr-only">Close the comparison</span></button>
+  </div>
+  <div class="dms-dialog__body">
+    <form class="form dms-cmp-form" id="dms-cmp-form" novalidate>
+      <div class="field">
+        <label for="dms-cmp-from">Older version</label>
+        <select id="dms-cmp-from"></select>
+      </div>
+      <div class="field">
+        <label for="dms-cmp-to">Newer version</label>
+        <select id="dms-cmp-to"></select>
+      </div>
+      <button class="btn btn--primary" type="submit" id="dms-cmp-ok">Compare</button>
+    </form>
+    <p class="form__note">Compares the text of the two versions, line by line. Pictures, layout and formatting are not compared.</p>
+    <div id="dms-cmp-out" aria-live="polite"></div>
+  </div>
+</dialog>
+
 <!-- share one file with someone outside the department (dms/lib/shares.php) -->
 <dialog class="dms-dialog dms-dialog--sm" id="dms-share-d" aria-labelledby="dms-share-h">
   <form class="dms-dialog__body form" id="dms-share-form" novalidate>

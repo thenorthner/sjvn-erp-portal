@@ -10,7 +10,7 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
 const DMS_POST_ACTIONS = ['share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
@@ -138,6 +138,64 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── comparing two versions (dms/lib/compare.php) ── */
+    case 'compare': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_PREVIEW);
+        $ext = strtolower(pathinfo($d['name'], PATHINFO_EXTENSION));
+        if (!in_array($ext, DMS_COMPARE_EXT, true)) dms_json(['error' => 'Versions of this file type cannot be compared. PDF, Word, Excel, PowerPoint, text and CSV files can.'], 415);
+        $vs = [];
+        foreach (['from', 'to'] as $k) {
+            $st = $conn->prepare('SELECT v.*, x.name AS uploaded_by_name FROM dms_versions v LEFT JOIN users x ON x.id = v.uploaded_by WHERE v.id = ? AND v.document_id = ?');
+            $vid = $str($k);
+            $st->bind_param('ss', $vid, $d['id']);
+            $st->execute();
+            $vs[$k] = $st->get_result()->fetch_assoc();
+            if (!$vs[$k]) dms_json(['error' => 'Choose two versions of this file.'], 422);
+            if (in_array($vs[$k]['scan_status'], ['pending', 'infected'], true)) dms_json(['error' => 'Version ' . $vs[$k]['version_no'] . ' is being scanned or is blocked, so it cannot be compared.'], 409);
+        }
+        if ($vs['from']['id'] === $vs['to']['id']) dms_json(['error' => 'Choose two different versions.'], 422);
+        if ((int) $vs['from']['version_no'] > (int) $vs['to']['version_no']) [$vs['from'], $vs['to']] = [$vs['to'], $vs['from']];
+        // the same rate limit as previews and downloads: a comparison reads two versions
+        $w = (int) $DMS_CFG['dl_window_s'];
+        $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action IN ('download','preview','compare') AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL ? SECOND");
+        $st->bind_param('ii', $u['id'], $w);
+        $st->execute();
+        if ((int) $st->get_result()->fetch_row()[0] + 2 > (int) $DMS_CFG['dl_limit']) {
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'denied', 'rate limit');
+            dms_json(['error' => 'Too many files opened in a short time. Wait a few minutes and try again.'], 429);
+        }
+        $meta = static fn(array $v) => ['id' => $v['id'], 'version_no' => (int) $v['version_no'], 'size' => dms_bytes((int) $v['size_bytes']),
+                                         'uploaded_by' => $v['uploaded_by_name'], 'created_at' => $v['created_at']];
+        $label = 'v' . $vs['from']['version_no'] . ' with v' . $vs['to']['version_no'];
+        if ($vs['from']['sha256'] === $vs['to']['sha256']) {
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'success', "$label: identical files");
+            dms_json(['from' => $meta($vs['from']), 'to' => $meta($vs['to']), 'identical' => true, 'result' => ['added' => 0, 'removed' => 0, 'same' => true, 'rows' => [], 'truncated' => false]]);
+        }
+        try {
+            $ta = dms_compare_text($vs['from'], $ext, $whyA);
+            $tb = dms_compare_text($vs['to'], $ext, $whyB);
+        } catch (Throwable $e) {
+            // a version that fails its integrity check: the same alert as a download
+            error_log('[dms] compare ' . $d['id'] . ': ' . $e->getMessage());
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'error', 'integrity: ' . $e->getMessage());
+            foreach ($conn->query("SELECT id FROM users WHERE role = 'admin'")->fetch_all() as $a) {
+                dms_notify((int) $a[0], 'security_alert', "Stored file failed its integrity check (document {$d['id']}). Possible tampering or storage fault.");
+            }
+            dms_json(['error' => 'A version of this file failed its integrity check, so it was not compared. IT has been told.'], 500);
+        }
+        if ($ta === null || $tb === null) {
+            $why = $ta === null ? $whyA : $whyB;
+            $no = $ta === null ? $vs['from']['version_no'] : $vs['to']['version_no'];
+            dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'error', "$label: v$no $why");
+            dms_json(['error' => $why === 'too large' ? "Version $no is too large to compare here. Download both versions instead."
+                : "Version $no has no text to compare (a scanned page or a picture). Preview both versions instead."], 422);
+        }
+        $res = dms_compare($ta, $tb);
+        dms_audit('compare', 'document', $d['id'], $d['workspace_id'], 'success',
+                  $label . ($res === null ? ': too different' : ($res['same'] ? ': same text' : ": +{$res['added']} -{$res['removed']} lines")));
+        dms_json(['from' => $meta($vs['from']), 'to' => $meta($vs['to']), 'identical' => false, 'result' => $res]);
     }
 
     /* ── sharing one file with someone outside the department (dms/lib/shares.php) ── */

@@ -36,6 +36,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/018_dms_comments.sql`, `dms/lib/comments.php` | Comments on documents with @mentions; notifications that open the file (section 6.8) |
 | `sql/019_dms_links.sql`, `dms/lib/links.php` | Related files: links between documents and what they mean (section 6.9) |
 | `sql/020_dms_shares.sql`, `dms/lib/shares.php` | Sharing one file with a named employee outside the department, for a fixed time (section 6.10); `dms_doc_perms` asks `dms_share_bits` only when the person has no workspace rights |
+| `dms/lib/compare.php` | Comparing the text of two versions, line by line with word marks (section 6.11); no table: nothing is stored |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -415,6 +416,7 @@ Common rules for both endpoints:
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
 | `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `compare` | GET | PREVIEW | `id`, `from`, `to` (version ids, either order): both versions' text compared; counts against the download rate limit (6.11) |
 | `shares` | GET | Dept Admin | `id`: active shares, then the last 20 that ended; `blocked` says why the file cannot be shared now (6.10) |
 | `share_add` | POST | Dept Admin | `id`, `who` (employee ID or email), `days` (1–90), `download`, `reason` (5–300): to an active non-member, not IT, not linked by account lineage |
 | `share_revoke` | POST | Dept Admin, or the person it is shared with | `id`, `share_id`: ends it at once; the row stays |
@@ -587,6 +589,17 @@ Decision D5 stands for roles and ACLs. This is a separate, narrow grant on **one
 | Ending | At the end date; or earlier by the Dept Admin (the person is told) or by the person ("Remove from my list"). Ended shares keep their row and stay listed for the Dept Admin. |
 | Where the person finds it | "Shared with you" in My documents, or on the page itself for someone with no workspace. Opening it shows a notice with who shared it, until when and why. |
 | Notifications and audit | The person and the file's owner are told (`share`). Audit: `share` (who, how long, view or download, reason; refusals as `denied`) and `unshare`. Previews and downloads through a share are audited with `[shared]`. |
+
+### 6.11 Comparing versions
+
+A file with two or more clean versions has "Compare versions" above its version list. The dialog opens on the latest version against the one before; any two can be chosen. It shows how many lines were added and removed, then the changes with three unchanged lines around each. Long unchanged stretches are folded ("12 unchanged lines"). A removed line and the line that replaced it come as a pair, with the changed words underlined.
+
+- **What is compared:** the text, the way search reads it (`dms/lib/textract.php`): PDF text layer (`pdftotext -layout`), Word, Excel and PowerPoint text, TXT and CSV. Empty lines and spacing inside a line are ignored. Pictures, layout and formatting are not compared. If only those changed, the answer says "same text". Two versions with the same SHA-256 are reported as the same file without being opened.
+- **No OCR here:** it can take minutes, so a scanned PDF or a picture has "no text to compare" (`422`) and the person is told to preview both versions instead.
+- **Nothing is kept:** each version is decrypted and checked into a private temporary file (`0600`), the text is read, and the file is removed at once (also on failure). The text exists only in memory for that request. A version that fails its integrity check stops the comparison with a clean `500` and the same alert to IT as a download.
+- **Limits:** each version at most 50 MB. Myers' diff with at most 1,000 lines added plus removed (worst case about 0.05 s and 60 MB). Beyond that the versions are "too different to show line by line". At most 3,000 rows are sent. Words are marked only within a changed line that has a partner.
+- **Who:** someone with PREVIEW. For a Restricted file that is the Dept Admin only: the watermarked page viewer shows pictures of pages, never text. A version being scanned or blocked cannot be compared (`409`).
+- **Rate limit and audit:** one comparison counts as two files against the download limit (`429` and a `denied` row when over). Audited as `compare` ("v1 with v2: +2 -2 lines", "identical files", "too different", or why there was no text). The diff text goes through `textContent` only and is never translated by the Hindi layer.
 ---
 
 ## 7. Upload pipeline
@@ -741,7 +754,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **30 / 30 tests pass, 708 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **31 / 31 tests pass, 731 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -779,6 +792,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 28 | Comments: a viewer reads and writes, another department gets 404; the people to mention leave out oneself, other departments and IT; a mention is kept only for such people named in the text, with a notification carrying the file; the owner is told once; text stored plain and cleaned; empty, over 2,000 characters, over 10 mentions, missing CSRF and GET refused; removal by someone else refused and audited, by the writer or the Dept Admin allowed, the row kept and its text no longer sent; Restricted: readable with the watermarked viewer, `403` and not mentionable with details only (32 checks) | 6.8 |
 | 29 | Related files: a link is seen from both files and the way round; a viewer cannot add or remove; the same pair the other way, a file to itself, an unknown kind, a long note, missing CSRF and GET are refused; another department cannot list; linking to a file one cannot see is 404 and audited; across departments each side sees the link only if it sees both files, with no "denied" rows; the recycle bin hides a link and restoring brings it back; removal by someone who can edit either file; audited on both files; links go with a purged file (29 checks) | 6.9 |
 | 30 | Sharing: a contributor cannot share (audited) or list shares; the Dept Admin shares with an HR member, who gets read rights on that file only (preview, download audited `[shared]`), not the folder, other files or search, cannot edit, delete or share on; person and owner told; duplicate, oneself, a member, IT, unknown, 0 or 91 days, short reason, missing CSRF, GET and a lineage-linked account refused; Confidential view only; Restricted stops it and blocks new shares, and Internal brings it back; someone with no workspace sees a view-only share; ending by the Dept Admin (told), by the person and by date; ended shares listed; audited (52 checks) | 6.10 |
+| 31 | Compare: a viewer compares two text versions (given in either order), two lines out and two in, the changed word marked, line numbers, audited, no decrypted copy left; the same version twice, a version of another file and another department refused; identical files said so; Word paragraphs compared; a PDF with no text layer gets "no text"; a version being scanned `409`; rate limit `429` audited; a tampered version gives a clean `500` with no copy left; Restricted: the viewer cannot, the Dept Admin can (23 checks) | 6.11 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 

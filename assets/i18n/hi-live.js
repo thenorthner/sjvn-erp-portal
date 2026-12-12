@@ -23,6 +23,15 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* comparing two versions (dms/lib/compare.php) */
+    'Compare versions': 'संस्करणों की तुलना करें', 'Older version': 'पुराना संस्करण', 'Newer version': 'नया संस्करण', 'Compare': 'तुलना करें',
+    'Compares the text of the two versions, line by line. Pictures, layout and formatting are not compared.': 'दोनों संस्करणों के पाठ की पंक्ति-दर-पंक्ति तुलना करता है। चित्र, लेआउट और फ़ॉर्मेटिंग की तुलना नहीं होती।',
+    'Comparing…': 'तुलना हो रही है…', 'Choose two different versions.': 'दो अलग संस्करण चुनें।', 'Choose two versions of this file.': 'इस फ़ाइल के दो संस्करण चुनें।',
+    'Close the comparison': 'तुलना बंद करें', 'Text': 'पाठ', 'Change': 'बदलाव', 'Removed': 'हटाया गया', 'Unchanged': 'अपरिवर्तित',
+    '1 line added': '1 पंक्ति जोड़ी गई', '1 line removed': '1 पंक्ति हटाई गई', '1 unchanged line': '1 अपरिवर्तित पंक्ति',
+    'Only the first part of the changes is shown. Download both versions to see the rest.': 'बदलावों का केवल पहला हिस्सा दिखाया गया है। बाकी देखने के लिए दोनों संस्करण डाउनलोड करें।',
+    'Versions of this file type cannot be compared. PDF, Word, Excel, PowerPoint, text and CSV files can.': 'इस प्रकार की फ़ाइल के संस्करणों की तुलना नहीं हो सकती। PDF, Word, Excel, PowerPoint, टेक्स्ट और CSV फ़ाइलों की हो सकती है।',
+    'A version of this file failed its integrity check, so it was not compared. IT has been told.': 'इस फ़ाइल का एक संस्करण अखंडता जाँच में विफल रहा, इसलिए तुलना नहीं की गई। आईटी को सूचित किया गया है।',
     /* sharing one file outside the department (dms/lib/shares.php) */
     'Shared with you': 'आपके साथ साझा', 'Shared outside the department': 'विभाग के बाहर साझा',
     'Share outside the department': 'विभाग के बाहर साझा करें', 'Share with someone outside the department': 'विभाग के बाहर किसी के साथ साझा करें',
@@ -695,6 +704,19 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* comparing versions */
+    [/^Compare versions of (.+)$/, '$1 के संस्करणों की तुलना'],
+    [/^(\d+) lines added$/, '$1 पंक्तियाँ जोड़ी गईं'],
+    [/^(\d+) lines removed$/, '$1 पंक्तियाँ हटाई गईं'],
+    [/^(\d+) unchanged lines$/, '$1 अपरिवर्तित पंक्तियाँ'],
+    [/^Changes from (v\d+) to (v\d+)$/, '$1 से $2 तक के बदलाव'],
+    [/^(v\d+) → (v\d+)\. Changed lines come in pairs: the old line, then the new one\.$/, '$1 → $2। बदली पंक्तियाँ जोड़ी में आती हैं: पहले पुरानी, फिर नई।'],
+    [/^(v\d+) and (v\d+) are the same file, byte for byte\.$/, '$1 और $2 बिल्कुल एक ही फ़ाइल हैं।'],
+    [/^(v\d+) and (v\d+) are too different to show line by line\. Preview both versions instead\.$/, '$1 और $2 इतने अलग हैं कि पंक्ति-दर-पंक्ति नहीं दिखाए जा सकते। इसके बजाय दोनों संस्करणों का पूर्वावलोकन करें।'],
+    [/^(v\d+) and (v\d+) have the same text\. They differ only in layout, formatting or pictures\.$/, '$1 और $2 का पाठ एक जैसा है। अंतर केवल लेआउट, फ़ॉर्मेटिंग या चित्रों में है।'],
+    [/^Version (\d+) has no text to compare \(a scanned page or a picture\)\. Preview both versions instead\.$/, 'संस्करण $1 में तुलना के लिए पाठ नहीं है (स्कैन किया गया पृष्ठ या चित्र)। इसके बजाय दोनों संस्करणों का पूर्वावलोकन करें।'],
+    [/^Version (\d+) is too large to compare here\. Download both versions instead\.$/, 'संस्करण $1 यहाँ तुलना के लिए बहुत बड़ा है। इसके बजाय दोनों संस्करण डाउनलोड करें।'],
+    [/^Version (\d+) is being scanned or is blocked, so it cannot be compared\.$/, 'संस्करण $1 की जाँच चल रही है या वह अवरुद्ध है, इसलिए तुलना नहीं हो सकती।'],
     /* sharing */
     [/^Shared with you by (.+?) until (.+?)\. Reason: ([\s\S]*)$/, '$1 ने आपके साथ $2 तक साझा किया। कारण: $3'],
     [/^Until (\d.*)$/, '$1 तक'],
