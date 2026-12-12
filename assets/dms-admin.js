@@ -155,6 +155,7 @@
     'workspace:edit': ['Edit department', 'Change a department\'s storage quota, or archive it.'],
     roles: ['Roles and people', 'Who runs each project and department.'],
     org: ['Storage pool', 'The storage the whole organisation shares among its projects.'],
+    approvals: ['Approvals', 'Changes that need a second Super Admin before they take effect.'],
     keys: ['Encryption keys', 'Which key protects the stored files, and whether it works.'],
     bg: ['Break-glass access', 'Emergency, time-limited read access for a Super Admin, approved by a second Super Admin.'],
     retention: ['Retention rules', 'How long each type of document must be kept, and legal holds.'],
@@ -188,6 +189,7 @@
     if (view === 'bulk') loadBulk();
     if (view === 'retention') loadRetention();
     if (view === 'keys') loadKeys();
+    if (view === 'approvals') loadApprovals();
     show(view, view === 'project' || view === 'workspace' ? mode || 'create' : null, opts.keepFlash);
     focusHead();
   }
@@ -219,6 +221,7 @@
     fillSelects();
     if (state.view === 'roles') renderRoleList();
     if (state.view === 'org') prepOrg();
+    apCount();
     if (!keepView) show('overview', null, true);
     return true;
   }
@@ -503,8 +506,8 @@
     }
     const body = { id: p.id, name: $('pf-name').value.trim(), project_admin_reads_content: reads, status };
     if (q.value !== q.dataset.initial) body.quota_gb = num(q.value);
-    await api('update_project', body);
-    await done(`Project ${p.code} saved.`);
+    const res = await api('update_project', body);
+    await done(res && res.pending ? res.note : `Project ${p.code} saved.`);
   });
 
   /* ------------------------------------------------------------------ workspace form */
@@ -675,10 +678,10 @@
       formStatus(form, 'Not saved.');
       return;
     }
-    await api('assign_role', body);
+    const res = await api('assign_role', body);
     await loadOverview(true);
     prepRoles({ role });
-    flash(`${name} is now ${roleName(role)} of ${where}.`, true);
+    flash(res && res.pending ? res.note : `${name} is now ${roleName(role)} of ${where}.`, true);
     focusHead();
   });
 
@@ -707,6 +710,70 @@
 
   /* ------------------------------------------------------------------ org pool (Super Admin) */
   const of = $('orgForm');
+  /* ------------------------------------------------------------------ two-person approval */
+  function apCount() {
+    const c = $('ap-count');
+    if (!c || !state.data) return;
+    const n = num(state.data.approvals_open);
+    c.hidden = !n;
+    c.textContent = n ? String(n) : '';
+  }
+  async function loadApprovals() {
+    const open = $('ap-open'), done = $('ap-done');
+    if (!open) return;
+    let r;
+    try { r = await api('approvals'); } catch (e) { clear(open).append(el('p', { class: 'dms-muted', text: e.message })); return; }
+    $('ap-off').hidden = r.two_person;
+    if (state.data) { state.data.approvals_open = r.open.length; apCount(); }
+    clear(open);
+    if (!r.open.length) open.append(el('p', { class: 'dms-muted', text: 'Nothing is waiting.' }));
+    else open.append(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
+      el('caption', { class: 'sr-only', text: 'Requests waiting for a second Super Admin' }),
+      el('thead', null, el('tr', null, ['Asked on', 'Asked by', 'Change', 'Lapses on'].map(h => el('th', { scope: 'col', text: h })),
+        el('th', { scope: 'col' }, el('span', { class: 'sr-only', text: 'Actions' })))),
+      el('tbody', null, r.open.map(a => {
+        const mine = a.requested_by === r.me;
+        const acts = el('div', { class: 'row-actions' });
+        if (mine) acts.append(bgBtn('Withdraw', `Withdraw your request: ${a.summary}`, 'btn--secondary', () => apDecide(a, 'withdraw')));
+        else acts.append(
+          bgBtn('Approve', `Approve: ${a.summary}`, 'btn--secondary', () => apDecide(a, 'approve')),
+          bgBtn('Reject', `Reject: ${a.summary}`, 'btn--secondary btn--danger', () => apDecide(a, 'reject')));
+        return el('tr', null,
+          el('td', { class: 'num', text: fmtDate(a.requested_at) }),
+          el('td', null, el('span', { 'data-no-i18n': '', text: a.requested_by_name || '' }), mine ? el('small', { class: 'dms-muted', text: ' (you)' }) : null),
+          el('td', { class: 'dms-reason', 'data-no-i18n': '', lang: 'en', text: a.summary }),
+          el('td', { class: 'num', text: fmtDate(a.expires_at) }),
+          el('td', null, acts));
+      })))));
+    clear(done);
+    if (!r.done.length) { done.append(el('p', { class: 'dms-muted', text: 'No decisions yet.' })); return; }
+    const label = { approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn', expired: 'Lapsed' };
+    done.append(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl dms-tbl' },
+      el('caption', { class: 'sr-only', text: 'Recent decisions' }),
+      el('thead', null, el('tr', null, ['Decided on', 'Change', 'Asked by', 'Result', 'Decided by', 'Note'].map(h => el('th', { scope: 'col', text: h })))),
+      el('tbody', null, r.done.map(a => el('tr', null,
+        el('td', { class: 'num', text: a.decided_at ? fmtDate(a.decided_at) : '' }),
+        el('td', { class: 'dms-reason', 'data-no-i18n': '', lang: 'en', text: a.summary }),
+        el('td', { 'data-no-i18n': '', text: a.requested_by_name || '' }),
+        el('td', null, el('span', { class: `dms-tag ${a.status === 'approved' ? 'dms-tag--warn' : 'dms-tag--muted'}`, text: label[a.status] || a.status })),
+        el('td', { 'data-no-i18n': '', text: a.decided_by_name || '' }),
+        el('td', { class: 'dms-reason', 'data-no-i18n': '', text: a.note || '' })))))));
+  }
+  async function apDecide(a, decision) {
+    let note = '';
+    if (decision === 'approve' && !confirm(`Approve this change?\n\n${a.summary}\n\nAsked by ${a.requested_by_name}. It takes effect at once and your name is recorded as the approver.`)) return;
+    if (decision === 'withdraw' && !confirm(`Withdraw your request?\n\n${a.summary}`)) return;
+    if (decision === 'reject') {
+      note = prompt(`Reject this change? Say briefly why (the person who asked is told).\n\n${a.summary}`) || '';
+      if (!note.trim()) return;
+    }
+    try {
+      await api('approval_decide', { id: a.id, decision, note });
+      flash({ approve: 'Approved. The change is in effect.', reject: 'Rejected.', withdraw: 'Withdrawn.' }[decision], true);
+    } catch (e) { flash(e.message, false); }
+    await loadApprovals();
+  }
+
   /* ------------------------------------------------------------------ encryption keys (read only) */
   async function loadKeys() {
     const sum = $('ky-summary'), use = $('ky-usage'), hist = $('ky-history');

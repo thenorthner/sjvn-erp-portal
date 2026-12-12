@@ -33,6 +33,7 @@ require_once __DIR__ . '/lib/compare.php';
 require_once __DIR__ . '/lib/reports.php';
 require_once __DIR__ . '/lib/intake.php';
 require_once __DIR__ . '/lib/quarantine.php';   // Dept Admin review of files the antivirus blocked
+require_once __DIR__ . '/lib/approvals.php';    // two-person approval of Super Admin grants and the Project Admin reading flag
 
 /* security headers for every DMS response (download/preview set their own stricter ones) */
 header('X-Content-Type-Options: nosniff');

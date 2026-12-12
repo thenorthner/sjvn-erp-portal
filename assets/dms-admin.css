@@ -93,3 +93,12 @@
 .dms-ui .dms-ky-chip { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 10px; font: 500 12px/20px var(--d-sans); color: var(--d-ink-2); background: var(--d-sunk); box-shadow: inset 0 0 0 1px var(--d-line-2); }
 .dms-ui .dms-ky-chip--ok { color: var(--d-ok); background: var(--d-ok-soft); box-shadow: inset 0 0 0 1px rgb(44 106 76 / .2); }
 .dms-ui .dms-ky-chip--err { color: var(--d-err); background: var(--d-err-soft); box-shadow: inset 0 0 0 1px rgb(163 48 43 / .2); }
+/* open approval requests on the nav item */
+.dms-ui .dms-count {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; margin-left: auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--d-accent); color: var(--d-accent-ink); font: 500 11px/1 var(--d-mono); font-variant-numeric: tabular-nums;
+}
+.dms-ui .dms-count[hidden] { display: none; }
+/* the request tables scroll inside their box instead of widening it */
+.dms-ui #ap-open, .dms-ui #ap-done { min-width: 0; }

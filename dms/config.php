@@ -20,6 +20,9 @@ $cfg = [
     // Where verify_audit.php writes the audit head after each run (6.16). Put it on another machine or a
     // write-once share; ship it to the SIEM. Empty = no anchors.
     'audit_anchor_file' => $env('DMS_AUDIT_ANCHOR_FILE', dirname(__DIR__, 2) . '/sjvn_dms_anchors/audit-heads.log'),
+    // Two-person approval (6.18): a Super Admin's Project Admin / Auditor grant, and turning on Project Admin reading,
+    // wait for a second Super Admin. Switch off only while the organisation has a single Super Admin (11.1).
+    'two_person'       => filter_var($env('DMS_TWO_PERSON', 'true'), FILTER_VALIDATE_BOOLEAN),
     'key_active'       => $env('DMS_KEY_ACTIVE', ''),
     'master_key_wrapped_file' => $env('DMS_MASTER_KEY_WRAPPED_FILE', ''),   // k1 kept wrapped by Vault instead of in the key file
     'vault_addr'       => $env('DMS_VAULT_ADDR', ''),                      // https://vault.sjvn.local:8200

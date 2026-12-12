@@ -22,6 +22,7 @@ $ENV = array_merge(getenv(), [
     'DMS_AV_REQUIRED' => 'false',
     'DMS_MAX_UPLOAD_MB' => '50',   // the size checks below use 50 MB (the default is 500 MB)
     'DMS_AUDIT_ANCHOR_FILE' => "$TMP/anchors/audit-heads.log",   // never the developer's own anchor file
+    'DMS_TWO_PERSON' => 'false',   // the fixtures give roles directly; test 40 switches two-person approval on
 ]);
 $RUN = strtoupper(bin2hex(random_bytes(2)));
 
@@ -211,6 +212,7 @@ function cleanup(bool $quiet = false): void
         $uin = implode(',', array_map('intval', $uids));
         q("DELETE FROM dms_role_assignments WHERE user_id IN ($uin)");
         q("DELETE FROM dms_break_glass WHERE requester_id IN ($uin)");
+        if (qall("SHOW TABLES LIKE 'dms_approvals'")) q("DELETE FROM dms_approvals WHERE requested_by IN ($uin) OR user_id IN ($uin)");
         q("DELETE FROM users WHERE id IN ($uin)");   // notifications cascade
     }
     // notifications our run sent to real (non-fixture) admins: break-glass, security alerts, quota
@@ -2287,6 +2289,81 @@ test(39, 'Weekly review: approved break-glass (who, why, what was opened), Super
     check($c === 2, 'an existing CSV file is never overwritten');
     [$c, $o] = $run(['--days=0']);
     check($c === 2 && str_contains($o, 'unknown or bad option'), 'bad options refused', $o);
+});
+
+/* ══ 40. two-person approval (dms/lib/approvals.php) ══════════════════════════════════════════════════════ */
+test(40, 'Two-person approval: a Super Admin only asks for a Project Admin or Auditor grant and for turning on Project Admin reading; a second, independent, not-new Super Admin approves; withdraw, reject with a reason, expiry, checks again at approval; turning off stays immediate', function () use ($RUN, $AUD0, $USERS, $P1) {
+    global $ENV;
+    $saved = $ENV;
+    $ENV['DMS_TWO_PERSON'] = 'true';
+    $sa1 = (int) $USERS['sa1']; $sa2 = (int) $USERS['sa2']; $tgt = (int) $USERS['fin_con2'];
+    q('UPDATE users SET created_at = NOW() - INTERVAL 30 DAY, role_changed_at = NULL WHERE id IN (?, ?)', [$sa1, $sa2]);
+    $hasRole = static fn(int $u, string $role) => (int) q1('SELECT COUNT(*) FROM dms_role_assignments WHERE user_id = ? AND role = ? AND project_id = ?', [$u, $role, $P1]);
+    $notes = static fn(int $u, string $kind) => (int) q1('SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = ?', [$u, $kind]);
+    try {
+        $n2 = $notes($sa2, 'approval');
+        $r = admin('sa1', 'assign_role', [], ['role' => 'project_admin', 'user_id' => (string) $tgt, 'project_id' => $P1]);
+        $A = $r['json']['id'] ?? '';
+        check($r['status'] === 200 && ($r['json']['pending'] ?? false) && !$hasRole($tgt, 'project_admin'), 'a Super Admin grant only asks', $r['json'] ?? $r['status']);
+        check($notes($sa2, 'approval') > $n2, 'the other Super Admin is told');
+        $again = admin('sa1', 'assign_role', [], ['role' => 'project_admin', 'user_id' => (string) $tgt, 'project_id' => $P1]);
+        check(($again['json']['id'] ?? '') === $A && str_contains($again['json']['note'] ?? '', 'already waiting'), 'asking twice: the same request');
+        check((int) (admin('sa1', 'overview')['json']['approvals_open'] ?? 0) >= 1, 'the overview counts open requests');
+
+        expect(admin('fin_da', 'approvals'), 404, 'a Dept Admin cannot see requests');
+        expect(admin('pa', 'approval_decide', [], ['id' => $A, 'decision' => 'approve']), 404, 'a Project Admin cannot decide');
+        $own = admin('sa1', 'approval_decide', [], ['id' => $A, 'decision' => 'approve']);
+        check($own['status'] === 403 && str_contains($own['json']['error'] ?? '', 'You asked for this change'), 'the requester cannot approve', $own['json'] ?? null);
+        q('UPDATE users SET created_at = NOW() WHERE id = ?', [$sa2]);
+        expect(admin('sa2', 'approval_decide', [], ['id' => $A, 'decision' => 'approve']), 403, 'an admin account under 7 days old cannot approve');
+        q('UPDATE users SET created_at = NOW() - INTERVAL 30 DAY WHERE id = ?', [$sa2]);
+        expect(admin('sa2', 'approval_decide', [], ['id' => $A, 'decision' => 'withdraw']), 403, 'only the requester withdraws');
+        expect(admin('sa2', 'approval_decide', [], ['id' => $A, 'decision' => 'reject']), 422, 'a rejection needs a reason');
+
+        $n1 = $notes($sa1, 'approval');
+        expect(admin('sa2', 'approval_decide', [], ['id' => $A, 'decision' => 'approve']), 200, 'the second Super Admin approves');
+        check($hasRole($tgt, 'project_admin') === 1 && (int) q1("SELECT granted_by FROM dms_role_assignments WHERE user_id = ? AND role = 'project_admin' AND project_id = ?", [$tgt, $P1]) === $sa1, 'the role is in place, granted by the requester');
+        check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'role_grant' AND result = 'success' AND object_id = ? AND detail LIKE '%approved by%'", [$AUD0, (string) $tgt]) === 1, 'audited with both names');
+        check($notes($sa1, 'approval') > $n1 && $notes($tgt, 'access') >= 1, 'the requester and the person are told');
+        expect(admin('sa2', 'approval_decide', [], ['id' => $A, 'decision' => 'approve']), 409, 'approving twice is refused');
+
+        // withdraw and reject
+        $B = admin('sa1', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $tgt, 'project_id' => $P1])['json']['id'] ?? '';
+        expect(admin('sa1', 'approval_decide', [], ['id' => $B, 'decision' => 'withdraw']), 200, 'the requester withdraws');
+        expect(admin('sa2', 'approval_decide', [], ['id' => $B, 'decision' => 'approve']), 409, 'a withdrawn request cannot be approved');
+        $C = admin('sa1', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $tgt, 'project_id' => $P1])['json']['id'] ?? '';
+        check($C !== '' && $C !== $B, 'after a withdrawal it can be asked again');
+        expect(admin('sa2', 'approval_decide', [], ['id' => $C, 'decision' => 'reject', 'note' => "no written order $RUN"]), 200, 'rejected with a reason');
+        check(!$hasRole($tgt, 'auditor') && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'approval_reject' AND detail LIKE ?", [$AUD0, "%no written order $RUN%"]) === 1, 'no role; the reason is audited');
+
+        // checked again at approval: the requester is no longer an active Super Admin
+        $D = admin('sa1', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $tgt, 'project_id' => $P1])['json']['id'] ?? '';
+        q("UPDATE users SET status = 'inactive' WHERE id = ?", [$sa1]);
+        $r = admin('sa2', 'approval_decide', [], ['id' => $D, 'decision' => 'approve']);
+        q("UPDATE users SET status = 'active' WHERE id = ?", [$sa1]);
+        check($r['status'] === 409 && !$hasRole($tgt, 'auditor'), 'a requester switched off meanwhile: not applied', $r['json'] ?? null);
+        // expiry
+        q("UPDATE dms_approvals SET requested_at = NOW() - INTERVAL 8 DAY WHERE id = ?", [$D]);
+        $l = admin('sa2', 'approvals')['json'] ?? [];
+        $dRow = array_values(array_filter($l['done'] ?? [], static fn($x) => $x['id'] === $D))[0] ?? [];
+        check(($dRow['status'] ?? '') === 'expired' && !in_array($D, array_column($l['open'] ?? [], 'id'), true), 'after 7 days the request lapses');
+        expect(admin('sa2', 'approval_decide', [], ['id' => $D, 'decision' => 'approve']), 409, 'a lapsed request cannot be approved');
+
+        // the Project Admin reading flag
+        $r = admin('sa1', 'update_project', [], ['id' => $P1, 'name' => "Two person $RUN", 'project_admin_reads_content' => true]);
+        $F = $r['json']['id'] ?? '';
+        check(($r['json']['pending'] ?? false) && (int) q1('SELECT project_admin_reads_content FROM dms_projects WHERE id = ?', [$P1]) === 0
+              && q1('SELECT name FROM dms_projects WHERE id = ?', [$P1]) === "Two person $RUN", 'turning reading on only asks; the rest is saved', $r['json'] ?? null);
+        expect(admin('sa2', 'approval_decide', [], ['id' => $F, 'decision' => 'approve']), 200, 'approved');
+        check((int) q1('SELECT project_admin_reads_content FROM dms_projects WHERE id = ?', [$P1]) === 1, 'reading is on');
+        $r = admin('sa1', 'update_project', [], ['id' => $P1, 'project_admin_reads_content' => false]);
+        check(empty($r['json']['pending']) && (int) q1('SELECT project_admin_reads_content FROM dms_projects WHERE id = ?', [$P1]) === 0, 'turning it off is immediate');
+    } finally {
+        $ENV = $saved;
+        q("DELETE FROM dms_role_assignments WHERE user_id = ? AND role IN ('project_admin','auditor') AND project_id = ?", [$tgt, $P1]);
+        q("UPDATE users SET status = 'active' WHERE id = ?", [$sa1]);
+        q('UPDATE dms_projects SET project_admin_reads_content = 0 WHERE id = ?', [$P1]);
+    }
 });
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
