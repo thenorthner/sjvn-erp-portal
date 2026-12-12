@@ -38,6 +38,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/020_dms_shares.sql`, `dms/lib/shares.php` | Sharing one file with a named employee outside the department, for a fixed time (section 6.10); `dms_doc_perms` asks `dms_share_bits` only when the person has no workspace rights |
 | `dms/lib/compare.php` | Comparing the text of two versions, line by line with word marks (section 6.11); no table: nothing is stored |
 | `dms/lib/reports.php` | The Reports view: a department's figures for its Dept Admin (section 6.12); no table: counted afresh from existing tables |
+| `sql/021_dms_intake.sql`, `dms/lib/intake.php`, `dms/cli/intake.php` | Files that arrive by email or from a network scanner (section 6.13): intake channels, the intake log, the MIME reader and the cron job that stores what arrived |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -417,6 +418,9 @@ Common rules for both endpoints:
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
 | `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `intake` | GET | Dept Admin | `workspace_id`: the workspace's email addresses and scanners, and the last 50 files received (6.13) |
+| `intake_add` | POST | Dept Admin | `workspace_id`, `kind` (email, scanner), `name`, `folder` (top-level, made if missing), `classification` (not Restricted) |
+| `intake_change` | POST | Dept Admin | `id`, `op`: pause, resume (a scanner then belongs to whoever turned it on), new_token, remove |
 | `report` | GET | Dept Admin, project admin or Super Admin | `workspace_id`, `days` (30, 91 or 364): the department's figures (6.12); audited as `report` |
 | `compare` | GET | PREVIEW | `id`, `from`, `to` (version ids, either order): both versions' text compared; counts against the download rate limit (6.11) |
 | `shares` | GET | Dept Admin | `id`: active shares, then the last 20 that ended; `blocked` says why the file cannot be shared now (6.10) |
@@ -615,6 +619,19 @@ The Dept Admin has "Reports" in the side menu. It shows the figures of one depar
 - **Download as CSV:** the same figures, built in the browser. A cell starting with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet does not run a file name as a formula.
 
 Who: the workspace's Dept Admin, the project admin and the Super Admin, the same as the member list. The figures are counts and names of files and people the Dept Admin can already see; no file content, hash or storage key is sent. Nothing is stored: every request counts afresh from documents, versions, reviews, shares and the audit log. Viewing the report is audited as `report` with the period. Charts use one hue (`#3a5ca8`, a lighter step of the navy that keeps 3:1 against white), text stays in the text inks, and under forced colours the bars take the system text colour.
+
+### 6.13 Email and scanner intake
+
+The Dept Admin has "Email and scanner" in the side menu. It sets up ways for files to arrive without uploading them one by one: an **email address** (members send files as attachments) or a **scanner** (the scanner saves into a network folder). Each has a name, a top-level folder (made if missing, "Inbox" or "Scans" by default) and a classification (Public, Internal or Confidential; a file is made Restricted by hand after it arrives). At most 10 per workspace.
+
+- **Tokens:** each address or drop folder carries a random 20-character token (`dms+<token>@sjvn.nic.in`, `<intake_dir>/scan/<token>/`), so it cannot be guessed. "New address" / "New folder name" replaces the token; the old one stops at once.
+- **One way in:** `dms/cli/intake.php` (cron, every minute, one run at a time by a lock file) stores every file through `dms_ingest()`, exactly like a browser upload: type allowlist and content sniffing, Office/PDF/DWG structure checks, quota, antivirus, AES-256-GCM encryption, audit row `upload` with "email intake …" or "scanner intake …". A name already in the folder gets " (2)". Characters the DMS does not allow in names become "_".
+- **Who may send email:** the From header must hold exactly one address, belonging to an active portal user who is a contributor or Dept Admin of the workspace and may upload into the folder. The sender must be confirmed by our own receiving mail server: only the topmost `Authentication-Results` header with our authserv-id (`DMS_INTAKE_AUTHSERV`) counts, and it must say `dmarc=pass`, or `dkim=pass` with `header.d` equal to the sender's domain, or `spf=pass` with `smtp.mailfrom` in the sender's domain. Headers from other servers are ignored. With no authserv-id set every email is refused, and the page says so. The mail server must strip incoming `Authentication-Results` headers that carry our authserv-id (RFC 8601).
+- **Email limits:** at most 25 MB per message (`DMS_INTAKE_MAIL_MAX_MB`) and 20 attachments. Inline pictures with a Content-ID (signature logos) are skipped. A message delivered twice (same Message-ID) is taken once. Files are stored under the sender's name, with the subject as title and the tag `email`; the sender gets a DMS notification listing what was added and what was refused.
+- **Scanner:** files are taken once untouched for `DMS_INTAKE_SETTLE_S` (30 s), so a half-written scan is never read. Each is copied into a private temp file before the checks, so the scanner cannot change it meanwhile. Hidden and temporary files are left alone. Files are stored under the Dept Admin who set the scanner up, tagged `scan`. If that person is no longer Dept Admin, or the folder was deleted, the scanner pauses, the Dept Admins are told and the files wait; another Dept Admin can turn it back on and becomes its owner. When the quota is full the file waits and is tried again (logged once an hour).
+- **Nothing stays on disk:** each message is deleted after it is read, whatever the result; a taken or refused scan is deleted from the drop folder; temp copies are removed at once.
+- **Log:** every file added or refused is written to `dms_intake_log` with the reason, and the last 50 are shown to the Dept Admin with a link to each file. Setting up, pausing, new tokens and removal are audited (`intake_add`, `intake_pause`, `intake_resume`, `intake_new_token`, `intake_remove`).
+- **For IT:** the mail server delivers mail for `dms+*@sjvn.nic.in` (or `DMS_INTAKE_ADDRESS`) into the Maildir `<intake_dir>/mail/new`. Each scanner's drop folder is shared to that scanner alone (SMB or FTP, write only). `intake_dir` defaults to `<storage_dir>/intake`, outside the web root.
 ---
 
 ## 7. Upload pipeline
@@ -769,7 +786,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **32 / 32 tests pass, 761 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **33 / 33 tests pass, 805 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -809,6 +826,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 30 | Sharing: a contributor cannot share (audited) or list shares; the Dept Admin shares with an HR member, who gets read rights on that file only (preview, download audited `[shared]`), not the folder, other files or search, cannot edit, delete or share on; person and owner told; duplicate, oneself, a member, IT, unknown, 0 or 91 days, short reason, missing CSRF, GET and a lineage-linked account refused; Confidential view only; Restricted stops it and blocks new shares, and Internal brings it back; someone with no workspace sees a view-only share; ending by the Dept Admin (told), by the person and by date; ended shares listed; audited (52 checks) | 6.10 |
 | 31 | Compare: a viewer compares two text versions (given in either order), two lines out and two in, the changed word marked, line numbers, audited, no decrypted copy left; the same version twice, a version of another file and another department refused; identical files said so; Word paragraphs compared; a PDF with no text layer gets "no text"; a version being scanned `409`; rate limit `429` audited; a tampered version gives a clean `500` with no copy left; Restricted: the viewer cannot, the Dept Admin can (23 checks) | 6.11 |
 | 32 | Reports: a contributor, a viewer, another department and another project's Dept Admin refused (audited), the project admin and IT allowed; 30 daily, 13 and 52 weekly bars; an unknown period falls back to 30 days; files, types, classifications and open reviews match the tables; bars add up to the totals; a new upload, two opens by two people, a refusal and a 20-day check-out show up; no storage details; viewing audited; HR figures stay apart from Finance (30 checks) | 6.12 |
+| 33 | Intake: only the Dept Admin sees and sets up intake (another department refused); Restricted, empty names and other kinds refused; tokens, folder and drop folder made, address shown, setup audited. Email: two attachments stored under the sender with the subject as title, a .exe refused, the signature logo skipped, upload audited, sender notified, message and temp copies removed; the same Message-ID taken once; a name clash gets "(2)"; refused: another server's pass, our server's fail (with a forged pass below it), a viewer, another department, a stranger, no attachments; paused and old addresses refused. Scanner: stored under the Dept Admin as Confidential, a .exe refused and logged, hidden files left, a clash gets "(2)"; when the owner is no longer Dept Admin it pauses and the file waits until another Dept Admin turns it on; removal keeps the log, which shows no tokens (44 checks) | 6.13 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
@@ -878,6 +896,7 @@ Built (CLI only, each refuses a web request and takes a `GET_LOCK` so only one c
 | AV re-scan | `php dms/cli/rescan.php [--dry-run] [--limit=N] [--workspace=UUID]` | Every 15 min | Decrypts each `pending` version to a 0600 temp file, scans, deletes it. Clean → document available only if it is still the latest version, decided under a `FOR UPDATE` lock with a conditional update (F10; a quarantined document is not released automatically). Infected → version `infected`, document `quarantined`, Dept Admins notified, audit `av_quarantine`. Scanner error → stays pending, exit 1 |
 | Audit verify + anchor | `php dms/cli/verify_audit.php --quiet` | Daily (or hourly) | Recomputes the chain; on success writes `audit head rows=<n> hash=<h>` to syslog; on a break prints the row id to stderr, exit 1 (cron mails on failure) |
 | HR/ERP sync | `php dms/cli/erp_sync.php [--dry-run] <hr_export.csv>` | Nightly | **Stub** reading a CSV (`employee_id,status,department,project_code`). Leavers: all DMS roles, user ACLs and locks removed (`erp_separation`). Movers: workspace roles that no longer match removed (`erp_transfer`); new access never granted automatically, Dept Admins of the new workspace notified |
+| Email and scanner intake | `php dms/cli/intake.php [--quiet]` | Every minute | Reads the intake Maildir and the active scanners' drop folders and stores what arrived through `dms_ingest()` (6.13). Exit 2 if another run is still working |
 | Expiry reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]` | Daily (06:30 IST) | Notifies owners and Dept Admins at 30 days, 7 days and on expiry of contracts, bank guarantees and certificates, once per step per date (6.4) |
 | ClamAV signatures | `freshclam` | Hourly | — |
 
@@ -890,6 +909,7 @@ Example crontab for the PHP-FPM user (replace `/srv/sjvn` with the install folde
 15 1 * * *   cd /srv/sjvn && php dms/cli/verify_audit.php --quiet
 0 23 * * *   cd /srv/sjvn && php dms/cli/erp_sync.php /srv/hr-feed/hr_export.csv
 30 6 * * *   cd /srv/sjvn && php dms/cli/expiry_reminders.php --quiet
+* * * * *    cd /srv/sjvn && php dms/cli/intake.php --quiet
 ```
 
 Not built yet [Phase 2]:

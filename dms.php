@@ -62,6 +62,7 @@ include __DIR__ . '/partials/head.php';
       <button class="app-nav" type="button" data-nav="recycle"><?= icon('trash-2') ?>Recycle bin</button>
       <button class="app-nav" type="button" data-nav="members" hidden><?= icon('users') ?>Members</button>
       <button class="app-nav" type="button" data-nav="reports" hidden><?= icon('chart-line') ?>Reports</button>
+      <button class="app-nav" type="button" data-nav="intake" hidden><?= icon('mail') ?>Email and scanner</button>
       <button class="app-nav" type="button" data-nav="notifications"><?= icon('bell') ?>Notifications <span class="dms-count" id="dms-unread" hidden></span></button>
     </nav>
 
@@ -330,6 +331,52 @@ include __DIR__ . '/partials/head.php';
         <section class="panel-box" aria-labelledby="dms-rep-att-h">
           <h2 id="dms-rep-att-h">Needs attention</h2>
           <div id="dms-rep-att"></div>
+        </section>
+      </div>
+
+      <!-- email and scanner intake (dms/lib/intake.php) -->
+      <div class="app-view app-view--stack" data-view="intake" hidden>
+        <section class="panel-box" aria-labelledby="dms-in-add-h">
+          <h2 id="dms-in-add-h">Add an email address or a scanner</h2>
+          <p class="form__note">Files sent to the address, or scanned into the scanner's folder, are stored in the folder you choose, with the same checks as an upload. They usually arrive within two minutes.</p>
+          <p class="dms-in-warn" id="dms-in-noauth" role="note" hidden>Email intake is switched off on this server until IT names the mail server that confirms senders. Scanners work.</p>
+          <form class="form dms-in-form" id="dms-in-form" novalidate>
+            <div class="field">
+              <label for="dms-in-kind">What <abbr class="req" title="required">*</abbr></label>
+              <select id="dms-in-kind" required>
+                <option value="email">Email address: members send files as attachments</option>
+                <option value="scanner">Scanner: the scanner saves into a folder</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="dms-in-name">Name <abbr class="req" title="required">*</abbr></label>
+              <input id="dms-in-name" maxlength="80" required autocomplete="off" aria-describedby="dms-in-name-hint">
+              <span class="form__note" id="dms-in-name-hint">For example Finance mailbox, or Scanner on the third floor</span>
+            </div>
+            <div class="field">
+              <label for="dms-in-folder">Folder</label>
+              <input id="dms-in-folder" maxlength="120" value="Inbox" autocomplete="off" aria-describedby="dms-in-folder-hint">
+              <span class="form__note" id="dms-in-folder-hint">At the top of the workspace. Made if it does not exist.</span>
+            </div>
+            <div class="field">
+              <label for="dms-in-cls">Classification of the files</label>
+              <select id="dms-in-cls">
+                <option value="internal">Internal</option>
+                <option value="public">Public</option>
+                <option value="confidential">Confidential</option>
+              </select>
+            </div>
+            <div class="btn-row"><button class="btn btn--primary" type="submit"><?= icon('plus') ?><span>Add</span></button></div>
+          </form>
+          <p class="form__note">Only members who may add files to the folder can send email to it, and only from their portal email address. A scanner's files are stored under the name of the Dept Admin who set it up.</p>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-in-list-h">
+          <h2 id="dms-in-list-h">Addresses and scanners</h2>
+          <div id="dms-in-list"></div>
+        </section>
+        <section class="panel-box" aria-labelledby="dms-in-log-h">
+          <h2 id="dms-in-log-h">Recently received</h2>
+          <div id="dms-in-log"></div>
         </section>
       </div>
 

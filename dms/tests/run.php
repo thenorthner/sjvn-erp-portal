@@ -185,11 +185,14 @@ function cleanup(bool $quiet = false): void
 {
     global $db, $TMP, $NOTIF0;
     $pids = array_column(qall("SELECT id FROM dms_projects WHERE code LIKE 'DMST-%'"), 'id');
+    q("DELETE FROM dms_intake_log WHERE workspace_id IS NULL AND message_id LIKE '%@dms-test.local'");
     if ($pids) {
         $in = implode(',', array_map(static fn($i) => "'" . $db->real_escape_string($i) . "'", $pids));
         $ws = array_column(qall("SELECT id FROM dms_workspaces WHERE project_id IN ($in)"), 'id');
         if ($ws) {
             $win = implode(',', array_map(static fn($i) => "'" . $db->real_escape_string($i) . "'", $ws));
+            q("DELETE FROM dms_intake_log WHERE workspace_id IN ($win)");
+            q("DELETE FROM dms_intake_channels WHERE workspace_id IN ($win)");
             q("DELETE FROM dms_documents WHERE workspace_id IN ($win)");
             q("DELETE FROM dms_acl WHERE workspace_id IN ($win)");
             q("DELETE FROM dms_folders WHERE workspace_id IN ($win)");
@@ -1756,6 +1759,138 @@ test(32, 'Reports: Dept Admin, project admin and IT only; figures match the tabl
     $H = api('multi', 'report', ['workspace_id' => $WS_HR, 'days' => '30']);
     expect($H, 200, 'a Dept Admin of two departments sees HR too');
     check(!in_array($D, array_column($H['json']['top_files'] ?? [], 'id'), true) && ($H['json']['now']['files'] ?? -1) === (int) q1('SELECT COUNT(*) FROM dms_documents WHERE workspace_id = ? AND deleted_at IS NULL', [$WS_HR]), 'HR figures do not include Finance files');
+});
+
+/* ══ 33. email and scanner intake (dms/lib/intake.php, dms/cli/intake.php) ══════════════════════════════════ */
+test(33, 'Intake: Dept Admin sets up email and scanner; only a member who may upload, confirmed by our mail server, gets files in; same checks as an upload; forged, paused, old and duplicate mail refused; scanner files settle, clash, and stop when its owner is no longer Dept Admin', function () use ($RUN, $AUD0, $WS_FIN, $WS_HR, $ROOT, $TMP, $EMAIL) {
+    global $ENV, $USERS;
+    $dir = "$TMP/storage/intake";
+    $run = static function () use ($ROOT, $ENV): string {
+        $env = $ENV + ['DMS_INTAKE_AUTHSERV' => 'mx.test', 'DMS_INTAKE_SETTLE_S' => '0'];
+        $p = proc_open([PHP_BINARY, "$ROOT/dms/cli/intake.php"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ROOT, $env);
+        $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        proc_close($p);
+        return $out;
+    };
+    $n = 0;
+    $mail = static function (string $token, string $from, array $files, array $o = []) use ($dir, $RUN, &$n): string {
+        @mkdir("$dir/mail/new", 0770, true);
+        $n++;
+        $mid = $o['mid'] ?? "m$n.$RUN@dms-test.local";
+        $auth = $o['auth'] ?? 'mx.test; spf=pass smtp.mailfrom=' . $from . '; dmarc=pass header.from=dms-test.local';
+        $m = "Delivered-To: dms+$token@sjvn.nic.in\r\n" . ($auth !== '' ? "Authentication-Results: $auth\r\n" : '') . ($o['extra'] ?? '')
+           . "From: Someone <$from>\r\nTo: dms+$token@sjvn.nic.in\r\nSubject: " . ($o['subject'] ?? "Intake $n") . "\r\nMessage-ID: <$mid>\r\n"
+           . "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b$n\"\r\n\r\n--b$n\r\nContent-Type: text/plain\r\n\r\nPlease file.\r\n";
+        foreach ($files as $name => $data) {
+            $m .= "--b$n\r\nContent-Type: application/octet-stream; name=\"$name\"\r\nContent-Disposition: attachment; filename=\"$name\"\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($data)) . "\r\n";
+        }
+        $m .= "--b$n\r\nContent-Type: image/png\r\nContent-ID: <logo$n>\r\nContent-Disposition: inline; filename=\"logo.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b$n--\r\n";
+        file_put_contents("$dir/mail/new/" . (1000 + $n) . ".host", $m);
+        return $mid;
+    };
+    $logFor = static fn(string $mid) => qall('SELECT result, reason, file_name, document_id FROM dms_intake_log WHERE message_id = ? ORDER BY id', [$mid]);
+
+    // the Dept Admin's side
+    expect(api('fin_con', 'intake', ['workspace_id' => $WS_FIN]), 404, 'a contributor cannot see intake');
+    $l = api('fin_da', 'intake', ['workspace_id' => $WS_FIN]);
+    expect($l, 200, 'the Dept Admin can');
+    check(($l['json']['authserv_set'] ?? true) === false, 'says email is off while no mail server is named');
+    expect(post('fin_da', 'intake_add', ['workspace_id' => $WS_FIN, 'kind' => 'email', 'name' => 'Mailbox', 'classification' => 'restricted']), 422, 'Restricted is refused');
+    expect(post('fin_da', 'intake_add', ['workspace_id' => $WS_FIN, 'kind' => 'email', 'name' => ' ']), 422, 'a name is needed');
+    expect(post('fin_da', 'intake_add', ['workspace_id' => $WS_FIN, 'kind' => 'fax', 'name' => 'Fax']), 422, 'only email or scanner');
+    expect(post('hr_mem', 'intake_add', ['workspace_id' => $WS_FIN, 'kind' => 'email', 'name' => 'X']), 404, 'another department cannot add');
+    expect(post('fin_da', 'intake_add', ['workspace_id' => $WS_FIN, 'kind' => 'email', 'name' => "Mailbox $RUN", 'folder' => "Inbox $RUN"]), 200, 'email address added');
+    expect(post('fin_da', 'intake_add', ['workspace_id' => $WS_FIN, 'kind' => 'scanner', 'name' => "Scanner $RUN", 'folder' => "Scans $RUN", 'classification' => 'confidential']), 200, 'scanner added');
+    $E = qall("SELECT * FROM dms_intake_channels WHERE workspace_id = ? AND name = ?", [$WS_FIN, "Mailbox $RUN"])[0] ?? [];
+    $S = qall("SELECT * FROM dms_intake_channels WHERE workspace_id = ? AND name = ?", [$WS_FIN, "Scanner $RUN"])[0] ?? [];
+    $inbox = (string) q1('SELECT id FROM dms_folders WHERE workspace_id = ? AND name = ? AND deleted_at IS NULL', [$WS_FIN, "Inbox $RUN"]);
+    check($E && $S && $inbox !== '' && preg_match('/^[a-z2-9]{20}$/', $E['token']) && is_dir("$dir/scan/{$S['token']}"), 'tokens, the folder and the drop folder made');
+    $l = api('fin_da', 'intake', ['workspace_id' => $WS_FIN])['json'] ?? [];
+    $mine = array_values(array_filter($l['channels'] ?? [], static fn($c) => $c['id'] === $E['id']));
+    check(($mine[0]['address'] ?? '') === "dms+{$E['token']}@sjvn.nic.in" && ($mine[0]['folder_name'] ?? '') === "Inbox $RUN", 'the address is shown');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'intake_add' AND workspace_id = ?", [$AUD0, $WS_FIN]) >= 2, 'setting up is audited');
+
+    // email: a good message with two files, a signature logo and a file of a refused type
+    $good = $mail($E['token'], $EMAIL('fin_con'), ["Bill $RUN.pdf" => pdf("bill $RUN"), "notes $RUN.txt" => "plain notes $RUN\n", "run $RUN.exe" => "MZ\x90\x00 not allowed"], ['subject' => "Invoices $RUN"]);
+    $out = $run();
+    $g = $logFor($good);
+    check(count($g) === 3 && count(array_filter($g, static fn($x) => $x['result'] === 'imported')) === 2, 'two files in, the .exe refused, the logo ignored', [$g, $out]);
+    $doc = qall('SELECT * FROM dms_documents WHERE folder_id = ? AND name = ?', [$inbox, "Bill $RUN.pdf"])[0] ?? [];
+    check($doc && (int) $doc['owner_id'] === $USERS['fin_con'] && $doc['title'] === "Invoices $RUN" && $doc['tags'] === 'email' && $doc['classification'] === 'internal', 'stored under the sender, with the subject as title', $doc);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'upload' AND object_id = ? AND detail LIKE '%email intake%'", [$AUD0, $doc['id'] ?? '']) === 1, 'the upload is audited as intake');
+    check((int) q1("SELECT COUNT(*) FROM dms_notifications WHERE user_id = ? AND kind = 'intake' AND message LIKE ?", [$USERS['fin_con'], "%Invoices $RUN%2 files were added%"]) === 1, 'the sender is told');
+    check(!glob("$dir/mail/new/*"), 'the message is removed');
+    check(!glob("$TMP/storage/tmp/intake-*"), 'no copy left in tmp');
+
+    $mail($E['token'], $EMAIL('fin_con'), ["Bill $RUN.pdf" => pdf("bill again $RUN")], ['mid' => $good]);
+    $run();
+    check(count($logFor($good)) === 3, 'the same message delivered twice is taken once');
+
+    // same name again in a new message: stored as "(2)"
+    $again = $mail($E['token'], $EMAIL('fin_con'), ["Bill $RUN.pdf" => pdf("bill two $RUN")]);
+    $run();
+    check(($logFor($again)[0]['file_name'] ?? '') === "Bill $RUN (2).pdf", 'a name clash gets (2)', $logFor($again));
+
+    // refusals
+    $cases = [
+        'forged (another server says pass)' => [$EMAIL('fin_con'), ['auth' => 'evil.example; dmarc=pass'], 'could not confirm'],
+        'our server says fail' => [$EMAIL('fin_con'), ['auth' => 'mx.test; spf=fail smtp.mailfrom=x@evil.example; dmarc=fail', 'extra' => "Authentication-Results: mx.test; dmarc=pass\r\n"], 'could not confirm'],
+        'a viewer' => [$EMAIL('fin_view'), [], 'may not add'],
+        'a member of another department' => [$EMAIL('hr_mem'), [], 'may not add'],
+        'not a portal user' => ["stranger.$RUN@dms-test.local", [], 'not an active portal user'],
+    ];
+    foreach ($cases as $label => [$from, $o, $why]) {
+        $mid = $mail($E['token'], $from, ["x $RUN.txt" => "x\n"], $o);
+        $run();
+        $r = $logFor($mid);
+        check(count($r) === 1 && $r[0]['result'] === 'refused' && str_contains((string) $r[0]['reason'], $why), "refused: $label", $r);
+    }
+    $mid = $mail($E['token'], $EMAIL('fin_con'), []);
+    $run();
+    check(str_contains((string) ($logFor($mid)[0]['reason'] ?? ''), 'no attachments'), 'refused: no attachments');
+    check(!q1("SELECT COUNT(*) FROM dms_documents WHERE folder_id = ? AND name = ?", [$inbox, "x $RUN.txt"]), 'nothing refused was stored');
+
+    expect(post('fin_da', 'intake_change', ['id' => $E['id'], 'op' => 'pause']), 200, 'paused');
+    $mid = $mail($E['token'], $EMAIL('fin_con'), ["p $RUN.txt" => "p\n"]);
+    $run();
+    check(str_contains((string) ($logFor($mid)[0]['reason'] ?? ''), 'paused'), 'refused while paused');
+    expect(post('fin_da', 'intake_change', ['id' => $E['id'], 'op' => 'resume']), 200, 'turned on');
+    expect(post('hr_mem', 'intake_change', ['id' => $E['id'], 'op' => 'pause']), 404, 'another department cannot change it');
+    expect(post('fin_da', 'intake_change', ['id' => $E['id'], 'op' => 'new_token']), 200, 'new address');
+    $mid = $mail($E['token'], $EMAIL('fin_con'), ["o $RUN.txt" => "o\n"]);
+    $run();
+    check(($logFor($mid)[0]['reason'] ?? '') === 'Not sent to an intake address in use.', 'the old address no longer works', $logFor($mid));
+
+    // scanner
+    $sd = "$dir/scan/{$S['token']}";
+    file_put_contents("$sd/scan_0001.pdf", pdf("scan one $RUN"));
+    file_put_contents("$sd/virus.exe", "MZ bad");
+    file_put_contents("$sd/.partial", 'hidden');
+    $run();
+    $scans = (string) q1('SELECT id FROM dms_folders WHERE workspace_id = ? AND name = ? AND deleted_at IS NULL', [$WS_FIN, "Scans $RUN"]);
+    $sdoc = qall('SELECT * FROM dms_documents WHERE folder_id = ? AND name = ?', [$scans, 'scan_0001.pdf'])[0] ?? [];
+    check($sdoc && (int) $sdoc['owner_id'] === $USERS['fin_da'] && $sdoc['classification'] === 'confidential' && $sdoc['tags'] === 'scan', 'the scan is stored under the Dept Admin, Confidential', $sdoc);
+    check(!is_file("$sd/scan_0001.pdf") && !is_file("$sd/virus.exe") && is_file("$sd/.partial"), 'taken and refused files removed, hidden ones left');
+    check((int) q1("SELECT COUNT(*) FROM dms_intake_log WHERE channel_id = ? AND file_name = 'virus.exe' AND result = 'refused'", [$S['id']]) === 1, 'the refused scan is logged');
+    file_put_contents("$sd/scan_0001.pdf", pdf("scan two $RUN"));
+    $run();
+    check((int) q1('SELECT COUNT(*) FROM dms_documents WHERE folder_id = ? AND name = ?', [$scans, 'scan_0001 (2).pdf']) === 1, 'a second scan of the same name gets (2)');
+
+    // the owner is no longer Dept Admin: the scanner pauses, the file waits
+    q('UPDATE dms_intake_channels SET created_by = ? WHERE id = ?', [$USERS['fin_con'], $S['id']]);
+    file_put_contents("$sd/scan_0002.pdf", pdf("scan three $RUN"));
+    $run();
+    check(q1('SELECT status FROM dms_intake_channels WHERE id = ?', [$S['id']]) === 'paused' && is_file("$sd/scan_0002.pdf"), 'paused and the file waits');
+    expect(post('fin_da', 'intake_change', ['id' => $S['id'], 'op' => 'resume']), 200, 'another Dept Admin turns it on');
+    check((int) q1('SELECT created_by FROM dms_intake_channels WHERE id = ?', [$S['id']]) === $USERS['fin_da'], 'and takes it over');
+    $run();
+    check(!is_file("$sd/scan_0002.pdf") && (int) q1('SELECT COUNT(*) FROM dms_documents WHERE folder_id = ? AND name = ?', [$scans, 'scan_0002.pdf']) === 1, 'the waiting file arrives');
+    @unlink("$sd/.partial");
+
+    expect(post('fin_da', 'intake_change', ['id' => $S['id'], 'op' => 'remove']), 200, 'removed');
+    $l = api('fin_da', 'intake', ['workspace_id' => $WS_FIN])['json'] ?? [];
+    check(!in_array($S['id'], array_column($l['channels'] ?? [], 'id'), true) && count($l['log'] ?? []) > 5, 'gone from the list; the log stays');
+    check(!array_filter($l['log'] ?? [], static fn($x) => isset($x['token'])) && !str_contains((string) json_encode($l['log'] ?? []), $S['token']), 'the log does not show tokens');
 });
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */

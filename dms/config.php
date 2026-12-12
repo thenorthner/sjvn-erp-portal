@@ -40,6 +40,16 @@ $cfg = [
     'denied_alert'     => 10,                       // this many denied attempts in the window → alert row
 
     'break_glass_hours'=> 2,
+
+    // Email and scanner intake (dms/lib/intake.php, dms/cli/intake.php). Empty intake_dir = <storage_dir>/intake.
+    // The mail server delivers mail for intake_address ({token} = the channel's token) into <intake_dir>/mail/new (Maildir).
+    // intake_authserv_id: the authserv-id our own receiving mail server writes in Authentication-Results. Empty = every
+    // email is refused, because the sender cannot be confirmed.
+    'intake_dir'       => $env('DMS_INTAKE_DIR', ''),
+    'intake_address'   => $env('DMS_INTAKE_ADDRESS', 'dms+{token}@sjvn.nic.in'),
+    'intake_authserv_id' => $env('DMS_INTAKE_AUTHSERV', ''),
+    'intake_mail_max_mb' => (int) $env('DMS_INTAKE_MAIL_MAX_MB', 25),
+    'intake_settle_s'  => (int) $env('DMS_INTAKE_SETTLE_S', 30),   // a scanned file untouched this long is complete
     'folder_template'  => ['Contracts', 'Drawings', 'Approvals', 'Correspondence', 'MoMs'],
 
     // Allowlist: extension => acceptable sniffed MIME types.

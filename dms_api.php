@@ -10,9 +10,9 @@ $u = dms_require_user(true);
 $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
-const DMS_GET_ACTIONS  = ['report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
+const DMS_GET_ACTIONS  = ['intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
-const DMS_POST_ACTIONS = ['share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+const DMS_POST_ACTIONS = ['intake_add', 'intake_change', 'share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -138,6 +138,32 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── email and scanner intake (dms/lib/intake.php): the Dept Admin's side ── */
+    case 'intake':
+    case 'intake_add': {
+        if (!dms_intake_available()) dms_json(['error' => 'Email and scanner intake is not set up on this server.'], 503);
+        $wsId = $action === 'intake' ? $str('workspace_id') : (string) ($in['workspace_id'] ?? '');
+        $ws = dms_is_uuid($wsId) ? dms_workspace($wsId) : null;
+        if (!$ws) dms_not_found();
+        if (dms_ws_role($u, $wsId) !== 'dept_admin') dms_deny($action, 'workspace', $wsId, $wsId);
+        if ($action === 'intake') {
+            dms_json(dms_intake_list($wsId) + ['authserv_set' => trim((string) $DMS_CFG['intake_authserv_id']) !== '']);
+        }
+        if (dms_ws_read_only($ws)) dms_json(['error' => 'This workspace is read-only.'], 409);
+        $r = dms_intake_add($u, $ws, (string) ($in['kind'] ?? ''), (string) ($in['name'] ?? ''), (string) ($in['folder'] ?? ''), (string) ($in['classification'] ?? 'internal'));
+        if (!$r['ok']) dms_json(['error' => $r['error']], $r['code']);
+        dms_json(['ok' => true, 'id' => $r['id']]);
+    }
+    case 'intake_change': {
+        if (!dms_intake_available()) dms_json(['error' => 'Email and scanner intake is not set up on this server.'], 503);
+        $ch = dms_intake_channel((string) ($in['id'] ?? ''));
+        if (!$ch) dms_not_found();
+        if (dms_ws_role($u, $ch['workspace_id']) !== 'dept_admin') dms_deny('intake_change', 'workspace', $ch['workspace_id'], $ch['workspace_id']);
+        $r = dms_intake_update($u, $ch, (string) ($in['op'] ?? ''));
+        if (!$r['ok']) dms_json(['error' => $r['error']], $r['code']);
+        dms_json(['ok' => true]);
     }
 
     /* ── the department's figures (dms/lib/reports.php) ── */

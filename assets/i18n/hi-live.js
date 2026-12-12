@@ -23,6 +23,25 @@ function hiLead(a) {
 }
 window.I18N_HI = {
   exact: {
+    /* email and scanner intake (dms/lib/intake.php) */
+    'Email and scanner': 'ईमेल और स्कैनर', 'No email address or scanner yet.': 'अभी कोई ईमेल पता या स्कैनर नहीं।', 'Nothing received yet.': 'अभी कुछ प्राप्त नहीं हुआ।',
+    'By': 'किससे', 'Result': 'परिणाम', 'Copy': 'कॉपी करें', 'Address copied.': 'पता कॉपी हो गया।',
+    'Select the address and copy it.': 'पता चुनकर कॉपी करें।', 'Drop folder for the scanner (IT shares it on the network):': 'स्कैनर का फ़ोल्डर (आईटी इसे नेटवर्क पर साझा करता है):',
+    'Turn on': 'चालू करें', 'Pause': 'रोकें', 'New address': 'नया पता', 'New folder name': 'नया फ़ोल्डर नाम', 'Email': 'ईमेल', 'Scanner': 'स्कैनर', 'Paused': 'रुका हुआ', 'On': 'चालू',
+    'Not used yet.': 'अभी उपयोग नहीं हुआ।', 'Recently received': 'हाल में प्राप्त', 'Add': 'जोड़ें', 'Set up by': 'किसने सेट किया', 'Last file': 'अंतिम फ़ाइल', 'A former Dept Admin': 'पूर्व डिपार्टमेंट एडमिन', 'Deleted: set this up again': 'हटा दिया गया: फिर से सेट करें', 'Give it a name.': 'इसे नाम दें।',
+    'Scanned files will be stored under your name from now on.': 'अब से स्कैन की गई फ़ाइलें आपके नाम से रखी जाएँगी।',
+    'The old address stops working at once. Tell the people who use it.': 'पुराना पता तुरंत काम करना बंद कर देगा। इसका उपयोग करने वालों को बताएँ।',
+    'The scanner must be set up again with the new folder name. Ask IT to change the share.': 'स्कैनर को नए फ़ोल्डर नाम के साथ फिर से सेट करना होगा। आईटी से शेयर बदलवाएँ।',
+    'Nothing more will arrive through it. Files already added stay.': 'इसके ज़रिए अब कुछ नहीं आएगा। पहले से जोड़ी गई फ़ाइलें बनी रहेंगी।',
+    'Not sent to an intake address in use.': 'उपयोग में चल रहे प्राप्ति पते पर नहीं भेजा गया।', 'This address is no longer in use.': 'यह पता अब उपयोग में नहीं है।',
+    'The message was empty.': 'संदेश खाली था।', 'This address is paused.': 'यह पता रुका हुआ है।', 'The sender address could not be read.': 'प्रेषक का पता पढ़ा नहीं जा सका।',
+    'The sender is not an active portal user.': 'प्रेषक सक्रिय पोर्टल उपयोगकर्ता नहीं है।',
+    'The mail server could not confirm the sender (SPF, DKIM or DMARC).': 'मेल सर्वर प्रेषक की पुष्टि नहीं कर सका (SPF, DKIM या DMARC)।',
+    'The target folder was deleted. The Dept Admin must set the address up again.': 'लक्ष्य फ़ोल्डर हटा दिया गया। डिपार्टमेंट एडमिन को पता फिर से सेट करना होगा।',
+    'The sender may not add files to this folder.': 'प्रेषक इस फ़ोल्डर में फ़ाइलें नहीं जोड़ सकता।', 'The message had no attachments.': 'संदेश में कोई अटैचमेंट नहीं था।',
+    'The file could not be stored.': 'फ़ाइल रखी नहीं जा सकी।',
+    'Files that arrive by email or scanner can be Public, Internal or Confidential. Mark a file Restricted after it arrives.': 'ईमेल या स्कैनर से आने वाली फ़ाइलें सार्वजनिक, आंतरिक या गोपनीय हो सकती हैं। प्रतिबंधित करना हो तो फ़ाइल आने के बाद करें।',
+    'Choose email or scanner.': 'ईमेल या स्कैनर चुनें।',
     /* reports (dms/lib/reports.php) */
     'Reports': 'रिपोर्ट', 'Loading the figures…': 'आँकड़े लोड हो रहे हैं…', 'Uploads': 'अपलोड', 'Opens': 'खोले गए', 'Reviews in progress': 'चल रही समीक्षाएँ',
     'Refused attempts': 'अस्वीकृत प्रयास', 'Not allowed by the DMS. Each is in the audit log.': 'DMS ने अनुमति नहीं दी। हर प्रयास ऑडिट लॉग में दर्ज है।',
@@ -718,6 +737,13 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* intake */
+    [/^Ways for files to arrive in (.+) without uploading them one by one\.$/, '$1 में फ़ाइलें एक-एक करके अपलोड किए बिना लाने के तरीके।'],
+    [/^Turn on (.+)\?$/, '$1 चालू करें?'],
+    [/^Give (.+) a new address\?$/, '$1 को नया पता दें?'],
+    [/^Give (.+) a new folder name\?$/, '$1 को नया फ़ोल्डर नाम दें?'],
+    [/^The message is larger than (\d+) MB\.$/, 'संदेश $1 MB से बड़ा है।'],
+    [/^More than (\d+) attachments in one message\.$/, 'एक संदेश में $1 से अधिक अटैचमेंट।'],
     /* reports */
     [/^Figures for (.+): files, storage, activity and reviews\.$/, '$1 के आँकड़े: फ़ाइलें, संग्रहण, गतिविधि और समीक्षाएँ।'],
     [/^From (.+?) to (.+?)\. Figures as of (.+)\.$/, '$1 से $2 तक। आँकड़े $3 के अनुसार।'],

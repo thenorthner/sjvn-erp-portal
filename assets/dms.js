@@ -285,9 +285,9 @@
     var wsChanged = !state.ws || state.ws.id !== ws.id;
     state.ws = ws;
     $('dms-ws').value = ws.id;
-    var views = ['files', 'search', 'mine', 'reviews', 'recycle', 'members', 'reports', 'notifications'];
+    var views = ['files', 'search', 'mine', 'reviews', 'recycle', 'members', 'reports', 'intake', 'notifications'];
     var v = views.indexOf(h.v) !== -1 ? h.v : 'files';
-    if ((v === 'members' || v === 'reports') && !isDA()) v = 'files';
+    if ((v === 'members' || v === 'reports' || v === 'intake') && !isDA()) v = 'files';
     if (v === 'recycle' && !canWriteRole()) v = 'files';
     if (wsChanged) { renderWsChrome(); loadQuota(); refreshCheckoutCount(); }
     var f = UUID.test(h.f || '') ? h.f : ws.root_id;
@@ -311,6 +311,7 @@
       reviews: ['Reviews', 'Documents waiting for your decision, and the reviews you have sent.'],
       recycle: ['Recycle bin', isDA() ? 'Deleted folders and files of this workspace.' : 'Folders and files you deleted.'],
       members: ['Members', 'Who can open ' + (state.ws ? state.ws.label : 'this workspace') + ', and what they can do.'],
+      intake: ['Email and scanner', 'Ways for files to arrive in ' + (state.ws ? state.ws.label : 'this workspace') + ' without uploading them one by one.'],
       reports: ['Reports', 'Figures for ' + (state.ws ? state.ws.label : 'this workspace') + ': files, storage, activity and reviews.'],
       notifications: ['Notifications', 'Messages about your documents and access.']
     };
@@ -321,6 +322,7 @@
     if (v === 'recycle') loadBin();
     if (v === 'members') loadMembers();
     if (v === 'reports') loadReport();
+    if (v === 'intake') loadIntake();
     if (v === 'notifications') loadNotifs();
     if (v === 'mine') loadMine();
     if (v === 'reviews') document.dispatchEvent(new CustomEvent('dms:view', { detail: { view: v } }));
@@ -369,7 +371,7 @@
   $('dms-ws').addEventListener('change', function () {
     var w = state.workspaces.filter(function (x) { return x.id === $('dms-ws').value; })[0];
     if (!w) return;
-    var v = (state.view === 'members' || state.view === 'reports') && w.role !== 'dept_admin' ? null : (state.view === 'files' ? null : state.view);
+    var v = (state.view === 'members' || state.view === 'reports' || state.view === 'intake') && w.role !== 'dept_admin' ? null : (state.view === 'files' ? null : state.view);
     go({ ws: w.id, f: w.root_id, v: v });
   });
 
@@ -381,6 +383,7 @@
       w.read_only ? [el('span', { 'aria-hidden': 'true', text: '·' }), el('span', { text: 'Read only' })] : null]);
     document.querySelector('[data-nav="members"]').hidden = w.role !== 'dept_admin';
     document.querySelector('[data-nav="reports"]').hidden = w.role !== 'dept_admin';
+    document.querySelector('[data-nav="intake"]').hidden = w.role !== 'dept_admin';
     document.querySelector('[data-nav="recycle"]').hidden = !(w.role === 'dept_admin' || w.role === 'contributor');
     var note = $('dms-access-note');
     var msg = '';
@@ -2033,6 +2036,86 @@
       download: 'dms-report-' + r.workspace.label.replace(/[^A-Za-z0-9]+/g, '-') + '-' + r.period.to + '.csv' });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+
+  /* ── email and scanner intake (dms/lib/intake.php) ─────────────── */
+  var CLS_LABEL = { public: 'Public', internal: 'Internal', confidential: 'Confidential' };
+  function loadIntake() {
+    if (!state.ws) return;
+    var list = $('dms-in-list'), log = $('dms-in-log');
+    api('intake', { workspace_id: state.ws.id }).then(function (r) {
+      if (state.view !== 'intake') return;
+      $('dms-in-noauth').hidden = !!r.authserv_set;
+      clear(list);
+      if (!r.channels.length) list.appendChild(el('p', { class: 'form__note', text: 'No email address or scanner yet.' }));
+      else list.appendChild(el('ul', { class: 'dms-in-cards', role: 'list' }, r.channels.map(intakeCard)));
+      clear(log);
+      if (!r.log.length) { log.appendChild(el('p', { class: 'form__note', text: 'Nothing received yet.' })); return; }
+      log.appendChild(el('div', { class: 'tbl-wrap' }, el('table', { class: 'tbl' },
+        el('caption', { class: 'sr-only', text: 'Recently received' }),
+        el('thead', null, el('tr', null, ['When', 'By', 'File', 'Result'].map(function (h) { return el('th', { scope: 'col', text: h }); }))),
+        el('tbody', null, r.log.map(function (x) {
+          var who = x.sender ? el('span', null, el('span', { 'data-no-i18n': '', text: x.sender }), x.subject ? el('small', { class: 'dms-in-sub', 'data-no-i18n': '', text: x.subject }) : null)
+            : el('span', { 'data-no-i18n': '', text: x.channel || '' });
+          var file = x.document_id ? el('button', { type: 'button', class: 'dms-name', onclick: function () { go({ ws: state.ws.id, f: x.folder_id, v: 'files', d: x.document_id }); } },
+            fileIcon(x.file_name), el('span', null, el('span', { class: 'dms-name__file', 'data-no-i18n': '', text: x.file_name })))
+            : el('span', { 'data-no-i18n': '', text: x.file_name || '—' });
+          return el('tr', null,
+            el('td', { class: 'num', text: when(x.received_at + 'Z') }),
+            el('td', null, who),
+            el('td', null, file),
+            el('td', null, x.result === 'imported' ? el('span', { class: 'dms-chip dms-chip--ok', text: 'Added' })
+              : el('span', null, el('span', { class: 'dms-chip dms-chip--bad', text: 'Refused' }), el('small', { class: 'dms-in-sub', text: x.reason || '' }))));
+        })))));
+    }).catch(fail);
+  }
+  function intakeCard(c) {
+    var paused = c.status !== 'active';
+    var where = c.kind === 'email'
+      ? el('div', { class: 'dms-in-addr' }, el('code', { 'data-no-i18n': '', text: c.address }),
+          el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Copy', onclick: function () {
+            (navigator.clipboard ? navigator.clipboard.writeText(c.address) : Promise.reject()).then(function () { flash('Address copied.'); }, function () { flash('Select the address and copy it.', true); }); } }))
+      : el('div', { class: 'dms-in-addr' }, el('span', { class: 'form__note', text: 'Drop folder for the scanner (IT shares it on the network):' }), el('code', { 'data-no-i18n': '', text: c.drop_folder }));
+    var acts = el('div', { class: 'row-actions' },
+      el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: paused ? 'Turn on' : 'Pause', onclick: function () { changeIntake(c, paused ? 'resume' : 'pause'); } }),
+      el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: c.kind === 'email' ? 'New address' : 'New folder name', onclick: function () { changeIntake(c, 'new_token'); } }),
+      el('button', { type: 'button', class: 'btn btn--danger btn--sm', text: 'Remove', onclick: function () { changeIntake(c, 'remove'); } }));
+    return el('li', { class: 'dms-in-card' + (paused ? ' is-paused' : '') },
+      el('div', { class: 'dms-in-card__head' },
+        el('span', { class: 'dms-in-card__name', 'data-no-i18n': '', text: c.name }),
+        el('span', { class: 'dms-chip', text: c.kind === 'email' ? 'Email' : 'Scanner' }),
+        paused ? el('span', { class: 'dms-chip dms-chip--wait', text: 'Paused' }) : el('span', { class: 'dms-chip dms-chip--ok', text: 'On' })),
+      where,
+      el('dl', { class: 'dms-in-meta' },
+        el('div', null, el('dt', { text: 'Folder' }), el('dd', null, el('span', { 'data-no-i18n': '', text: c.folder_name }),
+          c.folder_gone ? el('span', { class: 'dms-chip dms-chip--bad', text: 'Deleted: set this up again' }) : null)),
+        el('div', null, el('dt', { text: 'Classification' }), el('dd', { text: CLS_LABEL[c.classification] })),
+        el('div', null, el('dt', { text: 'Set up by' }), el('dd', null, c.created_by ? el('span', { 'data-no-i18n': '', text: c.created_by }) : el('span', { text: 'A former Dept Admin' }))),
+        el('div', null, el('dt', { text: 'Last file' }), el('dd', { text: c.last_used_at ? when(c.last_used_at + 'Z') : 'Not used yet.' }))),
+      acts);
+  }
+  function changeIntake(c, op) {
+    var ask = {
+      pause: null,
+      resume: c.kind === 'scanner' ? ['Turn on ' + c.name + '?', 'Scanned files will be stored under your name from now on.', 'Turn on'] : null,
+      new_token: c.kind === 'email'
+        ? ['Give ' + c.name + ' a new address?', 'The old address stops working at once. Tell the people who use it.', 'New address']
+        : ['Give ' + c.name + ' a new folder name?', 'The scanner must be set up again with the new folder name. Ask IT to change the share.', 'New folder name'],
+      remove: ['Remove ' + c.name + '?', 'Nothing more will arrive through it. Files already added stay.', 'Remove', true]
+    }[op];
+    (ask ? confirmBox(ask[0], ask[1], ask[2], ask[3]) : Promise.resolve(true)).then(function (ok) {
+      if (!ok) return;
+      post('intake_change', { id: c.id, op: op }).then(function () { loadIntake(); }).catch(fail);
+    });
+  }
+  $('dms-in-kind').addEventListener('change', function () { var f = $('dms-in-folder'); if (f.value === 'Inbox' || f.value === 'Scans') f.value = this.value === 'scanner' ? 'Scans' : 'Inbox'; });
+  $('dms-in-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var name = $('dms-in-name');
+    if (!name.value.trim()) { name.setAttribute('aria-invalid', 'true'); name.focus(); flash('Give it a name.', true); return; }
+    name.removeAttribute('aria-invalid');
+    post('intake_add', { workspace_id: state.ws.id, kind: $('dms-in-kind').value, name: name.value, folder: $('dms-in-folder').value, classification: $('dms-in-cls').value })
+      .then(function () { name.value = ''; flash('Added.'); loadIntake(); }).catch(fail);
   });
 
   /* ── comparing two versions (dms/lib/compare.php) ───────────────── */

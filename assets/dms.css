@@ -173,6 +173,24 @@
   border-radius: var(--d-r-card); padding: 10px 14px; }
 .page-dms .dms-shared__main { min-width: 0; flex: 1 1 280px; }
 .page-dms .dms-shared__until { font-size: 13px; color: var(--d-ink-2); white-space: nowrap; }
+/* email and scanner intake (dms/lib/intake.php) */
+.page-dms .dms-in-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; align-items: start; }
+.page-dms .dms-in-form .field { margin: 0; }
+.page-dms .dms-in-form .btn-row { align-self: end; }
+.page-dms .dms-in-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.page-dms .dms-in-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--d-line); border-radius: var(--d-r-card); background: var(--d-panel); }
+.page-dms .dms-in-card.is-paused { background: var(--d-sunk); }
+.page-dms .dms-in-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-dms .dms-in-card__name { font: 600 15px/22px var(--d-sans); color: var(--d-ink); margin-right: 4px; }
+.page-dms .dms-in-card .form__note { margin: 0; }
+.page-dms .dms-in-addr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-dms .dms-in-addr code { font: 500 14px/20px var(--d-mono); color: var(--d-ink); background: var(--d-sunk); border: 1px solid var(--d-line); border-radius: 6px; padding: 4px 8px; overflow-wrap: anywhere; user-select: all; }
+.page-dms .dms-in-warn { margin: 8px 0 12px; padding: 10px 12px; border-radius: var(--d-r-ctl); background: var(--d-warn-soft); color: var(--d-warn); font: 500 14px/20px var(--d-sans); }
+.page-dms .dms-in-meta { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; font: 400 13px/20px var(--d-sans); }
+.page-dms .dms-in-meta div { display: flex; gap: 6px; align-items: center; }
+.page-dms .dms-in-meta dt { color: var(--d-ink-3); }
+.page-dms .dms-in-meta dd { margin: 0; color: var(--d-ink); display: flex; gap: 6px; align-items: center; }
+.page-dms .dms-in-sub { display: block; color: var(--d-ink-3); font-size: 12px; line-height: 16px; }
 /* reports (dms/lib/reports.php). One series per chart, so one hue: a lighter step of the navy (passes the chart band, 3:1 on white) */
 .page-dms { --d-chart: #3a5ca8; }
 .page-dms .dms-rep-head { flex-wrap: wrap; gap: 8px 16px; }
