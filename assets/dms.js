@@ -26,7 +26,8 @@
   var state = {
     workspaces: [], ws: null, view: 'files',
     folderId: null, page: 1, sort: 'name', dir: 'asc', filter: '',
-    listing: null, openDoc: null, ended: false
+    listing: null, openDoc: null, ended: false,
+    sel: {}   // selected files of the current listing: id → row
   };
 
   /* ── small helpers ─────────────────────────────────────────────── */
@@ -290,7 +291,7 @@
     if (v === 'recycle' && !canWriteRole()) v = 'files';
     if (wsChanged) { renderWsChrome(); loadQuota(); refreshCheckoutCount(); }
     var f = UUID.test(h.f || '') ? h.f : ws.root_id;
-    if (f !== state.folderId) { state.page = 1; state.filter = ''; $('dms-filter').value = ''; }
+    if (f !== state.folderId) { state.page = 1; state.filter = ''; $('dms-filter').value = ''; state.sel = {}; }
     state.folderId = f;
     showView(v);
     if (v === 'files') loadList().then(function () { if (UUID.test(h.d || '')) openDoc(h.d); });
@@ -475,6 +476,9 @@
       else th.removeAttribute('aria-sort');
     });
 
+    var listed = {};
+    (data.documents || []).forEach(function (d) { listed[d.id] = d; });
+    Object.keys(state.sel).forEach(function (id) { if (listed[id]) state.sel[id] = listed[id]; else delete state.sel[id]; });
     var body = clear($('dms-list-body'));
     var folders = data.page === 1 ? (data.folders || []) : [];
     folders.forEach(function (c) { body.appendChild(folderRowEl(c)); });
@@ -490,6 +494,7 @@
     $('dms-page-text').textContent = 'Page ' + data.page + ' of ' + data.pages + ' (' + data.total + ' files)';
     pager.querySelector('[data-page="prev"]').disabled = data.page <= 1;
     pager.querySelector('[data-page="next"]').disabled = data.page >= data.pages;
+    renderBulk();
     document.dispatchEvent(new CustomEvent('dms:list', { detail: { ids: (data.documents || []).map(function (d) { return d.id; }) } }));
   }
 
@@ -520,8 +525,10 @@
         icon('download'), el('span', { class: 'sr-only', text: 'Download ' + d.name }), el('span', { 'aria-hidden': 'true', text: 'Download' })));
     }
     actions.appendChild(docMenu(d));
-    return el('tr', { class: 'dms-row', 'data-doc': d.id },
-      el('td', null, open, el('div', { class: 'dms-chips' }, statusChips(d))),
+    var cb = el('input', { type: 'checkbox', class: 'dms-sel', 'aria-label': 'Select ' + d.name, checked: state.sel[d.id] ? true : null });
+    cb.addEventListener('change', function () { if (cb.checked) state.sel[d.id] = d; else delete state.sel[d.id]; renderBulk(); });
+    return el('tr', { class: 'dms-row' + (state.sel[d.id] ? ' is-selected' : ''), 'data-doc': d.id },
+      el('td', null, el('div', { class: 'dms-namecell' }, el('span', { class: 'dms-selcell' }, cb), open), el('div', { class: 'dms-chips' }, statusChips(d))),
       el('td', null, classBadge(d.classification, d.perms)),
       el('td', { class: 'num', text: d.version_no ? 'v' + d.version_no : '' }),
       el('td', { class: 'num', text: d.size || '' }),
@@ -637,11 +644,136 @@
     });
   }
 
+  /* ── several files at once (dms/lib/bulk.php) ─────────────────── */
+  function selected() { return Object.keys(state.sel).map(function (id) { return state.sel[id]; }); }
+  function renderBulk() {
+    var all = selected(), n = all.length, bar = $('dms-bulkbar');
+    var rows = state.listing ? (state.listing.documents || []) : [];
+    var sa = $('dms-sel-all');
+    sa.hidden = !rows.length;
+    sa.checked = rows.length > 0 && n === rows.length;
+    sa.indeterminate = n > 0 && n < rows.length;
+    document.querySelectorAll('#dms-list-body tr[data-doc]').forEach(function (tr) { tr.classList.toggle('is-selected', !!state.sel[tr.getAttribute('data-doc')]); });
+    bar.hidden = n === 0;
+    if (!n) return;
+    var can = function (p) { return all.filter(function (d) { return has(d.perms, p); }).length; };
+    $('dms-bulk-count').textContent = n === 1 ? '1 file selected' : n + ' files selected';
+    $('dms-bulk-zip').disabled = !can('DOWNLOAD');
+    $('dms-bulk-move').disabled = !can('MOVE');
+    $('dms-bulk-class').disabled = !can('EDIT_METADATA');
+    $('dms-bulk-del').disabled = !can('DELETE');
+  }
+  $('dms-sel-all').addEventListener('change', function () {
+    var on = this.checked;
+    state.sel = {};
+    if (on && state.listing) (state.listing.documents || []).forEach(function (d) { state.sel[d.id] = d; });
+    document.querySelectorAll('#dms-list-body .dms-sel').forEach(function (c) { c.checked = on; });
+    renderBulk();
+  });
+  $('dms-bulk-clear').addEventListener('click', function () {
+    state.sel = {};
+    document.querySelectorAll('#dms-list-body .dms-sel').forEach(function (c) { c.checked = false; });
+    renderBulk();
+    $('dms-filter').focus();
+  });
+  /** The selected files that allow $perm, and a sentence about the ones left out. */
+  function usable(perm) {
+    var all = selected(), ok = all.filter(function (d) { return has(d.perms, perm); });
+    var left = all.length - ok.length;
+    return { docs: ok, note: left ? ' ' + (left === 1 ? '1 selected file is' : left + ' selected files are') + ' left out because you cannot do this to them.' : '' };
+  }
+  /** Runs one request per file, one after another, then says what happened. */
+  function runEach(docs, what, call, where) {
+    var st = $('dms-bulk-status'), i = 0, done = [], failed = [];
+    var btns = document.querySelectorAll('#dms-bulkbar button');
+    btns.forEach(function (b) { b.disabled = true; });
+    function next() {
+      if (i >= docs.length) return finish();
+      var x = docs[i++];
+      st.textContent = (what === 'move' ? 'Moving ' : 'Deleting ') + i + ' of ' + docs.length + '…';
+      return call(x).then(function () { done.push(x); }, function (ex) {
+        if (ex && ex.sessionEnded) throw ex;
+        failed.push(x.name + ' (' + ((ex && ex.message) || 'failed') + ')');
+      }).then(next);
+    }
+    function finish() {
+      st.textContent = '';
+      var msg = what === 'move' ? (done.length === 1 ? '1 file moved to "' + where + '".' : done.length + ' files moved to "' + where + '".')
+                                : (done.length === 1 ? '1 file moved to the recycle bin.' : done.length + ' files moved to the recycle bin.');
+      if (failed.length) msg += ' Not done: ' + failed.join('; ') + '.';
+      flash(msg, failed.length > 0 && !done.length);
+      state.sel = {};
+      loadList();
+    }
+    next().catch(function (ex) { if (!(ex && ex.sessionEnded)) fail(ex); });
+  }
+  $('dms-bulk-del').addEventListener('click', function () {
+    var u = usable('DELETE');
+    if (!u.docs.length) return;
+    confirmBox(u.docs.length === 1 ? 'Delete 1 file?' : 'Delete ' + u.docs.length + ' files?',
+      'They go to the recycle bin with all their versions and can be restored from there.' + u.note, 'Move to recycle bin', true).then(function (ok) {
+      if (ok) runEach(u.docs, 'delete', function (x) { return post('delete_doc', { id: x.id }); });
+    });
+  });
+  $('dms-bulk-move').addEventListener('click', function () {
+    var u = usable('MOVE');
+    if (!u.docs.length) return;
+    if (u.note) flash(u.note.trim());
+    moveItem('docs', { ids: u.docs.map(function (x) { return x.id; }), docs: u.docs, folder_id: state.folderId, name: u.docs.length + ' files' });
+  });
+  $('dms-bulk-class').addEventListener('click', function () {
+    var u = usable('EDIT_METADATA');
+    if (!u.docs.length) return;
+    $('dms-bulk-class-text').textContent = (u.docs.length === 1 ? '1 file' : u.docs.length + ' files') + ' will get the classification you choose.' + u.note;
+    var cur = u.docs.map(function (x) { return x.classification; });
+    $('dms-bulk-class-sel').value = cur.every(function (c) { return c === cur[0]; }) ? cur[0] : 'internal';
+    var d = $('dms-bulk-class-d');
+    $('dms-bulk-class-form').onsubmit = function (e) {
+      e.preventDefault();
+      var ok = $('dms-bulk-class-ok'), cls = $('dms-bulk-class-sel').value;
+      ok.disabled = true;
+      post('bulk_classify', { ids: u.docs.map(function (x) { return x.id; }), classification: cls }).then(function (r) {
+        d.close();
+        var bad = (r.results || []).filter(function (x) { return !x.ok; });
+        var msg = r.changed === 1 ? '1 file is now ' + CLASS_LABEL[cls] + '.' : r.changed + ' files are now ' + CLASS_LABEL[cls] + '.';
+        if (bad.length) msg += ' Not changed: ' + bad.map(function (x) { return (x.name || 'a file') + ' (' + x.error + ')'; }).join('; ') + '.';
+        flash(msg, bad.length > 0 && !r.changed);
+        state.sel = {};
+        loadList();
+      }).catch(fail).then(function () { ok.disabled = false; });
+    };
+    openDialog(d);
+    $('dms-bulk-class-sel').focus();
+  });
+  $('dms-bulk-zip').addEventListener('click', function () {
+    var u = usable('DOWNLOAD');
+    if (!u.docs.length) return;
+    if (u.docs.length > 50) { flash('A ZIP can hold at most 50 files. Choose fewer.', true); return; }
+    var btn = this, st = $('dms-bulk-status');
+    btn.disabled = true;
+    st.textContent = 'Preparing the ZIP of ' + u.docs.length + ' files…';
+    fetch(url('download_zip'), { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF, 'Accept': 'application/zip, application/json' },
+      body: JSON.stringify({ ids: u.docs.map(function (x) { return x.id; }) }) }).then(function (res) {
+      if (res.status === 401) { sessionEnded(); throw { sessionEnded: true }; }
+      if (!res.ok) return res.json().catch(function () { return {}; }).then(function (j) { throw new ApiError(j.error || defaultError(res.status), res.status, j); });
+      var cd = res.headers.get('Content-Disposition') || '', m = /filename="([^"]+)"/.exec(cd);
+      return res.blob().then(function (b) {
+        var href = URL.createObjectURL(b);
+        var a = el('a', { href: href, download: m ? m[1] : 'documents.zip', hidden: true });
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(href); a.remove(); }, 2000);
+        flash((u.docs.length === 1 ? '1 file' : u.docs.length + ' files') + ' downloaded as a ZIP.' + u.note);
+      });
+    }).catch(fail).then(function () { st.textContent = ''; btn.disabled = false; renderBulk(); });
+  });
+
   /* ── move: folder picker ───────────────────────────────────────── */
   function moveItem(kind, item, after) {
     var d = $('dms-picker'), list = $('dms-picker-list'), err = $('dms-picker-err'), ok = $('dms-picker-ok');
     var cur = null;
-    $('dms-picker-h').textContent = 'Move "' + item.name + '" to';
+    $('dms-picker-h').textContent = kind === 'docs' ? 'Move ' + item.ids.length + ' files to' : 'Move "' + item.name + '" to';
     err.hidden = true;
     function load(folderId) {
       clear(list).appendChild(el('li', { class: 'dms-empty', text: 'Loading folders…' }));
@@ -669,6 +801,7 @@
       if (!cur) return;
       ok.disabled = true;
       var target = cur.folder;
+      if (kind === 'docs') { d.close(); runEach(item.docs, 'move', function (x) { return post('move_doc', { id: x.id, target_id: target.id }); }, target.name); return; }
       post(kind === 'folder' ? 'move_folder' : 'move_doc', { id: item.id, target_id: target.id }).then(function () {
         d.close();
         flash('"' + item.name + '" moved to "' + target.name + '".');

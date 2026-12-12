@@ -61,6 +61,8 @@ $cfg = [
     'soffice'          => $env('DMS_SOFFICE', ''),
     'convert_max_bytes'=> (int) $env('DMS_CONVERT_MAX_MB', 50) * 1024 * 1024,
     'convert_timeout_s'=> (int) $env('DMS_CONVERT_TIMEOUT_S', 120),
+    // Several files as one ZIP (dms/lib/bulk.php): at most this many bytes in one ZIP
+    'zip_max_bytes'    => (int) $env('DMS_ZIP_MAX_MB', 200) * 1024 * 1024,
 ];
 
 if (is_file(__DIR__ . '/config.local.php')) {

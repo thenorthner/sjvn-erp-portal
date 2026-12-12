@@ -12,7 +12,7 @@ $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const DMS_GET_ACTIONS  = ['workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
                           'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
-const DMS_POST_ACTIONS = ['star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+const DMS_POST_ACTIONS = ['bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -133,6 +133,89 @@ try {
         $out = [];
         foreach (dms_doc_types() as $t) $out[] = $t + ['pattern' => $w ? dms_number_pattern($w, $t['code']) : null];
         dms_json(['types' => $out]);
+    }
+
+    /* ── several files at once (dms/lib/bulk.php); moving and deleting several use move_doc / delete_doc per file ── */
+    case 'bulk_classify': {
+        $ids = dms_bulk_ids($in['ids'] ?? [], DMS_BULK_MAX);
+        if ($ids === null) dms_json(['error' => 'Choose at most ' . DMS_BULK_MAX . ' files at a time.'], 422);
+        if (!$ids) dms_json(['error' => 'Choose at least one file.'], 422);
+        $cls = $str('classification');
+        if (!in_array($cls, ['public', 'internal', 'confidential', 'restricted'], true)) dms_json(['error' => 'Choose a classification.'], 422);
+        $res = dms_bulk_classify($u, $ids, $cls);
+        dms_json(['results' => $res, 'changed' => count(array_filter($res, static fn($r) => $r['ok'] && empty($r['unchanged'])))]);
+    }
+
+    case 'download_zip': {
+        $ids = dms_bulk_ids($in['ids'] ?? [], DMS_ZIP_MAX_FILES);
+        if ($ids === null) dms_json(['error' => 'A ZIP can hold at most ' . DMS_ZIP_MAX_FILES . ' files. Choose fewer.'], 422);
+        if (!$ids) dms_json(['error' => 'Choose at least one file.'], 422);
+        // every file must be downloadable by this person, or nothing is sent (each refusal is audited)
+        $docs = [];
+        foreach ($ids as $id) $docs[] = dms_doc_for($u, $id, DMS_P_DOWNLOAD);
+        $files = [];
+        $total = 0;
+        $used = [];
+        foreach ($docs as $d) {
+            $st = $conn->prepare('SELECT * FROM dms_versions WHERE id = ? AND document_id = ?');
+            $st->bind_param('ss', $d['current_version_id'], $d['id']);
+            $st->execute();
+            $v = $st->get_result()->fetch_assoc();
+            if (!$v || in_array($v['scan_status'], ['pending', 'infected'], true)) dms_json(['error' => '"' . $d['name'] . '" is being scanned or is blocked, so it cannot be downloaded yet. Leave it out and try again.'], 409);
+            $total += (int) $v['size_bytes'];
+            $files[] = ['doc' => $d, 'version' => $v, 'name' => dms_zip_name($d['name'], $used), 'mtime' => strtotime((string) $v['created_at']) ?: time()];
+        }
+        if ($total > (int) $DMS_CFG['zip_max_bytes']) {
+            dms_json(['error' => 'These files come to ' . dms_bytes($total) . '; one ZIP can hold at most ' . dms_bytes((int) $DMS_CFG['zip_max_bytes']) . '. Choose fewer files.'], 413);
+        }
+        // the same rate limit as single downloads: every file in the ZIP counts
+        $w = (int) $DMS_CFG['dl_window_s'];
+        $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action IN ('download','preview') AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL ? SECOND");
+        $st->bind_param('ii', $u['id'], $w);
+        $st->execute();
+        $n = (int) $st->get_result()->fetch_row()[0];
+        if ($n + count($files) > (int) $DMS_CFG['dl_limit']) {
+            dms_audit('download_zip', null, null, $docs[0]['workspace_id'], 'denied', 'rate limit: ' . count($files) . ' files, ' . $n . ' already in the window');
+            dms_json(['error' => 'That would be more downloads than allowed in a short time (' . (int) $DMS_CFG['dl_limit'] . ' in ' . intdiv($w, 60) . ' minutes). Wait a few minutes, or choose fewer files.'], 429);
+        }
+        // first pass: decrypt and check every file before anything is sent
+        try {
+            foreach ($files as $i => $f) $files[$i]['crc'] = dms_zip_crc($f['version']);
+        } catch (Throwable $e) {
+            error_log('[dms] zip ' . ($f['doc']['id'] ?? '?') . ': ' . $e->getMessage());
+            dms_audit('download_zip', 'document', $f['doc']['id'], $f['doc']['workspace_id'], 'error', 'integrity: ' . $e->getMessage());
+            foreach ($conn->query("SELECT id FROM users WHERE role = 'admin'")->fetch_all() as $a) {
+                dms_notify((int) $a[0], 'security_alert', "Stored file failed its integrity check (document {$f['doc']['id']}). Possible tampering or storage fault.");
+            }
+            dms_json(['error' => '"' . $f['doc']['name'] . '" failed its integrity check, so the ZIP was not sent. IT has been told.'], 500);
+        }
+        foreach ($files as $f) {
+            $d = $f['doc'];
+            dms_audit('download', 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $f['version']['version_no'] . ' in a ZIP of ' . count($files));
+            if (dms_ws_role($u, $d['workspace_id']) === null && dms_break_glass_active($u, $d['workspace_id'])) {
+                $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");
+                $st->bind_param('s', $d['workspace_id']);
+                $st->execute();
+                foreach ($st->get_result()->fetch_all() as $r) dms_notify((int) $r[0], 'break_glass', "{$u['name']} (IT) downloaded \"{$d['name']}\" under break-glass access.");
+            }
+        }
+        $zipName = 'SJVN-documents-' . (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d-Hi') . '.zip';
+        while (ob_get_level()) ob_end_clean();
+        header_remove('X-Frame-Options');
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . $zipName . '"');
+        header("Content-Security-Policy: default-src 'none'; sandbox");
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store, private');
+        header('Content-Length: ' . dms_zip_length($files));
+        try {
+            dms_zip_stream($files, static function (string $c) { echo $c; flush(); });
+        } catch (Throwable $e) {
+            // checked a moment ago, so this is a storage fault mid-stream: the ZIP stops short of Content-Length
+            error_log('[dms] zip stream: ' . $e->getMessage());
+            dms_audit('download_zip', null, null, $docs[0]['workspace_id'], 'error', 'stream: ' . $e->getMessage());
+        }
+        exit;
     }
 
     /* ── my documents (dms/lib/mydocs.php): recent, starred, checked out by me ── */

@@ -32,6 +32,7 @@ Source files referred to (paths are relative to the project root):
 | `sql/015_dms_doc_types.sql`, `dms/lib/doctypes.php`, `dms/cli/expiry_reminders.php` | Document types and their fields, automatic document numbers, expiry dates, type and expiry search filters, expiry reminders (section 6.4) |
 | `sql/016_dms_my_docs.sql`, `dms/lib/mydocs.php` | My documents: checked out by me, starred, recently opened (section 6.5) |
 | `sql/017_dms_renditions.sql`, `dms/lib/rendition.php` | Office and text previews: DOCX, XLSX, PPTX, TXT and CSV converted to an encrypted PDF copy with LibreOffice on first preview; also feeds the watermarked viewer (section 6.6) |
+| `dms/lib/bulk.php` | Several files at once: classification per file and ZIP download (section 6.7). Moving and deleting several files reuse `move_doc` / `delete_doc` per file |
 | `dms/tests/run.php`, `call.php`, `reserve.php` | Main CLI test suite (22 tests, see section 10) |
 | `dms/tests/regress_api.php`, `regress_repo.php`, `regress_ooxml.php`, `regress_portal.php` | Standalone regression suites for the review fixes (section 10) |
 | `login.php`, `logout.php`, `load.php`, `save_user.php`, `update.php`, `delete.php`, `partials/signout.php` | Hardened portal files: OTP lockout and replay protection, POST + CSRF sign-out, admin-only user directory, account lineage columns, last-admin guards |
@@ -411,6 +412,8 @@ Common rules for both endpoints:
 | `acl_set` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | `principal_type` user/role, `principal`, `effect` allow/deny, `perms[]` names; SHARE stripped; user must already be a member; a role entry by anyone but the Dept Admin → `403` (audited); an entry naming the caller → `403` unless Dept Admin; upsert on (folder, principal, effect) |
 | `acl_remove` | POST | MANAGE_PERMISSIONS (role entries: Dept Admin) | Entry `id` must belong to the folder and workspace; removing a role entry, or an entry that names the caller, → `403` unless Dept Admin |
 | `update_meta` | POST | EDIT_METADATA | Field length caps, real calendar date, classification enum; lowering only by Dept Admin (`403`); classification change audited. With `type_code`: document type, its fields and the automatic number (6.4) |
+| `bulk_classify` | POST | EDIT_METADATA on each file | `ids` (≤ 100), `classification`: one result per file; the same rules as `update_meta` (6.7) |
+| `download_zip` | POST | DOWNLOAD on every file | `ids` (≤ 50, ≤ 200 MB): one ZIP, checked before sending, rate-limited and audited per file (6.7) |
 | `my_docs` | GET | signed in | `kind=recent|starred|checkouts`: one of the My documents lists, at most 50 rows, each permission-checked; `counts` for the badge (6.5) |
 | `star` | POST | VIEW | `on=1|0`: star or unstar a file for yourself (6.5) |
 | `doc_types` | GET | signed in | The standard types with their fields; with `workspace_id` of a workspace the user works in, the number pattern of each series (6.4) |
@@ -523,6 +526,16 @@ Code in `dms/lib/rendition.php`; table in `sql/017_dms_renditions.sql` (`dms_ren
 | Converter safety | Only versions that passed the upload checks (macro formats refused, OOXML with external targets refused, zip-bomb guard) and the antivirus scan. LibreOffice runs headless with a fresh profile per conversion (`-env:UserInstallation`), `--norestore --nodefault --nolockcheck`, under a time limit (`DMS_CONVERT_TIMEOUT_S`, 120). One conversion per version at a time (`GET_LOCK`). In production run PHP-FPM, and so LibreOffice, as a user with no network access beyond the database |
 | Failure | A file LibreOffice cannot load is answered `422` "Download it instead", recorded as `failed` and not converted again for 24 hours. Every attempt is audited (`preview`, result `error`, with the reason) |
 | Permissions and audit | Exactly as for any preview: PREVIEW on the document, the same download rate limit, audit `preview` with "(PDF copy)". Restricted files: people without DOWNLOAD get watermarked page images made from the copy, never the copy itself. The browser shows the copy with a note that the layout can differ slightly from Microsoft Office; Download still gives the original |
+
+### 6.7 Several files at once
+
+The file list has a checkbox on every file and one in the Name heading for the whole page. With files chosen, a bar offers Download as ZIP, Move, Change classification and Delete. Each action works on the chosen files that allow it, and says how many it left out.
+
+| Action | How | Rule |
+|---|---|---|
+| Move, Delete | The browser calls `move_doc` / `delete_doc` once per file, one after another, and then reports what was done and what was not, with the reason for each | Exactly the single-file checks and audit: nothing new on the server to get wrong |
+| Change classification | `bulk_classify` | EDIT_METADATA on each file; lowering only by the Dept Admin; plain text dropped for Confidential and Restricted; audited per file (`edit_metadata`, "(bulk)"). A file the person cannot see is answered "not found" without its name, and the refusal is audited |
+| Download as ZIP | `download_zip` (POST with CSRF, so another site cannot start one) | DOWNLOAD on **every** file, or nothing is sent (so a Restricted file stops it for anyone but the Dept Admin). At most 50 files and `DMS_ZIP_MAX_MB` (200). Every file counts against the download rate limit and gets its own `download` audit row ("in a ZIP of N"); break-glass downloads notify the Dept Admins as usual. First pass: each file is decrypted and checked against its stored SHA-256 (and its CRC-32 taken) **before any byte is sent**, so a tampered file gives a clean `500` and an alert. Second pass: the ZIP is written on the fly ("stored", UTF-8 names, exact `Content-Length`, no data descriptors, so Windows and macOS open it); plain text never touches the disk. Repeated names get " (2)" |
 ---
 
 ## 7. Upload pipeline
@@ -676,7 +689,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **26 / 26 tests pass, 566 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
+Current result (12.12.2026): **27 / 27 tests pass, 595 checks, 0 failed** (LibreOffice 26.8 installed; without it test 26 checks only the switched-off behaviour). The runner connects as `root` without a password to database `sjvn` (developer machine only; see R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -710,6 +723,7 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 24 | Doc types: type and expiry filters, with and without words, permission-filtered across departments; `days_left` in the folder list; reminders: a dry run sends nothing; owner and Dept Admin only; the same day twice → once; the 7-day and expired steps for a moved date; the recycle bin is skipped; a bad `--workspace` is refused (21 checks) | 6.4 |
 | 25 | My documents: a star needs access (`404` for another department, nothing stored), is personal, idempotent, POST and CSRF only; recent is per person, newest first, with UTC time, and a refused open does not count; a deny rule hides a file from recent and starred but keeps the star; checkouts list, count and check-in; the recycle bin hides a file and a purge removes its star (30 checks) | 6.5 |
 | 26 | Office previews: with the converter off a docx is not previewable (`415`); with LibreOffice the first preview converts, the PDF holds the text, the stored copy is encrypted with size and hash recorded, the second preview reuses it, both are audited as a PDF copy; another department `404`; download still gives the original; a Restricted docx: the viewer cannot preview it but gets a page count and a watermarked PNG; a file LibreOffice cannot load → `422`, recorded, not converted again; a new version gets its own copy; purge shreds every copy (27 checks) | 6.6 |
+| 27 | Bulk: classification per file (another department refused without its name and audited; a contributor cannot lower; unchanged reported; a viewer changes nothing; over 100 files, unknown value, missing CSRF refused); ZIP: valid, original contents, repeated names get (2), one audit row per file; a file of another department or a Restricted file for a viewer → nothing sent, the Dept Admin may; GET, missing CSRF, over 50 files, over the size cap and over the rate limit refused with no download rows; a tampered file → clean `500` with no ZIP bytes (29 checks) | 6.7 |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
@@ -722,7 +736,7 @@ Standalone regression suites (each builds and removes its own fixture; run them 
 
 The review fixture re-adds the user `rev` to Finance before tests 21–22, because test 12 removes that member (before 12.12.2026 tests 21–22 passed only when run on their own).
 
-Not yet covered by an automated test (manual or to be added): the Office preview dialog, the My documents view and star button, the document type form, number display, expiry chips and search filters in the browser (checked by hand on 12.12.2026, English and Hindi); the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
+Not yet covered by an automated test (manual or to be added): the selection bar and bulk actions, the Office preview dialog, the My documents view and star button, the document type form, number display, expiry chips and search filters in the browser (checked by hand on 12.12.2026, English and Hindi); the review UI and the printed approval record page (checked by hand in the browser in English and Hindi on 12.12.2026, including the status heading fix in `dms_review_record.php`); quarantine freeze and quarantine kept on a new version; breadcrumb masking; download headers and CSV formula neutralising; `verify_audit.php` run and syslog line; `erp_sync.php`; the restore 409 and the lineage message texts are covered in `regress_api.php` but not repeated in `run.php`; the browser layout measurements (9) were made once by hand in headless Chrome and are not automated.
 
 Manual checks before go-live: screen reader and keyboard pass on the three UI pages; ClamAV EICAR test file refused on the production server; `verify_audit.php` OK after a restore drill.
 

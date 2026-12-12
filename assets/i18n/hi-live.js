@@ -6,12 +6,35 @@ function hiLabel(a) {
   var E = window.I18N_HI.exact;
   return E[a] || E[a.charAt(0).toUpperCase() + a.slice(1)] || a;
 }
+function hiFiles(n) { return n === '1' ? '1 फ़ाइल' : n + ' फ़ाइलें'; }
+function hiRest(rest) {
+  rest = (rest || '').trim();
+  if (!rest) return '';
+  var m = /^(\d+) selected files? (?:is|are) left out because you cannot do this to them\.$/.exec(rest);
+  if (m) return ' ' + (m[1] === '1' ? '1 चुनी गई फ़ाइल छोड़ दी गई' : m[1] + ' चुनी गई फ़ाइलें छोड़ दी गईं') + ', क्योंकि आप उनके साथ यह नहीं कर सकते।';
+  m = /^Not (?:done|changed): (.+)\.$/.exec(rest);
+  // each item is "name (reason)": the reason is a server message, so look it up
+  if (m) return ' नहीं हुआ: ' + m[1].replace(/\(([^()]+)\)/g, function (x, why) { var E = window.I18N_HI.exact; return '(' + (E[why] || E[why + '.'] || why).replace(/।$/, '') + ')'; }) + '।';
+  return ' ' + rest;
+}
 function hiLead(a) {
   var E = window.I18N_HI.exact, m = /^([A-Z][A-Za-z ]+?) (".*)$/.exec(a);
   return m && E[m[1]] ? E[m[1]] + ' ' + m[2] : a;
 }
 window.I18N_HI = {
   exact: {
+    /* several files at once (dms/lib/bulk.php) */
+    'Not found.': 'नहीं मिली।',
+    'New classification': 'नया वर्गीकरण', 'Apply': 'लागू करें',
+    'Only the Dept Admin can lower a classification. Files you cannot change are left as they are.': 'केवल डिपार्टमेंट एडमिन ही वर्गीकरण घटा सकता है। जिन फ़ाइलों को आप नहीं बदल सकते, वे जैसी हैं वैसी रहेंगी।',
+    'Select all files on this page': 'इस पृष्ठ की सभी फ़ाइलें चुनें', '1 file selected': '1 फ़ाइल चुनी गई',
+    'Change classification': 'वर्गीकरण बदलें', 'Clear selection': 'चयन हटाएँ', 'Download as ZIP': 'ZIP के रूप में डाउनलोड करें',
+    'Delete 1 file?': '1 फ़ाइल हटाएँ?',
+    'They go to the recycle bin with all their versions and can be restored from there.': 'ये अपने सभी संस्करणों के साथ रीसायकल बिन में जाएँगी और वहाँ से बहाल की जा सकती हैं।',
+    '1 file moved to the recycle bin.': '1 फ़ाइल रीसायकल बिन में भेजी गई।',
+    'A ZIP can hold at most 50 files. Choose fewer.': 'एक ZIP में अधिकतम 50 फ़ाइलें हो सकती हैं। कम फ़ाइलें चुनें।',
+    'Choose at least one file.': 'कम से कम एक फ़ाइल चुनें।', 'Choose a classification.': 'वर्गीकरण चुनें।',
+    'Not found, or you cannot change its details.': 'नहीं मिली, या आप इसका विवरण नहीं बदल सकते।',
     /* Office previews through a PDF copy (dms/lib/rendition.php) */
     'Preparing the preview. The first time can take a few seconds…': 'पूर्वावलोकन तैयार हो रहा है। पहली बार इसमें कुछ सेकंड लग सकते हैं…',
     'This is a PDF copy made for viewing; layout can differ slightly from Microsoft Office. Download the file for the original. Opening a preview is recorded in the audit log.': 'यह देखने के लिए बनाई गई PDF प्रति है; इसका लेआउट Microsoft Office से थोड़ा अलग हो सकता है। मूल फ़ाइल के लिए उसे डाउनलोड करें। पूर्वावलोकन खोलना ऑडिट लॉग में दर्ज होता है।',
@@ -616,6 +639,21 @@ window.I18N_HI = {
     ['Rule for ', 'नियम: ']
   ],
   patterns: [
+    /* several files at once */
+    [/^Select (.+)$/, '$1 चुनें'],
+    [/^(\d+) files selected$/, '$1 फ़ाइलें चुनी गईं'],
+    [/^Delete (\d+) files\?$/, '$1 फ़ाइलें हटाएँ?'],
+    [/^Move (\d+) files to$/, '$1 फ़ाइलें यहाँ ले जाएँ'],
+    [/^(\d+) files moved to the recycle bin\.(.*)$/, function (m, n, rest) { return n + ' फ़ाइलें रीसायकल बिन में भेजी गईं।' + hiRest(rest); }],
+    [/^(\d+) files? moved to "(.+?)"\.(.*)$/, function (m, n, w, rest) { return hiFiles(n) + ' "' + w + '" में ले जाई ' + (n === '1' ? 'गई।' : 'गईं।') + hiRest(rest); }],
+    [/^(Moving|Deleting) (\d+) of (\d+)…$/, function (m, a, i, n) { return n + ' में से ' + i + (a === 'Moving' ? ' ले जाई जा रही है…' : ' हटाई जा रही है…'); }],
+    [/^Preparing the ZIP of (\d+) files…$/, '$1 फ़ाइलों का ZIP तैयार हो रहा है…'],
+    [/^(\d+) files? downloaded as a ZIP\.(.*)$/, function (m, n, rest) { return hiFiles(n) + ' ZIP के रूप में डाउनलोड ' + (n === '1' ? 'हुई।' : 'हुईं।') + hiRest(rest); }],
+    [/^(\d+) files? (?:is|are) now (Public|Internal|Confidential|Restricted)\.(.*)$/, function (m, n, c, rest) { return hiFiles(n) + ' अब ' + hiLabel(c) + ' ' + (n === '1' ? 'है।' : 'हैं।') + hiRest(rest); }],
+    [/^(\d+) files? will get the classification you choose\.(.*)$/, function (m, n, rest) { return (n === '1' ? '1 फ़ाइल' : n + ' फ़ाइलों') + ' को आपका चुना हुआ वर्गीकरण मिलेगा।' + hiRest(rest); }],
+    [/^(\d+) selected files? (?:is|are) left out because you cannot do this to them\.$/, function (m) { return hiRest(m).trim(); }],
+    [/^That would be more downloads than allowed in a short time \((\d+) in (\d+) minutes\)\. Wait a few minutes, or choose fewer files\.$/, 'इससे थोड़े समय में अनुमति से अधिक डाउनलोड हो जाएँगे ($2 मिनट में $1)। कुछ मिनट रुकें, या कम फ़ाइलें चुनें।'],
+    [/^These files come to (.+); one ZIP can hold at most (.+)\. Choose fewer files\.$/, 'ये फ़ाइलें $1 की हैं; एक ZIP में अधिकतम $2 हो सकता है। कम फ़ाइलें चुनें।'],
     /* my documents */
     [/^"(.+)" starred\.$/, '"$1" तारांकित की गई।'],
     [/^Star removed from "(.+)"\.$/, '"$1" से तारांकन हटाया गया।'],

@@ -1315,6 +1315,90 @@ test(26, 'Office previews: PDF copy made once, encrypted, audited; watermarked p
     check($keys && !array_filter($keys, static fn($k) => is_file($blob($k))) && (int) q1('SELECT COUNT(*) FROM dms_renditions WHERE document_id = ?', [$D]) === 0, 'preview copies shredded with the document');
 });
 
+/* ══ 27. several files at once: classification and ZIP download (dms/lib/bulk.php) ════════════════════════ */
+$BF = $fx(post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Bulk-$RUN"]), 'bulk folder')['id'];
+$BF2 = $fx(post('fin_da', 'mkdir', ['parent_id' => $BF, 'name' => "Sub-$RUN"]), 'bulk subfolder')['id'];
+$BD = [];
+foreach (['A', 'B', 'C'] as $k) $BD[$k] = $fx(upload('fin_con', $BF, "Bulk-$k-$RUN.pdf", pdf("bulk $k $RUN")), "bulk doc $k")['document_id'];
+$BD['dup'] = $fx(upload('fin_con', $BF2, "Bulk-A-$RUN.pdf", pdf("bulk A again $RUN")), 'bulk doc with a repeated name')['document_id'];
+$BD['hr'] = $fx(upload('hr_mem', $HR_ROOT, "HR-only-$RUN.pdf", pdf("hr $RUN")), 'HR doc')['document_id'];
+
+test(27, 'Bulk: classification per file with the single-file rules; ZIP needs DOWNLOAD on every file, is checked before sending, rate-limited and audited per file', function () use ($BD, $RUN, $AUD0, $TMP) {
+    global $ENV;
+    $cls = static fn(string $id) => q1('SELECT classification FROM dms_documents WHERE id = ?', [$id]);
+
+    // classification
+    $r = post('fin_con', 'bulk_classify', ['ids' => [$BD['A'], $BD['B'], $BD['hr']], 'classification' => 'confidential']);
+    expect($r, 200, 'contributor raises three files (one of another department)');
+    $res = array_column($r['json']['results'] ?? [], null, 'id');
+    check(($res[$BD['A']]['ok'] ?? false) && ($res[$BD['B']]['ok'] ?? false) && ($r['json']['changed'] ?? 0) === 2, 'own department files changed', $r['json'] ?? null);
+    check(($res[$BD['hr']]['ok'] ?? true) === false && array_key_exists('name', $res[$BD['hr']] ?? []) && $res[$BD['hr']]['name'] === null, 'the other department file is refused without its name', $res[$BD['hr']] ?? null);
+    check($cls($BD['A']) === 'confidential' && $cls($BD['hr']) === 'internal', 'database matches');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'access_document' AND object_id = ? AND result = 'denied'", [$AUD0, $BD['hr']]) >= 1, 'the refusal is audited');
+    $r = post('fin_con', 'bulk_classify', ['ids' => [$BD['A'], $BD['C']], 'classification' => 'internal']);
+    $res = array_column($r['json']['results'] ?? [], null, 'id');
+    check(($res[$BD['A']]['ok'] ?? true) === false && str_contains($res[$BD['A']]['error'] ?? '', 'Dept Admin') && ($res[$BD['C']]['unchanged'] ?? false) === true, 'contributor cannot lower; an unchanged file is reported as such', $res);
+    expect(post('fin_da', 'bulk_classify', ['ids' => [$BD['A']], 'classification' => 'internal']), 200, 'Dept Admin lowers it');
+    check($cls($BD['A']) === 'internal', 'lowered');
+    expect(post('fin_view', 'bulk_classify', ['ids' => [$BD['C']], 'classification' => 'public']), 200, 'viewer request answered per file');
+    check($cls($BD['C']) === 'internal', 'viewer changed nothing');
+    $many = array_map(static fn($i) => sprintf('00000000-0000-4000-8000-%012d', $i), range(1, 101));
+    expect(post('fin_da', 'bulk_classify', ['ids' => $many, 'classification' => 'public']), 422, 'more than 100 files');
+    expect(post('fin_da', 'bulk_classify', ['ids' => [$BD['A']], 'classification' => 'secret']), 422, 'unknown classification');
+    expect(post('fin_da', 'bulk_classify', ['ids' => [$BD['A']], 'classification' => 'public'], [], ['csrf' => 'none']), 403, 'without CSRF');
+
+    // ZIP
+    $z = post('fin_view', 'download_zip', ['ids' => [$BD['A'], $BD['C'], $BD['dup']]]);
+    expect($z, 200, 'viewer downloads three files as a ZIP');
+    $zp = "$TMP/files/bulk-$RUN.zip";
+    file_put_contents($zp, $z['body']);
+    $za = new ZipArchive();
+    $okOpen = $za->open($zp, ZipArchive::CHECKCONS) === true;
+    check($okOpen && $za->numFiles === 3, 'a valid ZIP with three entries');
+    if ($okOpen) {
+        $names = [];
+        for ($i = 0; $i < $za->numFiles; $i++) $names[] = $za->getNameIndex($i);
+        check($names === ["Bulk-A-$RUN.pdf", "Bulk-C-$RUN.pdf", "Bulk-A-$RUN (2).pdf"], 'repeated names get (2)', $names);
+        check($za->getFromName("Bulk-A-$RUN.pdf") === pdf("bulk A $RUN") && $za->getFromName("Bulk-A-$RUN (2).pdf") === pdf("bulk A again $RUN"), 'contents are the original files');
+        $za->close();
+    }
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'download' AND result = 'success' AND detail LIKE '%in a ZIP of 3%' AND object_id IN (?, ?, ?)", [$AUD0, $BD['A'], $BD['C'], $BD['dup']]) === 3, 'one download audit row per file');
+
+    $n0 = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'download' AND result = 'success'", [$AUD0]);
+    $r = post('fin_view', 'download_zip', ['ids' => [$BD['A'], $BD['hr']]]);
+    check($r['status'] === 404 && !str_starts_with($r['body'], 'PK'), 'one file of another department → nothing sent', $r['status']);
+    expect(post('fin_da', 'bulk_classify', ['ids' => [$BD['B']], 'classification' => 'restricted']), 200, 'B made Restricted');
+    $r = post('fin_view', 'download_zip', ['ids' => [$BD['A'], $BD['B']]]);
+    check($r['status'] === 404 && !str_starts_with($r['body'], 'PK'), 'a Restricted file in the set → nothing sent to a viewer', $r['status']);
+    $r = post('fin_da', 'download_zip', ['ids' => [$BD['A'], $BD['B']]]);
+    check($r['status'] === 200 && str_starts_with($r['body'], 'PK'), 'the Dept Admin may include it');
+    expect(api('fin_view', 'download_zip', ['ids' => $BD['A']]), 405, 'ZIP over GET');
+    expect(post('fin_view', 'download_zip', ['ids' => [$BD['A']]], [], ['csrf' => 'none']), 403, 'ZIP without CSRF');
+    $ids51 = array_map(static fn($i) => sprintf('00000000-0000-4000-8000-%012d', $i), range(1, 51));
+    expect(post('fin_view', 'download_zip', ['ids' => $ids51]), 422, 'more than 50 files');
+
+    $ENV['DMS_ZIP_MAX_MB'] = '0';
+    $r = post('fin_view', 'download_zip', ['ids' => [$BD['A']]]);
+    unset($ENV['DMS_ZIP_MAX_MB']);
+    expect($r, 413, 'over the size cap');
+    $ENV['DMS_DOWNLOAD_LIMIT'] = '4';   // 3 already in the window + 2 = 5 > 4
+    $r = post('fin_view', 'download_zip', ['ids' => [$BD['A'], $BD['C']]]);
+    unset($ENV['DMS_DOWNLOAD_LIMIT']);
+    check($r['status'] === 429 && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'download_zip' AND result = 'denied'", [$AUD0]) === 1, 'the files count against the download limit', $r['status']);
+    $n1 = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'download' AND result = 'success'", [$AUD0]);
+    check($n1 === $n0 + 2, 'refused ZIPs add no download rows (only the Dept Admin ZIP did)', [$n0, $n1]);
+
+    // a tampered file stops the ZIP before anything is sent
+    $key = (string) q1('SELECT v.storage_key FROM dms_versions v JOIN dms_documents d ON d.current_version_id = v.id WHERE d.id = ?', [$BD['C']]);
+    $bp = "$TMP/storage/objects/" . substr($key, 0, 2) . '/' . substr($key, 2, 2) . '/' . $key;
+    $orig = (string) file_get_contents($bp);
+    $bad = $orig; $bad[strlen($bad) - 20] = chr(ord($bad[strlen($bad) - 20]) ^ 1);
+    file_put_contents($bp, $bad);
+    $r = post('fin_view', 'download_zip', ['ids' => [$BD['A'], $BD['C']]]);
+    file_put_contents($bp, $orig);
+    check($r['status'] === 500 && !str_starts_with($r['body'], 'PK') && str_contains($r['json']['error'] ?? '', 'integrity'), 'tampered file → clean 500, no ZIP bytes', $r['status']);
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));
@@ -1323,7 +1407,7 @@ printf("SUMMARY: %d tests, %d passed, %d failed  (%d checks, %d failed)\n", coun
        $checks, array_sum(array_map(static fn($r) => count($r['fail']), $RESULTS)));
 if ($failed) echo 'FAILED: ' . implode(', ', array_map(static fn($r) => $r['n'], $failed)) . "\n";
 if (is_file("$TMP/php-errors.log") && filesize("$TMP/php-errors.log") > 0) {
-    echo "\nServer-side error log (unique messages; the tampered-blob test is expected to log 'integrity check failed'):\n";
+    echo "\nServer-side error log (unique messages; the tampered-blob tests (14, 27) are expected to log 'integrity check failed'):\n";
     $seen = [];
     foreach (file("$TMP/php-errors.log") as $l) {
         $m = trim(preg_replace('/^\[[^\]]+\]\s*/', '', $l));

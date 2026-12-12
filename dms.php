@@ -121,13 +121,24 @@ include __DIR__ . '/partials/head.php';
             </div>
             <div class="dms-folder-actions" id="dms-folder-actions"></div>
           </div>
+          <div class="dms-bulkbar" id="dms-bulkbar" role="region" aria-labelledby="dms-bulk-count" hidden>
+            <p class="dms-bulkbar__count" id="dms-bulk-count" aria-live="polite"></p>
+            <div class="dms-bulkbar__acts">
+              <button class="btn btn--primary btn--sm" type="button" id="dms-bulk-zip"><?= icon('download') ?><span>Download as ZIP</span></button>
+              <button class="btn btn--secondary btn--sm" type="button" id="dms-bulk-move">Move</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="dms-bulk-class">Change classification</button>
+              <button class="btn btn--secondary btn--sm dms-bulkbar__danger" type="button" id="dms-bulk-del">Delete</button>
+              <button class="btn btn--secondary btn--sm" type="button" id="dms-bulk-clear">Clear selection</button>
+            </div>
+            <p class="form__note dms-bulkbar__status" id="dms-bulk-status" role="status"></p>
+          </div>
           <div class="dms-drop-target" id="dms-drop-target">
             <div class="tbl-wrap">
               <table class="tbl dms-tbl" id="dms-list">
                 <caption class="sr-only" id="dms-list-cap">Folders and files</caption>
                 <thead>
                   <tr>
-                    <th scope="col" aria-sort="ascending" data-sort="name"><button type="button" class="dms-sort" data-sort="name">Name</button></th>
+                    <th scope="col" aria-sort="ascending" data-sort="name"><span class="dms-selcell"><input type="checkbox" class="dms-sel" id="dms-sel-all" aria-label="Select all files on this page" hidden></span><button type="button" class="dms-sort" data-sort="name">Name</button></th>
                     <th scope="col">Classification</th>
                     <th scope="col">Version</th>
                     <th scope="col" data-sort="size"><button type="button" class="dms-sort" data-sort="size">Size</button></th>
@@ -376,6 +387,28 @@ include __DIR__ . '/partials/head.php';
       <button class="btn btn--secondary" type="button" data-close>Cancel</button>
     </div>
   </div>
+</dialog>
+
+<!-- several files: one classification (dms/lib/bulk.php) -->
+<dialog class="dms-dialog dms-dialog--sm" id="dms-bulk-class-d" aria-labelledby="dms-bulk-class-h">
+  <form class="dms-dialog__body form" id="dms-bulk-class-form" novalidate>
+    <h2 id="dms-bulk-class-h">Change classification</h2>
+    <p id="dms-bulk-class-text"></p>
+    <div class="field">
+      <label for="dms-bulk-class-sel">New classification</label>
+      <select id="dms-bulk-class-sel">
+        <option value="public">Public</option>
+        <option value="internal">Internal</option>
+        <option value="confidential">Confidential</option>
+        <option value="restricted">Restricted</option>
+      </select>
+      <span class="form__note" id="dms-bulk-class-note">Only the Dept Admin can lower a classification. Files you cannot change are left as they are.</span>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn--primary" type="submit" id="dms-bulk-class-ok">Apply</button>
+      <button class="btn btn--secondary" type="button" data-close>Cancel</button>
+    </div>
+  </form>
 </dialog>
 
 <!-- folder picker (move) -->
