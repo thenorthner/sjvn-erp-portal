@@ -466,6 +466,20 @@ try {
     if ($magick && is_file($font)) {
         exec(escapeshellarg($magick) . ' -size 900x220 xc:white -fill black -font ' . escapeshellarg($font) . ' -pointsize 56 -annotate +30+120 ' . escapeshellarg('Penstock inspection Kotla') . ' ' . escapeshellarg("$TMP/scan.pdf") . ' 2>/dev/null', $o, $rc);
         if ($rc === 0) { $tScan = $upload('con', 'Scanned letter.pdf', (string) file_get_contents("$TMP/scan.pdf"), 'internal'); $scanOk = (bool) $tScan; }
+        // a long scan (14 pages, the words to find on the last one) and a typed cover page followed by scanned pages:
+        // every scanned page is read, not only the first ten, and a typed page does not stop the scans after it
+        $pageCmd = static fn(string $words, string $out): string => escapeshellarg($magick) . ' -size 900x220 xc:white -fill black -font ' . escapeshellarg($font)
+            . ' -pointsize 48 -annotate +30+120 ' . escapeshellarg($words) . ' ' . escapeshellarg($out) . ' 2>/dev/null';
+        $imgs = [];
+        for ($n = 1; $n <= 14; $n++) { exec($pageCmd($n === 14 ? 'Dispatch clearance Nathpa' : "Annexure page $n", "$TMP/pg$n.png")); $imgs[] = escapeshellarg("$TMP/pg$n.png"); }
+        exec(escapeshellarg($magick) . ' ' . implode(' ', $imgs) . ' ' . escapeshellarg("$TMP/long.pdf") . ' 2>/dev/null', $o, $rc1);
+        $mixed = null;
+        if (is_executable('/opt/homebrew/bin/pdfunite') && $rc1 === 0) {
+            file_put_contents("$TMP/cover.pdf", $textpdf('Covering letter for the acceptance of the transformer at site'));
+            exec('/opt/homebrew/bin/pdfunite ' . escapeshellarg("$TMP/cover.pdf") . ' ' . escapeshellarg("$TMP/long.pdf") . ' ' . escapeshellarg("$TMP/mixed.pdf") . ' 2>/dev/null', $o, $rc2);
+            if ($rc2 === 0) $mixed = $upload('con', 'Acceptance with annexures.pdf', (string) file_get_contents("$TMP/mixed.pdf"), 'internal');
+        }
+        $tLong = $rc1 === 0 ? $upload('con', 'Long scan.pdf', (string) file_get_contents("$TMP/long.pdf"), 'internal') : null;
     }
     check($tIn && $tConf, 'T0 fixture: files uploaded');
     $r = cli('textindex.php', ['--workspace=' . $W]);
@@ -474,6 +488,13 @@ try {
     if ($scanOk) check(q1("SELECT method FROM dms_doc_text WHERE document_id = ?", [$tScan]) === 'ocr'
         && stripos((string) q1('SELECT body FROM dms_doc_text WHERE document_id = ?', [$tScan]), 'penstock') !== false, 'T3 a scanned PDF is read with OCR');
     else check(true, 'T3 (skipped: ImageMagick or the font is not on this machine)');
+    if (!empty($tLong)) check(stripos((string) q1('SELECT body FROM dms_doc_text WHERE document_id = ?', [$tLong]), 'nathpa') !== false
+        && q1('SELECT method FROM dms_doc_text WHERE document_id = ?', [$tLong]) === 'ocr', 'T3b every page of a long scan is read (page 14 of 14)');
+    else check(true, 'T3b (skipped: ImageMagick or the font is not on this machine)');
+    if (!empty($mixed)) { $body = (string) q1('SELECT body FROM dms_doc_text WHERE document_id = ?', [$mixed]);
+        check(stripos($body, 'transformer') !== false && stripos($body, 'nathpa') !== false
+            && q1('SELECT method FROM dms_doc_text WHERE document_id = ?', [$mixed]) === 'pdf+ocr', 'T3c a typed page and the scanned pages after it are both read'); }
+    else check(true, 'T3c (skipped: pdfunite is not on this machine)');
     $r = api('view', 'search', ['q' => $w1]);
     $hit = array_values(array_filter($r['json']['results'] ?? [], static fn($x) => $x['id'] === $tIn));
     check($hit && $hit[0]['match'] === 'content' && str_contains((string) $hit[0]['snippet'], $w1), 'T4 a word inside the file finds it, with a snippet', $r);

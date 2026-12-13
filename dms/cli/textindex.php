@@ -56,7 +56,7 @@ try {
             chmod($tmp, 0600);
             dms_stream_file($row, static function (string $c) use ($fh) { fwrite($fh, $c); });
             fclose($fh);
-            [$text, $method] = dms_extract_text($tmp, (string) $row['ext']);
+            [$text, $method] = dms_extract_text($tmp, (string) $row['ext'], DMS_INDEX_TEXT_MAX);
             if (mb_strlen($text) < 3) {
                 $st = $conn->prepare('INSERT IGNORE INTO dms_doc_text_skip (version_id, reason) VALUES (?, ?)');
                 $why = $method === 'none' ? 'file type has no text' : 'no text found';

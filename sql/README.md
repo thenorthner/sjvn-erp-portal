@@ -36,6 +36,7 @@ On a server, run them as the DBA, then give the portal's own account any new tab
 | `023_dms_approvals.sql` | DMS two-person approval: requests a second Super Admin approves (see `docs/dms-design.md` 6.18) | new |
 | `024_dms_signing_key.sql` | DMS signing key id: `dms_audit_log.key_id` for alg 3 rows, `dms_reviews.seal` widened for `kN:` seals (see `docs/dms-design.md` 6.19) | changes |
 | `025_dms_dsc.sql` | DMS digital signature check: per-version results of checking a PDF's DSC / eSign signatures (see `docs/dms-design.md` 6.20) | new |
+| `026_dms_doc_types_plant.sql` | DMS document types for plant files: MDCC and acceptance letter (see `docs/dms-design.md` 6.4) | new |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 

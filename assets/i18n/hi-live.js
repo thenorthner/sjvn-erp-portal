@@ -158,7 +158,7 @@ window.I18N_HI = {
     'Uploaded': 'अपलोड की गई', 'Edited details': 'विवरण बदला', 'Renamed': 'नाम बदला', 'Checked in': 'चेक इन की गई', 'Restored a version': 'संस्करण बहाल किया',
     /* document types, numbers and expiry (dms/lib/doctypes.php) */
     'Drawing': 'ड्रॉइंग', 'Contract': 'अनुबंध', 'Bank guarantee': 'बैंक गारंटी', 'Minutes of meeting': 'बैठक का कार्यवृत्त',
-    'Letter': 'पत्र', 'Office note': 'कार्यालय टिप्पणी', 'Report': 'रिपोर्ट', 'Certificate or licence': 'प्रमाणपत्र या लाइसेंस',
+    'Letter': 'पत्र', 'Office note': 'कार्यालय टिप्पणी', 'Report': 'रिपोर्ट', 'Certificate or licence': 'प्रमाणपत्र या लाइसेंस', 'Material dispatch clearance (MDCC)': 'सामग्री प्रेषण अनुमति (MDCC)', 'Acceptance letter': 'स्वीकृति पत्र',
     'Revision': 'संशोधन', 'Sheet number': 'शीट संख्या', 'Discipline': 'विधा', 'Drawing status': 'ड्रॉइंग की स्थिति',
     'Civil': 'सिविल', 'Electrical': 'विद्युत', 'Mechanical': 'यांत्रिक', 'Hydro-mechanical': 'हाइड्रो-मैकेनिकल', 'Instrumentation': 'इंस्ट्रुमेंटेशन', 'Other': 'अन्य',
     'For approval': 'अनुमोदन हेतु', 'Approved for construction': 'निर्माण हेतु अनुमोदित', 'As built': 'निर्मित अनुसार', 'Superseded': 'अधिक्रमित',
