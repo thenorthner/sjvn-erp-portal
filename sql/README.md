@@ -36,6 +36,10 @@ On a server, run them as the DBA, then give the portal's own account any new tab
 | `023_dms_approvals.sql` | DMS two-person approval: requests a second Super Admin approves (see `docs/dms-design.md` 6.18) | new |
 | `024_dms_signing_key.sql` | DMS signing key id: `dms_audit_log.key_id` for alg 3 rows, `dms_reviews.seal` widened for `kN:` seals (see `docs/dms-design.md` 6.19) | changes |
 | `025_dms_dsc.sql` | DMS digital signature check: per-version results of checking a PDF's DSC / eSign signatures (see `docs/dms-design.md` 6.20) | new |
+| `026_dms_doc_types_plant.sql` | DMS document types for plant files: MDCC and acceptance letter (see `docs/dms-design.md` 6.4) | new |
+| `027_dms_ocr_progress.sql` | DMS search-text progress: how far the text index has read the file it is reading now, for the progress bar in the file's details (see `docs/dms-design.md` 6.4a). Run `cli/db_user.php --refresh` afterwards so the portal account gets the new table | new |
+| `028_dms_findability.sql` | DMS findability: type field values in the search index (`fields_text`), saved searches, the folder checklist (`dms_folder_requirements`) and the project's folder template (see `docs/dms-design.md` 6.4b). Run `cli/db_user.php --refresh` afterwards so the portal account gets the new tables | new |
+| `029_dms_scale.sql` | DMS at scale: indexes for newest-first lists and the year filter (built online), and `dms_rate_limits` for the per-person limits on heavy actions (see `docs/dms-operations.md`). Run `cli/db_user.php --refresh` afterwards so the portal account gets the new table | new |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 

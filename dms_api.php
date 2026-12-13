@@ -11,8 +11,8 @@ $action = (string) ($_GET['action'] ?? '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const DMS_GET_ACTIONS  = ['signatures', 'quarantine', 'intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
-                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs'];
-const DMS_POST_ACTIONS = ['quarantine_rescan', 'quarantine_release', 'intake_add', 'intake_change', 'share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
+                          'acl', 'members', 'doc_history', 'upload_check', 'view_info', 'view_page', 'doc_types', 'my_docs', 'text_status', 'saved_searches', 'checklist', 'checklist_gaps', 'link_suggest', 'type_suggest'];
+const DMS_POST_ACTIONS = ['saved_search_add', 'saved_search_remove', 'checklist_set', 'quarantine_rescan', 'quarantine_release', 'intake_add', 'intake_change', 'share_add', 'share_revoke', 'link_add', 'link_remove', 'comment_add', 'comment_delete', 'bulk_classify', 'download_zip', 'star', 'mkdir', 'rename_folder', 'move_folder', 'delete_folder', 'upload', 'update_meta', 'rename_doc',
                           'move_doc', 'delete_doc', 'restore', 'purge', 'checkout', 'checkin', 'restore_version',
                           'acl_set', 'acl_remove', 'set_inherit', 'member_add', 'member_remove', 'transfer_ownership',
                           'notif_read', 'upload_start', 'upload_chunk', 'upload_status', 'upload_finish', 'upload_abort',
@@ -29,6 +29,12 @@ if (in_array($action, DMS_POST_ACTIONS, true)) {
 
 $in = $isPost ? dms_input() : $_GET;
 $str = static fn(string $k): string => is_string($in[$k] ?? null) ? (string) $in[$k] : '';
+
+/* heavy actions have a per-person limit per minute (config rate_limits, dms/lib/ratelimit.php) */
+if (!dms_rate_hit($u, $action)) {
+    header('Retry-After: 60');
+    dms_json(['error' => 'Too many requests in a short time. Wait a minute, then try again.'], 429);
+}
 
 /* Audit timestamps are stored in UTC (UTC_TIMESTAMP(6)); they leave the API as ISO-8601 with a Z suffix. */
 $utcIso = static function ($ts): ?string {
@@ -122,12 +128,65 @@ try {
             'numbered' => ($d['numbered_at'] ?? null) !== null,
             'is_dept_admin' => dms_ws_role($u, $d['workspace_id']) === 'dept_admin',
             'starred' => dms_is_starred($u, $d['id']),
+            'search_text' => dms_search_text_state($d),
             'shared_with_me' => (static function () use ($u, $d) {
                 if (dms_ws_role($u, $d['workspace_id']) !== null) return null;
                 $s = dms_share_active($u, $d['id']);
                 return $s ? ['id' => (int) $s['id'], 'by' => $s['by_name'], 'until' => dms_share_iso($s['expires_at']), 'reason' => $s['reason']] : null;
             })(),
         ], 'versions' => $vers]);
+    }
+
+    /* ── saved searches: one's own only ── */
+    case 'saved_searches':
+        dms_json(['searches' => dms_saved_list($u)]);
+    case 'saved_search_add': {
+        $err = dms_saved_add($u, $str('name'), $in);
+        if ($err !== null) dms_json(['error' => $err], 422);
+        dms_json(['ok' => true, 'searches' => dms_saved_list($u)]);
+    }
+    case 'saved_search_remove':
+        if (!dms_saved_remove($u, (int) ($in['id'] ?? 0))) dms_json(['error' => 'That saved search is not there any more.'], 404);
+        dms_json(['ok' => true]);
+
+    /* ── files that carry the same reference (PO, contract, MDCC number): suggestions for "Related files" ── */
+    case 'link_suggest': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        dms_json(['suggestions' => dms_link_suggest($u, $d), 'can_add' => (bool) ($d['perms'] & DMS_P_EDIT_METADATA) && dms_links_available()]);
+    }
+
+    /* ── the folder checklist: required document types, and how many of each are here ── */
+    case 'checklist': {
+        $f = dms_folder_for($u, $str('folder_id'), DMS_P_VIEW);
+        dms_json(dms_checklist($u, $f));
+    }
+    case 'checklist_set': {
+        $f = dms_folder_for($u, $str('folder_id'), DMS_P_VIEW);
+        if (dms_ws_role($u, $f['workspace_id']) !== 'dept_admin') dms_deny('checklist_set', 'folder', $f['id'], $f['workspace_id']);
+        if (!dms_findability_table('dms_folder_requirements')) dms_json(['error' => 'The checklist is not set up yet (sql/028_dms_findability.sql).'], 503);
+        $codes = is_array($in['types'] ?? null) ? array_slice($in['types'], 0, 40) : [];
+        dms_checklist_set($u, $f, $codes);
+        dms_json(['ok' => true] + dms_checklist($u, $f));
+    }
+    case 'checklist_gaps': {
+        $ws = $str('workspace_id');
+        if (!dms_is_uuid($ws) || dms_ws_role($u, $ws) !== 'dept_admin') dms_not_found();
+        dms_json(['folders' => dms_checklist_gaps($u, $ws)]);
+    }
+
+    /* ── values for the type's fields read from the file's searchable text (suggestions: the person checks and saves) ── */
+    case 'type_suggest': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_EDIT_METADATA);
+        $code = $str('type');
+        if (!isset(dms_doc_types()[$code])) dms_json(['error' => 'Choose a document type first.'], 422);
+        dms_json(['fields' => (object) dms_type_suggest($d, $code)]);
+    }
+
+    /* ── whether the file's words are searchable yet, polled by its details panel while it waits or is being read.
+          State and page counts only, never text; not audited (the details panel that opened it already was) ── */
+    case 'text_status': {
+        $d = dms_doc_for($u, $str('id'), DMS_P_VIEW);
+        dms_json(['search_text' => dms_search_text_state($d)]);
     }
 
     /* ── the standard document types, their fields, and what the next number of each series looks like ── */
@@ -404,6 +463,11 @@ try {
             dms_audit('download_zip', null, null, $docs[0]['workspace_id'], 'denied', 'rate limit: ' . count($files) . ' files, ' . $n . ' already in the window');
             dms_json(['error' => 'That would be more downloads than allowed in a short time (' . (int) $DMS_CFG['dl_limit'] . ' in ' . intdiv($w, 60) . ' minutes). Wait a few minutes, or choose fewer files.'], 429);
         }
+        // one ZIP at a time per person: each one holds a PHP worker while it decrypts and streams up to zip_max_bytes,
+        // so a person (or a stuck browser retrying) cannot take many workers at once. The lock ends with the request.
+        if ((int) $conn->query("SELECT GET_LOCK('dms_zip_u" . (int) $u['id'] . "', 0)")->fetch_row()[0] !== 1) {
+            dms_json(['error' => 'A ZIP of yours is still being made. Wait for it to finish, then try again.'], 429);
+        }
         // first pass: decrypt and check every file before anything is sent
         try {
             foreach ($files as $i => $f) $files[$i]['crc'] = dms_zip_crc($f['version']);
@@ -516,9 +580,19 @@ try {
         $exp = $str('expiring');
         $filters = ['type' => isset(dms_doc_types()[$type]) ? $type : null,
                     'expiring' => dms_doc_types_available() && in_array($exp, ['30', '90', 'expired'], true) ? $exp : null];
+        $year = $str('year');
+        $filters['year'] = preg_match('/^(19|20)\d\d$/', $year) ? (int) $year : null;
+        // a field of the chosen type that must contain some words ("Supplier" contains "BHEL")
+        $fkey = $str('field');
+        $fval = trim(mb_substr($str('value'), 0, 100));
+        $filters['field'] = null;
+        if ($filters['type'] && $fkey !== '' && mb_strlen($fval) >= 2) {
+            foreach (dms_doc_types()[$filters['type']]['fields'] as $f) if ($f['key'] === $fkey && preg_match('/^[a-z0-9_]{1,40}$/', $fkey)) $filters['field'] = [$fkey, $fval];
+        }
         $res = dms_search($u, mb_substr($str('q'), 0, 100), dms_is_uuid($ws) ? $ws : null, $filters);
         dms_audit('search', null, null, dms_is_uuid($ws) ? $ws : null, 'success', 'q=' . mb_substr($str('q'), 0, 100)
-                  . ($filters['type'] ? ' type=' . $filters['type'] : '') . ($filters['expiring'] ? ' expiring=' . $filters['expiring'] : '') . ' hits=' . count($res));
+                  . ($filters['type'] ? ' type=' . $filters['type'] : '') . ($filters['expiring'] ? ' expiring=' . $filters['expiring'] : '')
+                  . ($filters['year'] ? ' year=' . $filters['year'] : '') . ($filters['field'] ? ' ' . $filters['field'][0] . '~' . $filters['field'][1] : '') . ' hits=' . count($res));
         dms_json(['results' => $res]);
     }
 

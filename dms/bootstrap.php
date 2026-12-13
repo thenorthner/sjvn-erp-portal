@@ -34,6 +34,9 @@ require_once __DIR__ . '/lib/reports.php';
 require_once __DIR__ . '/lib/intake.php';
 require_once __DIR__ . '/lib/quarantine.php';   // Dept Admin review of files the antivirus blocked
 require_once __DIR__ . '/lib/dsc.php';          // digital signatures (DSC / eSign) in PDFs
+require_once __DIR__ . '/lib/searchtext.php';   // whether a document's words are searchable yet (OCR progress)
+require_once __DIR__ . '/lib/findability.php';  // saved searches, folder checklist, suggested links, fields from text
+require_once __DIR__ . '/lib/ratelimit.php';    // per-person limits on heavy actions (search, ZIP, …)
 require_once __DIR__ . '/lib/approvals.php';    // two-person approval of Super Admin grants and the Project Admin reading flag
 
 /* security headers for every DMS response (download/preview set their own stricter ones) */

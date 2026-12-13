@@ -451,6 +451,72 @@
     }).then(function () { body.removeAttribute('aria-busy'); });
   }
 
+  /* the folder checklist: the document types this folder should hold, ticked when present (dms_folder_requirements) */
+  var checklistSeq = 0;
+  function loadChecklist(f) {
+    var box = $('dms-checklist'), seq = ++checklistSeq;
+    api('checklist', { folder_id: f.id }).then(function (r) {
+      if (seq !== checklistSeq) return;
+      clear(box);
+      var items = r.items || [];
+      box.hidden = !items.length && !r.can_edit;
+      if (box.hidden) return;
+      var missing = items.filter(function (i) { return !i.count; });
+      if (items.length) {
+        box.appendChild(el('p', { class: 'dms-checklist__h' }, el('b', { text: 'Checklist:' }), ' ',
+          el('span', { text: missing.length ? missing.length + ' of ' + items.length + ' missing' : 'all ' + items.length + ' present' })));
+        var ul = el('ul', { class: 'dms-checklist__list' });
+        items.forEach(function (i) {
+          ul.appendChild(el('li', { class: 'dms-checklist__item ' + (i.count ? 'is-ok' : 'is-missing') },
+            el('span', { 'aria-hidden': 'true', class: 'dms-checklist__mark', text: i.count ? '✓' : '!' }),
+            el('span', { text: i.label }),
+            el('span', { class: 'sr-only', text: i.count ? ': present' : ': missing' }),
+            i.count ? el('small', { text: ' (' + i.count + ')' }) : null));
+        });
+        box.appendChild(ul);
+      }
+      if (r.can_edit) box.appendChild(checklistEditor(f, items));
+      if (r.can_edit && f.is_root) loadGaps(box);
+    }).catch(function () { if (seq === checklistSeq) box.hidden = true; });
+  }
+  function checklistEditor(f, items) {
+    var det = el('details', { class: 'dms-checklist__edit' }, el('summary', { text: items.length ? 'Change the checklist' : 'Set a checklist for this folder' }));
+    var form = el('form', { class: 'dms-checklist__form' });
+    var have = {};
+    items.forEach(function (i) { have[i.code] = true; });
+    det.appendChild(el('p', { class: 'form__note', text: 'Tick the document types this folder and the folders inside it should hold. Everyone who opens the folder sees what is missing.' }));
+    det.appendChild(form);
+    docTypes().then(function (types) {
+      var grid = el('div', { class: 'dms-checklist__grid' });
+      types.forEach(function (t) {
+        var cid = 'dms-req-' + t.code;
+        grid.appendChild(el('div', { class: 'dms-check' }, el('input', { type: 'checkbox', id: cid, name: 'types', value: t.code, checked: have[t.code] ? true : null }), el('label', { for: cid, text: t.label })));
+      });
+      form.appendChild(el('fieldset', null, el('legend', { class: 'sr-only', text: 'Required document types' }), grid));
+      form.appendChild(el('div', { class: 'btn-row' }, el('button', { type: 'submit', class: 'btn btn--primary btn--sm', text: 'Save checklist' })));
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var codes = Array.prototype.map.call(form.querySelectorAll('input[name=types]:checked'), function (x) { return x.value; });
+      post('checklist_set', { folder_id: f.id, types: codes }).then(function () { flash('Checklist saved.'); loadChecklist(f); }).catch(fail);
+    });
+    return det;
+  }
+  function loadGaps(box) {
+    api('checklist_gaps', { workspace_id: state.ws.id }).then(function (r) {
+      var gaps = (r.folders || []).filter(function (g) { return g.missing.length; });
+      if (!gaps.length) return;
+      var ul = el('ul', { class: 'dms-gaps' });
+      gaps.forEach(function (g) {
+        var li = el('li', null, el('a', { href: 'dms.php' + hashFor({ ws: state.ws.id, f: g.folder_id }), 'data-no-i18n': '', text: g.name }), ' — ',
+          el('span', { text: 'Missing:' }), ' ');
+        g.missing.forEach(function (m, k) { li.appendChild(el('span', { text: m })); if (k < g.missing.length - 1) li.appendChild(document.createTextNode(', ')); });
+        ul.appendChild(li);
+      });
+      box.appendChild(el('div', { class: 'dms-gaps__wrap' }, el('p', { class: 'dms-checklist__h' }, el('b', { text: 'Folders with missing documents' })), ul));
+    }).catch(function () {});
+  }
+
   function renderPath(list, crumbs, onPick) {
     clear(list);
     crumbs.forEach(function (c, i) {
@@ -478,6 +544,8 @@
       fa.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Folder permissions',
         onclick: function () { openAcl({ id: f.id, name: f.name }); } }));
     }
+
+    if (data.page === 1) loadChecklist(f);
 
     // sort header state
     document.querySelectorAll('#dms-list th[data-sort]').forEach(function (th) {
@@ -828,14 +896,19 @@
 
   /* ── preview ───────────────────────────────────────────────────── */
   var previewSeq = 0;
-  function preview(d) {
+  function preview(d, at) {
     var seq = ++previewSeq;   // a later preview or view makes an answer still on its way stale
     var native = PREVIEWABLE.indexOf(ext(d.name)) !== -1;
     if (!native && !d.previewable) { flash('This file type has no preview. Download it instead.', true); return; }
     var body = clear($('dms-preview-body'));
     $('dms-preview-h').textContent = 'Preview: ' + d.name;
     if (native) {
-      body.appendChild(el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: url('preview', { id: d.id }), referrerpolicy: 'same-origin' }));
+      /* from a search hit: open at the page the words are on (the browser's PDF viewer reads #page; #search marks the
+         words where the page has a text layer: a scanned page has none, so the found text is shown above instead) */
+      var frag = at && at.page ? '#page=' + at.page + (at.word ? '&search=' + encodeURIComponent(at.word) : '') : '';
+      if (at && at.page) body.appendChild(el('p', { class: 'dms-notice dms-found' }, el('b', { text: 'Found on page ' + at.page + ':' }), ' ',
+        el('span', { 'data-no-i18n': '', lang: 'en', text: at.snippet || '' })));
+      body.appendChild(el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: url('preview', { id: d.id }) + frag, referrerpolicy: 'same-origin' }));
       body.appendChild(el('p', { class: 'form__note', text: 'Opening a preview is recorded in the audit log.' }));
       openDialog($('dms-preview'));
       return;
@@ -913,6 +986,70 @@
       if (e && e.sessionEnded) return;
       body.appendChild(el('p', { class: 'flash flash--err', text: e.message }));
     });
+  }
+  /* whether the words inside are searchable yet (dms/lib/searchtext.php): asked again while the file waits or is
+     being read, with a bar that fills page by page for a scanned PDF */
+  var TEXT_STATE = {
+    waiting: ['Waiting to be read', 'wait', 'The words inside will be searchable after the next reading, usually within 10 minutes. You can close this; it carries on.'],
+    reading: ['Being read', 'lock', ''],
+    ready: ['Searchable', 'ok', 'The words inside this file can be found with search.'],
+    no_text: ['No text found', 'wait', 'Nothing readable was found inside. Find it by its name, number or details.'],
+    failed: ['Could not be read', 'bad', 'This file could not be read for search. Find it by its name, number or details.'],
+    not_indexed: ['Not searched inside', 'lock', 'Confidential and Restricted files are never searched inside, so their words stay out of the search index.']
+  };
+  var textPoll = null;
+  function searchTextSection(doc) {
+    var sec = el('section', { class: 'dms-doc-sec dms-text', 'aria-labelledby': 'dms-text-h' },
+      el('h3', { id: 'dms-text-h', class: 'dms-sub-h', text: 'Search inside the file' }),
+      el('div', { id: 'dms-text-out' }), el('p', { id: 'dms-text-live', class: 'sr-only', 'aria-live': 'polite' }));
+    renderTextState(sec.querySelector('#dms-text-out'), doc.search_text, null);
+    pollText(doc.id, doc.search_text);
+    return sec;
+  }
+  function renderTextState(box, s, live) {
+    var st = TEXT_STATE[s.state] || TEXT_STATE.waiting;
+    var bar = box.querySelector('.dms-ocr');
+    if (box.getAttribute('data-state') === s.state && s.state === 'reading' && bar && (s.total > 0) === bar.classList.contains('is-known')) {
+      setBar(bar, s);   // same state: move the bar only
+      return;
+    }
+    clear(box).setAttribute('data-state', s.state);
+    box.appendChild(el('p', { class: 'dms-text__head' }, el('span', { class: 'dms-chip dms-chip--' + st[1], text: st[0] })));
+    if (s.state === 'reading') {
+      bar = el('div', { class: 'dms-ocr', role: 'progressbar', 'aria-labelledby': 'dms-text-h' },
+        el('div', { class: 'dms-ocr__track' }, el('span', { class: 'dms-ocr__fill' })), el('p', { class: 'dms-ocr__count' }));
+      box.appendChild(bar);
+      setBar(bar, s);
+      box.appendChild(el('p', { class: 'form__note', text: 'Scanned pages are read one by one with OCR. You can close this; it carries on.' }));
+    } else {
+      var note = st[2];
+      if (s.state === 'ready' && s.ocr) note += ' Scanned pages were read with OCR.';
+      if (s.state === 'ready' && s.partial) note += ' Only part of the scanned pages could be read in the time allowed.';
+      box.appendChild(el('p', { class: 'form__note', text: note }));
+    }
+    if (live !== null) { var lv = $('dms-text-live'); if (lv) lv.textContent = st[0]; }
+  }
+  function setBar(bar, s) {
+    var known = s.total > 0;
+    bar.classList.toggle('is-known', known);
+    var pct = known ? Math.min(100, Math.round(s.done * 100 / s.total)) : 0;
+    bar.querySelector('.dms-ocr__fill').style.width = known ? pct + '%' : '';
+    if (known) { bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', String(s.total)); bar.setAttribute('aria-valuenow', String(s.done)); }
+    else { bar.removeAttribute('aria-valuenow'); }
+    bar.querySelector('.dms-ocr__count').textContent = known ? 'Reading scanned pages: ' + s.done + ' of ' + s.total : 'Reading the file…';
+  }
+  function pollText(id, s) {
+    clearTimeout(textPoll);
+    if (!s || (s.state !== 'waiting' && s.state !== 'reading')) return;
+    textPoll = setTimeout(function () {
+      if (!state.openDoc || state.openDoc.id !== id || !$('dms-doc').open) return;
+      api('text_status', { id: id }).then(function (r) {
+        var box = $('dms-text-out');
+        if (!state.openDoc || state.openDoc.id !== id || !box) return;
+        renderTextState(box, r.search_text, true);
+        pollText(id, r.search_text);
+      }).catch(function () { /* a failed check is tried again when the file is opened next */ });
+    }, s.state === 'reading' ? 3000 : 10000);
   }
   /* digital signatures in a PDF (dms/lib/dsc.php): checked when asked, kept per version on the server */
   var SIG_STATE = {
@@ -1027,6 +1164,7 @@
       onclick: function () { deleteDoc(doc, function () { $('dms-doc').close(); }); } }));
     if (acts.firstChild) body.appendChild(acts);
     if (doc.status === 'scanning') body.appendChild(el('p', { class: 'form__note', text: 'This file is still being scanned for viruses. It can be opened once the scan is clean.' }));
+    if (doc.search_text && doc.search_text.state !== 'unsupported') body.appendChild(searchTextSection(doc));
     body.appendChild(el('div', { id: 'dms-doc-review' }));   // filled by assets/dms-review.js
     if (ext(doc.name) === 'pdf' && has(p, 'PREVIEW') && doc.status !== 'scanning') body.appendChild(signaturesSection(doc));
 
@@ -1217,6 +1355,26 @@
           f.expiry ? el('span', { class: 'form__note', text: 'Reminders go to the owner and the Dept Admin 30 days and 7 days before this date, and when it passes.' }) : null,
           err));
       });
+      // fill the empty fields from the file's searchable text (a scanned MDCC, a typed letter): suggestions to check
+      if (doc.search_text && doc.search_text.state === 'ready') {
+        var fillNote = el('span', { class: 'form__note', role: 'status' });
+        var fillBtn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm' }, icon('search'), 'Fill from the file’s text');
+        fillBtn.addEventListener('click', function () {
+          fillBtn.disabled = true;
+          fillNote.textContent = 'Reading…';
+          api('type_suggest', { id: doc.id, type: t.code }).then(function (r) {
+            var got = r.fields || {}, n = 0;
+            t.fields.forEach(function (f) {
+              var inp = form.elements['f_' + f.key];
+              if (!inp || inp.value || got[f.key] === undefined) return;
+              inp.value = got[f.key];
+              if (inp.value) { n++; inp.classList.add('is-suggested'); }
+            });
+            fillNote.textContent = n ? n + (n === 1 ? ' field filled' : ' fields filled') + ' from the text. Check them before you save.' : 'Nothing more could be read from the text. Fill the fields by hand.';
+          }).catch(function (ex) { fillNote.textContent = ex.message; }).then(function () { fillBtn.disabled = false; });
+        });
+        fieldsBox.appendChild(el('div', { class: 'dms-fill' }, fillBtn, fillNote));
+      }
     }
     tsel.addEventListener('change', draw);
     draw();
@@ -1424,6 +1582,126 @@
   $('dms-upload-open').addEventListener('click', function () { openUpload(); });
   $('dms-files').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
 
+  /* ── scan with the phone camera: page photos become one PDF here in the browser, then go up like any file ── */
+  var camPages = [];   // { file, url, rot }
+  /* pages in one scan: every page is drawn on a full-size canvas in the phone's memory, and a low-end phone's
+     browser tab can be closed by the system past a few dozen; scan a longer file in parts */
+  var CAM_MAX = 30;
+  function camName() {
+    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return 'Scan ' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + '-' + p(d.getMinutes());
+  }
+  function renderCam() {
+    var ol = clear($('dms-cam-pages'));
+    camPages.forEach(function (pg, i) {
+      var img = el('img', { src: pg.url, alt: 'Page ' + (i + 1), class: 'dms-cam__img' });
+      img.style.transform = 'rotate(' + pg.rot + 'deg)';
+      ol.appendChild(el('li', { class: 'dms-cam__page' }, img,
+        el('span', { class: 'dms-cam__no', text: 'Page ' + (i + 1) }),
+        el('div', { class: 'row-actions' },
+          el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { pg.rot = (pg.rot + 90) % 360; renderCam(); } },
+            el('span', { 'aria-hidden': 'true', text: 'Rotate' }), el('span', { class: 'sr-only', text: 'Rotate page ' + (i + 1) })),
+          i > 0 ? el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { camPages.splice(i - 1, 0, camPages.splice(i, 1)[0]); renderCam(); } },
+            el('span', { 'aria-hidden': 'true', text: 'Move up' }), el('span', { class: 'sr-only', text: 'Move page ' + (i + 1) + ' up' })) : null,
+          el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { URL.revokeObjectURL(pg.url); camPages.splice(i, 1); renderCam(); } },
+            el('span', { 'aria-hidden': 'true', text: 'Remove' }), el('span', { class: 'sr-only', text: 'Remove page ' + (i + 1) })))));
+    });
+    $('dms-cam-make').disabled = !camPages.length;
+    if (camPages.length && !$('dms-cam-name').value) $('dms-cam-name').value = camName();
+  }
+  if ($('dms-cam-input')) {
+    $('dms-cam-input').addEventListener('change', function () {
+      var skipped = 0;
+      Array.prototype.forEach.call(this.files, function (f) {
+        if (!/^image\/(jpeg|png|webp)$/.test(f.type) || camPages.length >= CAM_MAX) { skipped++; return; }
+        camPages.push({ file: f, url: URL.createObjectURL(f), rot: 0 });
+      });
+      this.value = '';
+      // say what was left out: a HEIC photo from an iPhone's library, or pages past the hundredth
+      $('dms-cam-status').textContent = camPages.length + (camPages.length === 1 ? ' page' : ' pages')
+        + (skipped ? '. ' + skipped + (skipped === 1 ? ' photo was' : ' photos were') + ' left out: only JPEG, PNG or WebP photos, up to ' + CAM_MAX + ' pages in one scan.' : '');
+      renderCam();
+    });
+    $('dms-cam-make').addEventListener('click', function () {
+      var btn = this, st = $('dms-cam-status'), clean = $('dms-cam-clean').checked;
+      btn.disabled = true;
+      var jpegs = [], i = 0;
+      (function next() {
+        if (i >= camPages.length) {
+          var name = ($('dms-cam-name').value.trim() || camName()).replace(/[\\/:*?"<>|]+/g, '-').replace(/\.pdf$/i, '') + '.pdf';
+          var pdf = new File([imagesToPdf(jpegs)], name, { type: 'application/pdf' });
+          camPages.forEach(function (pg) { URL.revokeObjectURL(pg.url); });
+          camPages = [];
+          $('dms-cam-name').value = '';
+          renderCam();
+          st.textContent = '"' + name + '" is ready in the list below. Press Upload to send it.';
+          addFiles([pdf]);
+          return;
+        }
+        st.textContent = 'Making the PDF: page ' + (i + 1) + ' of ' + camPages.length;
+        pageJpeg(camPages[i], clean).then(function (j) { jpegs.push(j); i++; next(); })
+          .catch(function () { st.textContent = 'Page ' + (i + 1) + ' could not be read. Remove it and try again.'; btn.disabled = false; });
+      })();
+    });
+  }
+  /* one page photo: turned, scaled to about 200 dpi on A4, optionally cleaned to look like a scan; JPEG bytes and size */
+  function pageJpeg(pg, clean) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, 2339 / Math.max(w, h));
+        w = Math.round(w * k); h = Math.round(h * k);
+        var side = pg.rot % 180 !== 0, c = document.createElement('canvas');
+        c.width = side ? h : w; c.height = side ? w : h;
+        var g = c.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.translate(c.width / 2, c.height / 2); g.rotate(pg.rot * Math.PI / 180);
+        g.drawImage(img, -w / 2, -h / 2, w, h);
+        if (clean) {
+          // grey, then stretch the levels so paper turns white and ink turns dark (helps OCR and printing)
+          var d = g.getImageData(0, 0, c.width, c.height), px = d.data, hist = new Uint32Array(256), n = px.length / 4;
+          for (var a = 0; a < px.length; a += 4) { var y = (px[a] * 299 + px[a + 1] * 587 + px[a + 2] * 114) / 1000 | 0; px[a] = y; hist[y]++; }
+          var lo = 0, hi = 255, acc = 0;
+          for (acc = 0; lo < 255 && (acc += hist[lo]) < n * 0.02; lo++);
+          for (acc = 0; hi > 0 && (acc += hist[hi]) < n * 0.25; hi--);
+          if (hi - lo < 40) { lo = 0; hi = 255; }
+          for (var b = 0; b < px.length; b += 4) { var v = (px[b] - lo) * 255 / (hi - lo); v = v < 0 ? 0 : v > 255 ? 255 : v; px[b] = px[b + 1] = px[b + 2] = v; }
+          g.putImageData(d, 0, 0);
+        }
+        c.toBlob(function (blob) {
+          if (!blob) { reject(); return; }
+          blob.arrayBuffer().then(function (buf) { resolve({ bytes: new Uint8Array(buf), w: c.width, h: c.height }); }, reject);
+        }, 'image/jpeg', 0.82);
+      };
+      img.onerror = reject;
+      img.src = pg.url;
+    });
+  }
+  /* a plain PDF: one A4 page per JPEG (DCTDecode), the photo fitted inside with a small margin */
+  function imagesToPdf(pages) {
+    var parts = [], len = 0, offs = [];
+    function put(x) { var b = typeof x === 'string' ? new TextEncoder().encode(x) : x; parts.push(b); len += b.length; }
+    function obj(n, body) { offs[n] = len; put(n + ' 0 obj\n'); [].concat(body).forEach(put); put('\nendobj\n'); }
+    var count = pages.length, kids = [];
+    for (var i = 0; i < count; i++) kids.push((3 + i * 3) + ' 0 R');
+    put('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + count + ' >>');
+    pages.forEach(function (p, i) {
+      var land = p.w > p.h, W = land ? 842 : 595, H = land ? 595 : 842, m = 18;
+      var s = Math.min((W - 2 * m) / p.w, (H - 2 * m) / p.h), dw = +(p.w * s).toFixed(2), dh = +(p.h * s).toFixed(2);
+      var x = +((W - dw) / 2).toFixed(2), y = +((H - dh) / 2).toFixed(2), n = 3 + i * 3;
+      var cs = 'q ' + dw + ' 0 0 ' + dh + ' ' + x + ' ' + y + ' cm /Im0 Do Q';
+      obj(n, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im0 ' + (n + 2) + ' 0 R >> >> /Contents ' + (n + 1) + ' 0 R >>');
+      obj(n + 1, '<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream');
+      obj(n + 2, ['<< /Type /XObject /Subtype /Image /Width ' + p.w + ' /Height ' + p.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + p.bytes.length + ' >>\nstream\n', p.bytes, '\nendstream']);
+    });
+    var total = 3 + count * 3, xref = len, lines = ['xref\n0 ' + total + '\n0000000000 65535 f \n'];
+    for (var k = 1; k < total; k++) lines.push(String(offs[k]).padStart(10, '0') + ' 00000 n \n');
+    put(lines.join('') + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+
   function addFiles(list) {
     Array.prototype.forEach.call(list, function (f) {
       var item = { file: f, status: 'ready', msg: '', pct: 0, conflictId: null };
@@ -1618,41 +1896,86 @@
   }
 
   /* ── search ────────────────────────────────────────────────────── */
+  var searchTypes = [];
   function fillTypeFilter() {
-    var s = $('dms-q-type');
-    if (!s || s.options.length > 1) return;
+    var s = $('dms-q-type'), y = $('dms-q-year');
+    if (y && y.options.length === 1) {
+      for (var yr = new Date().getFullYear(); yr >= 2000; yr--) y.appendChild(el('option', { value: String(yr), text: String(yr) }));
+    }
+    // the saved searches are shown once the types are in the list, so running one keeps its type and field
+    if (!s || s.options.length > 1) { loadSaved(); return; }
     docTypes().then(function (types) {
       if (s.options.length > 1) return;
+      searchTypes = types;
       types.forEach(function (t) { s.appendChild(el('option', { value: t.code, text: t.label })); });
-    }).catch(function () {});
+      fillFieldFilter();
+    }).catch(function () {}).then(loadSaved);
   }
+  /* the fields of the chosen type ("Supplier", "MDCC number"): search inside one of them */
+  function fillFieldFilter(keep) {
+    var code = $('dms-q-type').value, f = clear($('dms-q-field'));
+    var t = searchTypes.filter(function (x) { return x.code === code; })[0];
+    var fields = t ? (t.fields || []).filter(function (x) { return x.kind === 'text' || x.kind === 'select' || x.kind === 'number'; }) : [];
+    f.appendChild(el('option', { value: '', text: 'Any field' }));
+    fields.forEach(function (x) { f.appendChild(el('option', { value: x.key, text: x.label })); });
+    if (keep) f.value = keep;
+    $('dms-q-fieldwrap').hidden = !fields.length;
+    $('dms-q-valuewrap').hidden = !fields.length || !f.value;
+    if (!fields.length) $('dms-q-value').value = '';
+  }
+  $('dms-q-type').addEventListener('change', function () { fillFieldFilter(); });
+  $('dms-q-field').addEventListener('change', function () { $('dms-q-valuewrap').hidden = !this.value; if (this.value) $('dms-q-value').focus(); });
   function renderSearchIdle() {
     var out = $('dms-search-results');
     if (!out.firstChild) out.appendChild(el('p', { class: 'form__note', text: 'Results appear here.' }));
   }
+  function searchParams() {
+    var field = $('dms-q-fieldwrap').hidden ? '' : $('dms-q-field').value;
+    return { q: $('dms-q').value.trim(), type: $('dms-q-type').value, expiring: $('dms-q-exp').value, year: $('dms-q-year').value,
+             field: field, value: field ? $('dms-q-value').value.trim() : '', scope: $('dms-q-scope').value };
+  }
+  function setSearchParams(p) {
+    $('dms-q').value = p.q || ''; $('dms-q-type').value = p.type || ''; $('dms-q-exp').value = p.expiring || '';
+    $('dms-q-year').value = p.year || ''; $('dms-q-scope').value = p.scope === 'current' ? 'current' : 'all';
+    fillFieldFilter(p.field || '');
+    $('dms-q-value').value = p.value || '';
+    $('dms-q-valuewrap').hidden = !p.field;
+  }
+  var lastSearch = null;
   $('dms-search-form').addEventListener('submit', function (e) {
     e.preventDefault();
-    var q = $('dms-q').value.trim();
-    var ftype = $('dms-q-type').value, fexp = $('dms-q-exp').value;
+    var p = searchParams(), q = p.q;
     var out = clear($('dms-search-results'));
-    if (q.length < 2 && !ftype && !fexp) { out.appendChild(el('p', { class: 'field__error', text: 'Type at least two characters, or choose a type or an expiry filter.' })); $('dms-q').focus(); return; }
+    var filtered = p.type || p.expiring || p.year || (p.field && p.value.length >= 2);
+    if (q.length < 2 && !filtered) { out.appendChild(el('p', { class: 'field__error', text: 'Type at least two characters, or choose a filter.' })); $('dms-q').focus(); return; }
+    if (p.field && p.value.length < 2) { out.appendChild(el('p', { class: 'field__error', text: 'Type at least two characters for the field, or choose "Any field".' })); $('dms-q-value').focus(); return; }
     out.appendChild(el('p', { class: 'form__note', role: 'status', text: 'Searching…' }));
-    var scope = $('dms-q-scope').value === 'current' && state.ws ? state.ws.id : null;
-    api('search', { q: q.length >= 2 ? q : '', workspace_id: scope, type: ftype, expiring: fexp }).then(function (r) {
+    var scope = p.scope === 'current' && state.ws ? state.ws.id : null;
+    api('search', { q: q.length >= 2 ? q : '', workspace_id: scope, type: p.type, expiring: p.expiring, year: p.year, field: p.field, value: p.value }).then(function (r) {
       clear(out);
+      lastSearch = p;
       var res = r.results || [];
       var what = q.length >= 2 ? 'for "' + q + '"' : 'with these filters';
-      out.appendChild(el('p', { class: 'form__note', role: 'status', text: res.length ? res.length + (res.length >= 100 ? '+ ' : ' ') + 'documents found ' + what + '.' : 'No documents found ' + what + '.' }));
+      out.appendChild(el('div', { class: 'dms-search-head' },
+        el('p', { class: 'form__note', role: 'status', text: res.length ? res.length + (res.length >= 100 ? '+ ' : ' ') + 'documents found ' + what + '.' : 'No documents found ' + what + '.' }),
+        el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: saveSearch }, icon('star'), 'Save this search')));
       if (!res.length) return;
       var tb = el('tbody');
       res.forEach(function (d) {
         var ws = state.workspaces.filter(function (w) { return w.label === d.workspace; })[0];
         var wsId = ws ? ws.id : (state.ws && state.ws.id);
         var href = 'dms.php' + hashFor({ ws: wsId, f: d.folder_id, d: d.id });
+        var fields = (d.fields || []).length ? el('small', { class: 'dms-name__fields' }, (d.fields || []).map(function (f, k) {
+          return el('span', null, k ? ' · ' : '', el('span', { text: f[0] + ': ' }), el('b', { 'data-no-i18n': '', text: f[1] }));
+        })) : null;
+        var atPage = d.page && ext(d.name) === 'pdf' && (d.perms || []).indexOf('PREVIEW') !== -1
+          ? el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-atpage', onclick: function () { preview(d, { page: d.page, word: q, snippet: d.snippet }); } }, icon('eye'), 'Open at page ' + d.page)
+          : null;
         tb.appendChild(el('tr', null,
           el('td', null, el('a', { href: href, class: 'dms-name' }, fileIcon(d.name),
             el('span', null, el('span', { class: 'dms-name__file', text: d.name }), d.title ? el('small', { class: 'dms-name__title', text: d.title }) : null,
-              d.snippet ? el('small', { class: 'dms-name__snip', text: 'In the file: ' + d.snippet }) : null))),
+              fields,
+              d.snippet ? el('small', { class: 'dms-name__snip', text: (d.page ? 'Page ' + d.page + ': ' : 'In the file: ') + d.snippet }) : null)), atPage),
           el('td', null, d.doc_number ? el('span', { class: 'dms-docno', lang: 'en', text: d.doc_number }) : null,
             d.doc_type ? el('small', { class: 'dms-doctype', text: d.doc_type }) : null, expiryChip(d.days_left)),
           el('td', null, el('span', { text: d.workspace }), el('br'), el('a', { href: 'dms.php' + hashFor({ ws: wsId, f: d.folder_id }), text: 'Folder: ' + d.folder_name })),
@@ -1665,6 +1988,34 @@
           el('th', { scope: 'col', text: 'Where' }), el('th', { scope: 'col', text: 'Classification' }), el('th', { scope: 'col', text: 'Updated' }))), tb)));
     }).catch(function (ex) { clear(out); fail(ex); });
   });
+
+  /* saved searches (dms_saved_searches): the words and filters, one click to run again */
+  function loadSaved() {
+    var box = $('dms-saved');
+    if (!box) return;
+    api('saved_searches').then(function (r) {
+      clear(box);
+      var list = r.searches || [];
+      if (!list.length) return;
+      box.appendChild(el('span', { class: 'dms-saved__h', text: 'Saved searches:' }));
+      list.forEach(function (sv) {
+        box.appendChild(el('span', { class: 'dms-saved__item' },
+          el('button', { type: 'button', class: 'dms-saved__run', 'data-no-i18n': '', text: sv.name, onclick: function () { setSearchParams(sv.params || {}); $('dms-search-form').requestSubmit(); } }),
+          el('button', { type: 'button', class: 'dms-saved__del', 'aria-label': 'Remove the saved search ' + sv.name, title: 'Remove', onclick: function () {
+            post('saved_search_remove', { id: sv.id }).then(function () { flash('Saved search removed.'); loadSaved(); }).catch(fail);
+          } }, '×')));
+      });
+    }).catch(function () {});
+  }
+  function saveSearch() {
+    if (!lastSearch) return;
+    var p = lastSearch;
+    var guess = [p.q, p.type ? (searchTypes.filter(function (t) { return t.code === p.type; })[0] || { label: p.type }).label : '', p.value, p.year].filter(Boolean).join(' · ').slice(0, 80);
+    promptBox('Save this search', 'Name', guess, 'Save', function (v) {
+      return post('saved_search_add', { name: v, q: p.q, type: p.type, expiring: p.expiring, year: p.year, field: p.field, value: p.value, scope: p.scope })
+        .then(function () { flash('Saved. It is under the search form.'); loadSaved(); });
+    });
+  }
 
   /* ── recycle bin ───────────────────────────────────────────────── */
   function loadBin() {
@@ -2435,7 +2786,33 @@
           addBtn = el('button', { type: 'button', class: 'btn btn--secondary btn--sm', text: 'Link a related file', onclick: function () { linkPicker(doc, load); } });
           sec.appendChild(addBtn);
         }
+        loadSuggest();
       });
+    }
+    /* files with the same PO, contract or MDCC number that are not linked yet: one click to link or open */
+    var sugBox = el('div', { class: 'dms-suggest', hidden: true });
+    sec.appendChild(sugBox);
+    function loadSuggest() {
+      api('link_suggest', { id: doc.id }).then(function (r) {
+        clear(sugBox);
+        var ss = r.suggestions || [];
+        sugBox.hidden = !ss.length;
+        if (!ss.length) return;
+        sugBox.appendChild(el('p', { class: 'dms-suggest__h', text: 'Maybe related: same reference' }));
+        var ul = el('ul', { class: 'dms-links', role: 'list' });
+        ss.forEach(function (sg) {
+          var o = sg.doc;
+          ul.appendChild(el('li', { class: 'dms-link dms-link--suggest' },
+            el('div', { class: 'dms-link__main' },
+              el('button', { type: 'button', class: 'dms-link__name', 'data-no-i18n': '', text: o.name, onclick: function () { openLinked(o); } }),
+              el('span', { class: 'dms-link__meta' }, el('span', { 'data-no-i18n': '', lang: 'en', text: sg.because }),
+                o.workspace ? el('span', { text: 'In ' + o.workspace }) : null, classBadge(o.classification))),
+            r.can_add && !(state.ws && state.ws.read_only) ? el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () {
+              post('link_add', { id: doc.id, target_id: o.id, kind: 'related', note: sg.because }).then(function () { flash('Linked.'); load(); }).catch(fail);
+            } }, el('span', { 'aria-hidden': 'true', text: 'Link' }), el('span', { class: 'sr-only', text: 'Link ' + o.name })) : null));
+        });
+        sugBox.appendChild(ul);
+      }).catch(function () { sugBox.hidden = true; });
     }
     load().catch(function (e) { if (e && e.sessionEnded) return; note.textContent = e.message; });
     return sec;

@@ -41,6 +41,17 @@ $notifyProjectStaff = static function (string $projectId, string $msg, array $sk
         if (!in_array((int) $r[0], $skip, true)) dms_notify((int) $r[0], 'access', $msg);
     }
 };
+/* the folder template new departments of a project start with (dms/config.php folder_templates); the key saved,
+   or null when none was given, it is not known, or sql/028 is not applied */
+$setTemplate = static function (string $projectId, string $key) use ($conn): ?string {
+    global $DMS_CFG;
+    if ($key === '' || !isset($DMS_CFG['folder_templates'][$key])) return null;
+    if (!$conn->query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'dms_projects' AND column_name = 'folder_template' LIMIT 1")->fetch_row()) return null;
+    $st = $conn->prepare('UPDATE dms_projects SET folder_template = ? WHERE id = ?');
+    $st->bind_param('ss', $key, $projectId);
+    $st->execute();
+    return $key;
+};
 $project = static function (string $id) use ($conn): ?array {
     if (!dms_is_uuid($id)) return null;
     $st = $conn->prepare('SELECT * FROM dms_projects WHERE id = ?');
@@ -83,6 +94,8 @@ try {
                  'departments' => ['HR', 'Finance', 'Commercial', 'PM', 'PO', 'ESS', 'Civil', 'Electrical', 'Mechanical', 'Contracts', 'Environment', 'Safety']];
         if ($u['is_super']) {
             $resp['org'] = ['quota' => dms_org_quota(), 'allocated' => dms_org_allocated()];
+            $resp['folder_templates'] = dms_folder_template_labels();
+            $resp['text_backlog'] = dms_text_backlog();   // files waiting for their searchable text (OCR queue)
             dms_approvals_expire();
             $resp['approvals_open'] = (int) $conn->query("SELECT COUNT(*) FROM dms_approvals WHERE status = 'pending'")->fetch_row()[0];
             $resp['two_person'] = dms_two_person();
@@ -137,7 +150,8 @@ try {
             if ($e->getCode() === 1062) dms_json(['error' => "Project code $code is already used."], 409);
             throw $e;
         }
-        dms_audit('create_project', 'project', $id, null, 'success', "$code quota=$q");
+        $tpl = $setTemplate($id, $str('folder_template'));
+        dms_audit('create_project', 'project', $id, null, 'success', "$code quota=$q" . ($tpl ? " template=$tpl" : ''));
         dms_json(['ok' => true, 'id' => $id]);
     }
 
@@ -337,6 +351,7 @@ try {
         if ($q !== (int) $p['quota_bytes']) $changes[] = "quota {$p['quota_bytes']}→$q";
         if ($policy !== (int) $p['project_admin_reads_content']) $changes[] = "project_admin_reads_content=$policy";
         if ($status !== $p['status']) $changes[] = "status=$status";
+        if (($tpl = $setTemplate($p['id'], $str('folder_template'))) && $tpl !== ($p['folder_template'] ?? 'standard')) $changes[] = "template=$tpl (new departments only)";
         dms_audit('update_project', 'project', $p['id'], null, 'success', implode('; ', $changes) ?: 'name');
         if ($policy !== (int) $p['project_admin_reads_content']) {
             $st = $conn->prepare("SELECT DISTINCT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND project_id = ?");
