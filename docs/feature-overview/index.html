@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SJVN ERP Portal: features at a glance</title>
+<meta name="claude:search" content="A ten-page, colourful overview of the SJVN ERP portal and its document management system, written for managers. Diagrams show sign-in, the employee portal, how documents are organised, a document's journey, security levels, approvals, sharing, safety nets and roles, with screenshots of the real screens. Feature brochure, product overview.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#eef2fb,#0a1226);--page:light-dark(#ffffff,#111b36);--ink:light-dark(#0f1b3d,#e8eeff);--muted:light-dark(#4a5778,#a9b6d6);--line:light-dark(#dbe3f4,#24325a);
+  --navy:#162F6A;--blue:light-dark(#214AAB,#7ea2ff);--sky:light-dark(#D2DFFF,#1d2c58);
+  --sun:light-dark(#D97A06,#ffb547);--sunbg:light-dark(#fff2de,#3a2a10);
+  --leaf:light-dark(#0F8A5F,#45d39a);--leafbg:light-dark(#e2f6ee,#0f3326);
+  --rose:light-dark(#C7365F,#ff86a8);--rosebg:light-dark(#fde6ee,#3d1626);
+  --plum:light-dark(#6B3FC4,#b79bff);--plumbg:light-dark(#efe8ff,#271a49);
+  --teal:light-dark(#0B7F97,#5fd3ea);--tealbg:light-dark(#dcf3f8,#0e2f38)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5vw,50px)}h2{font-size:clamp(26px,3.6vw,36px)}h3{font-size:18px}
+p{margin:0}
+.toc{max-width:1000px;margin:24px auto 0;display:flex;flex-wrap:wrap;gap:8px;padding:0 4px}
+.toc a{background:var(--page);color:var(--ink);text-decoration:none;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;border:1px solid var(--line)}
+.toc a:hover{border-color:var(--blue)}
+.sheet{max-width:1000px;margin:24px auto;background:var(--page);border-radius:22px;overflow:hidden;box-shadow:0 10px 40px rgb(15 27 61 / .10);scroll-margin-top:12px}
+.band{background:var(--navy);color:#fff;padding:32px 40px 28px;position:relative}
+.band.g{background:linear-gradient(120deg,#162F6A 0%,#214AAB 100%)}
+.band .kick{color:#A3BBF3;font-weight:600;font-size:15px;margin-bottom:8px}
+.band p.sub{color:#D2DFFF;font-size:17px;max-width:60ch;margin-top:10px}
+.pg{position:absolute;right:28px;top:20px;color:#A3BBF3;font-size:13px}
+.in{padding:28px 40px 32px}
+.sect{font:700 18px "Space Grotesk",sans-serif;margin:24px 0 12px}
+.sect:first-child{margin-top:0}
+.cap{font-size:13px;color:var(--muted);margin-top:8px}
+.shot{margin-top:22px;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--sky)}
+.shot img{display:block;width:100%;height:auto;max-height:330px;object-fit:cover;object-position:top}
+.shot.ph img{max-height:360px}
+.ic{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;background:var(--c);color:#fff;flex:none}
+.ic svg{width:22px;height:22px}
+svg{display:block}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.card{border-radius:18px;padding:18px;background:var(--cb)}
+.card h3{margin-top:10px}
+.card p{font-size:14.5px;margin-top:6px}
+.tile{border-radius:16px;padding:16px;background:var(--cb);display:flex;gap:12px;align-items:flex-start}
+.tile b{display:block;font:700 16px "Space Grotesk",sans-serif}
+.tile span{display:block;font-size:14px;color:var(--muted);margin-top:2px}
+.pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:-26px;padding:0 40px;position:relative}
+.pil{background:var(--page);border-radius:18px;padding:20px;box-shadow:0 6px 24px rgb(15 27 61 / .12);border-top:6px solid var(--c)}
+.pil .ic{margin-bottom:12px}
+.pil ul,.dots{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:6px;font-size:15px}
+.pil li,.dots li{display:flex;gap:8px;align-items:flex-start}
+.pil li::before,.dots li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--c);margin-top:7px}
+.nums{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.num{border-radius:16px;padding:14px 10px;background:var(--cb);color:var(--c);text-align:center}
+.num b{display:block;font:700 28px/1 "Space Grotesk",sans-serif}
+.num span{display:block;color:var(--ink);font-size:13px;margin-top:6px;line-height:1.3}
+.map{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.map a{display:block;text-decoration:none;color:var(--ink);background:var(--cb);border-radius:12px;padding:10px 12px;font-size:13.5px;font-weight:600}
+.map a b{display:block;color:var(--c);font:700 20px "Space Grotesk"}
+.steps{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));position:relative;margin-top:8px}
+.steps::before{content:"";position:absolute;left:calc(50% / var(--n));right:calc(50% / var(--n));top:34px;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--blue),var(--leaf),var(--sun),var(--rose),var(--plum))}
+.st{text-align:center;padding:0 6px;position:relative}
+.st .dot{width:74px;height:74px;margin:0 auto 10px;border-radius:50%;background:var(--page);border:6px solid var(--c);display:grid;place-items:center;color:var(--c)}
+.st .dot svg{width:28px;height:28px}
+.st b{display:block;font:700 16px "Space Grotesk",sans-serif}
+.st span{display:block;font-size:13.5px;color:var(--muted);margin-top:3px;line-height:1.35}
+.node{display:inline-flex;align-items:center;gap:8px;border-radius:12px;padding:10px 14px;font-weight:700;font-family:"Space Grotesk";background:var(--cb);color:var(--c);border:2px solid var(--c)}
+.branch{border-left:4px solid var(--line);margin-left:24px;padding:6px 0 6px 18px;display:grid;gap:10px}
+.leafs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.lf{display:inline-flex;align-items:center;gap:6px;background:var(--page);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13.5px;font-weight:600}
+.lf i{width:12px;height:10px;border-radius:2px 5px 2px 2px;background:var(--c);display:inline-block}
+.rung{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr);align-items:center;gap:12px;margin-top:8px}
+.bar{height:38px;border-radius:10px;background:var(--c);width:var(--w);color:#fff;font:700 15px/38px "Space Grotesk";padding-left:14px;white-space:nowrap}
+.rung span{font-size:14px;color:var(--muted)}
+table{width:100%;border-collapse:separate;border-spacing:0 6px;font-size:14.5px}
+th{font:700 14px "Space Grotesk";text-align:center;padding:6px}
+th:first-child,td:first-child{text-align:left}
+td{background:var(--sky);padding:10px;text-align:center}
+td:first-child{border-radius:12px 0 0 12px;font-weight:600}
+td:last-child{border-radius:0 12px 12px 0}
+.y,.n,.p,.m{display:inline-block;border-radius:999px;padding:3px 10px;font-weight:700;font-size:13px;color:#fff}
+.y{background:#0F8A5F}.n{background:#7b849c}.p{background:#B8630A}.m{background:#6B3FC4}
+.key{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13.5px;color:var(--muted);margin-top:10px}
+.chain{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.who{display:inline-flex;align-items:center;gap:6px;background:var(--page);border-radius:999px;padding:5px 12px 5px 5px;font-weight:600;font-size:14px;border:1px solid var(--line)}
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font:700 12px "Space Grotesk";background:var(--c)}
+.arr{color:var(--muted);font-weight:700;font-size:18px}
+.seal{display:inline-flex;align-items:center;gap:6px;background:var(--leaf);color:#fff;border-radius:999px;padding:7px 13px;font-weight:700;font-size:14px;flex:none}
+.fan{display:grid;grid-template-columns:auto auto 1fr;gap:10px;align-items:center}
+.fan .stack{display:grid;gap:6px;justify-items:start}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 12px;font-weight:700;font-size:13.5px;background:var(--cb);color:var(--c)}
+.tl{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:0;margin-top:10px}
+.tl div{border-top:8px solid var(--c);padding:10px 10px 0 0}
+.tl b{display:block;font:700 15px "Space Grotesk";color:var(--c)}
+.tl span{display:block;font-size:13.5px;color:var(--muted);margin-top:2px}
+.depts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.dept{border-radius:18px;padding:16px;background:var(--cb);border:2px dashed var(--c)}
+.dept h3{color:var(--c);font-size:17px}
+.files{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.f{width:28px;height:36px;border-radius:5px 12px 5px 5px;background:var(--c);opacity:.85}
+.dept p{font-size:13.5px;margin-top:10px}
+.role{border-radius:18px;padding:16px;background:var(--cb);display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;align-items:start}
+.role .av{width:44px;height:44px;font-size:15px;grid-row:span 3}
+.role h3{font-size:17px}
+.role p{font-size:14px}
+.role small{font-size:12.5px;color:var(--c);font-weight:700}
+.duo{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;margin-top:22px;align-items:start}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:var(--sky);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:13.5px;font-weight:600}
+.foot{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;justify-content:space-between;margin-top:22px;padding-top:16px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+.foot b{color:var(--ink)}
+.big{display:flex;align-items:center;gap:16px;border-radius:18px;padding:18px 20px;background:var(--cb)}
+.big b{font:700 38px/1 "Space Grotesk";color:var(--c);flex:none}
+.big span{font-size:15px}
+@media screen and (max-width:760px){
+  .band,.in{padding-left:20px;padding-right:20px}.pillars{padding:0 20px}
+  .pillars,.depts,.grid2,.grid3,.duo{grid-template-columns:minmax(0,1fr)}
+  .grid4,.nums,.map{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:20px}.steps::before{display:none}
+  .tl{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
+  .rung{grid-template-columns:minmax(0,1fr)}
+  .sheet{border-radius:0;margin:0 0 12px}
+  table{font-size:12px}td,th{padding:6px 3px}.y,.n,.p,.m{padding:2px 6px;font-size:11px}
+}
+@media print{
+  @page{size:A4;margin:0}
+  :root{color-scheme:light}
+  .toc{display:none}
+  body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-size:13px}
+  .sheet{margin:0;border-radius:0;box-shadow:none;width:210mm;height:297mm;overflow:hidden;break-after:page}
+  .sheet:last-child{break-after:auto}
+  .band{padding:26px 30px 22px}.in{padding:22px 30px 20px}.pillars{padding:0 30px}
+  h1{font-size:38px}h2{font-size:28px}
+  .shot img{max-height:270px}.shot.ph img{max-height:300px}
+  #p1 .sect,#p1 .map{display:none}#p1 .nums{margin-bottom:4px}
+  #p5 .shot img{max-height:240px}
+  #p8 .duo .shot img{max-height:190px}#p8 .duo .shot.ph{max-width:150px!important}
+  #p10 .sect{margin:18px 0 10px}#p10 .big{padding:14px 16px}
+}
+</style>
+</head>
+<body>
+<nav class="toc" aria-label="Pages">
+  <a href="#p1">1 Overview</a><a href="#p2">2 Signing in</a><a href="#p3">3 For every employee</a><a href="#p4">4 How documents are organised</a><a href="#p5">5 A document’s journey</a><a href="#p6">6 Who can see what</a><a href="#p7">7 Approvals</a><a href="#p8">8 Working together</a><a href="#p9">9 Safety nets</a><a href="#p10">10 Roles and readiness</a>
+</nav>
+
+<!-- 1 -->
+<section class="sheet" id="p1">
+  <div class="band">
+    <span class="pg">1 / 10</span>
+    <p class="kick">SJVN Limited · ERP Portal</p>
+    <h1>One safe place for every employee’s work and every department’s documents</h1>
+    <p class="sub">Manuals, notices and people for everyone, plus a document system where each department keeps, finds and approves its files, safely.</p>
+    <div style="height:26px"></div>
+  </div>
+  <div class="pillars">
+    <div class="pil" style="--c:var(--blue)">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></div>
+      <h3>For every employee</h3>
+      <ul><li>User manuals, searchable</li><li>Notices and holiday calendar</li><li>Employee directory</li><li>Feedback and help</li></ul>
+    </div>
+    <div class="pil" style="--c:var(--leaf)">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 6h6l2 2h8v11H4z"/></svg></div>
+      <h3>Documents for each department</h3>
+      <ul><li>Upload, find and preview files</li><li>Versions kept, nothing overwritten</li><li>Review and approval online</li><li>Comments and sharing</li></ul>
+    </div>
+    <div class="pil" style="--c:var(--rose)">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></div>
+      <h3>Safe by design</h3>
+      <ul><li>Two-step sign-in</li><li>Departments kept apart</li><li>Big actions need two people</li><li>Every action recorded</li></ul>
+    </div>
+  </div>
+  <div class="in">
+    <div class="nums">
+      <div class="num" style="--c:var(--blue);--cb:var(--sky)"><b>2-step</b><span>sign-in with a phone code</span></div>
+      <div class="num" style="--c:var(--leaf);--cb:var(--leafbg)"><b>4</b><span>security levels for files</span></div>
+      <div class="num" style="--c:var(--sun);--cb:var(--sunbg)"><b>6</b><span>clear roles, from viewer to auditor</span></div>
+      <div class="num" style="--c:var(--plum);--cb:var(--plumbg)"><b>30</b><span>days to undo a deletion</span></div>
+      <div class="num" style="--c:var(--rose);--cb:var(--rosebg)"><b>2</b><span>languages: English and Hindi</span></div>
+      <div class="num" style="--c:var(--teal);--cb:var(--tealbg)"><b>1,000+</b><span>automated checks</span></div>
+    </div>
+    <h3 class="sect">In this overview</h3>
+    <div class="map">
+      <a href="#p2" style="--c:var(--blue);--cb:var(--sky)"><b>2</b>Signing in</a>
+      <a href="#p3" style="--c:var(--teal);--cb:var(--tealbg)"><b>3</b>For every employee</a>
+      <a href="#p4" style="--c:var(--leaf);--cb:var(--leafbg)"><b>4</b>How documents are organised</a>
+      <a href="#p5" style="--c:var(--sun);--cb:var(--sunbg)"><b>5</b>A document’s journey</a>
+      <a href="#p6" style="--c:var(--rose);--cb:var(--rosebg)"><b>6</b>Who can see what</a>
+      <a href="#p7" style="--c:var(--plum);--cb:var(--plumbg)"><b>7</b>Approvals</a>
+      <a href="#p8" style="--c:var(--blue);--cb:var(--sky)"><b>8</b>Working together</a>
+      <a href="#p9" style="--c:var(--teal);--cb:var(--tealbg)"><b>9</b>Safety nets</a>
+      <a href="#p10" style="--c:var(--leaf);--cb:var(--leafbg)"><b>10</b>Roles and readiness</a>
+    </div>
+    <div class="shot"><img src="screenshots/home.webp" alt="The portal home page with the manual library and the sign-in"></div>
+    <p class="cap">The home page: manuals, notices and the next holiday at a glance.</p>
+  </div>
+</section>
+
+<!-- 2 -->
+<section class="sheet" id="p2">
+  <div class="band g">
+    <span class="pg">2 / 10</span>
+    <p class="kick">Signing in</p>
+    <h2>A password alone is not enough to get in</h2>
+    <p class="sub">Every employee confirms each sign-in with a code from their phone, so a stolen password is useless on its own.</p>
+  </div>
+  <div class="in">
+    <div class="steps" style="--n:4">
+      <div class="st" style="--c:var(--blue)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><b>Password</b><span>Email and password, as usual</span></div>
+      <div class="st" style="--c:var(--leaf)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></div><b>Phone code</b><span>6 digits from an authenticator app</span></div>
+      <div class="st" style="--c:var(--sun)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4 10-10"/></svg></div><b>Inside</b><span>Only what your role allows</span></div>
+      <div class="st" style="--c:var(--rose)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></div><b>Auto sign-out</b><span>After 15 idle minutes</span></div>
+    </div>
+    <h3 class="sect" style="margin-top:28px">What stops a stranger</h3>
+    <div class="grid3">
+      <div class="card" style="--c:var(--rose);--cb:var(--rosebg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="m7 7 10 10"/></svg></div><h3>Guessing is paused</h3><p>Five wrong passwords stop sign-in to that account for 15 minutes. Five wrong codes pause it too.</p></div>
+      <div class="card" style="--c:var(--plum);--cb:var(--plumbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><path d="m4 4 16 16"/></svg></div><h3>No hints given</h3><p>The answer is the same whether or not an account exists, so nobody can fish for names.</p></div>
+      <div class="card" style="--c:var(--teal);--cb:var(--tealbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4M8 9l8 4M16 9l-8 4"/></svg></div><h3>One computer, many tries</h3><p>A computer that keeps failing across many accounts is blocked for a while.</p></div>
+    </div>
+    <h3 class="sect">And when something goes wrong</h3>
+    <div class="grid3">
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="m4 4 16 16"/></svg></div><div><b>Phone lost</b><span>One-time backup codes, given at the first sign-in, still let you in.</span></div></div>
+      <div class="tile" style="--c:var(--blue);--cb:var(--sky)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg></div><div><b>Password forgotten</b><span>A reset link by email, valid for 30 minutes.</span></div></div>
+      <div class="tile" style="--c:var(--leaf);--cb:var(--leafbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/></svg></div><div><b>New password</b><span>At least 10 characters; your other open sessions are signed out.</span></div></div>
+    </div>
+    <div class="big" style="--c:var(--blue);--cb:var(--sky);margin-top:22px"><b>Once</b><span>is all it takes to set up: scan a QR code with Google Authenticator at the first sign-in. After that, signing in takes a few seconds.</span></div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section class="sheet" id="p3">
+  <div class="band">
+    <span class="pg">3 / 10</span>
+    <p class="kick">The portal</p>
+    <h2>Everything an employee looks for, in one place</h2>
+    <p class="sub">No scattered links. The everyday information sits behind the same safe sign-in.</p>
+  </div>
+  <div class="in">
+    <div class="grid3">
+      <div class="card" style="--c:var(--blue);--cb:var(--sky)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg></div><h3>User manuals</h3><p>Step-by-step SAP guides by area, with search across every manual.</p></div>
+      <div class="card" style="--c:var(--sun);--cb:var(--sunbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 10v4h3l6 4V6L7 10z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg></div><h3>Notices</h3><p>Announcements from the ERP &amp; IT team, newest first.</p></div>
+      <div class="card" style="--c:var(--leaf);--cb:var(--leafbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c.8-3 3-5 6-5s5.2 2 6 5M15 15c2.5 0 4.3 1.5 5 4"/></svg></div><h3>Employee directory</h3><p>Find a colleague by name, employee ID, department or email.</p></div>
+      <div class="card" style="--c:var(--rose);--cb:var(--rosebg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></div><h3>Holiday calendar</h3><p>This year’s holidays, ready to add to Outlook or a phone.</p></div>
+      <div class="card" style="--c:var(--plum);--cb:var(--plumbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 5h16v11H9l-5 4z"/></svg></div><h3>Feedback and help</h3><p>Tell the team what works and what does not; help pages and contacts.</p></div>
+      <div class="card" style="--c:var(--teal);--cb:var(--tealbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Web portals</h3><p>Links to Employee Self Service, the gate pass and other SJVN systems.</p></div>
+    </div>
+    <h3 class="sect">Made for everyone</h3>
+    <div class="grid4">
+      <div class="tile" style="--c:var(--blue);--cb:var(--sky)"><div><b>हिन्दी</b><span>The whole portal in Hindi with one click</span></div></div>
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div><b>A+ A−</b><span>Larger text and high contrast</span></div></div>
+      <div class="tile" style="--c:var(--leaf);--cb:var(--leafbg)"><div><b>Keyboard</b><span>Usable without a mouse</span></div></div>
+      <div class="tile" style="--c:var(--rose);--cb:var(--rosebg)"><div><b>Phone</b><span>Fits any screen size</span></div></div>
+    </div>
+    <div class="shot"><img src="screenshots/admin.webp" alt="The portal’s administration dashboard"></div>
+    <p class="cap">IT runs users, notices and manuals from one dashboard.</p>
+  </div>
+</section>
+
+<!-- 4 -->
+<section class="sheet" id="p4">
+  <div class="band g">
+    <span class="pg">4 / 10</span>
+    <p class="kick">Documents (DMS)</p>
+    <h2>Every department gets its own document room</h2>
+    <p class="sub">Documents are arranged the way SJVN works: by project, then by department, then by folder.</p>
+  </div>
+  <div class="in">
+    <div>
+      <span class="node" style="--c:var(--navy);--cb:var(--sky)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M3 21V8l9-5 9 5v13"/><path d="M9 21v-6h6v6"/></svg>Project: for example, a hydro or solar project</span>
+      <div class="branch">
+        <div><span class="node" style="--c:var(--blue);--cb:var(--sky)">Finance department</span>
+          <div class="leafs" style="--c:var(--blue)"><span class="lf"><i></i>Contracts</span><span class="lf"><i></i>Drawings</span><span class="lf"><i></i>Approvals</span><span class="lf"><i></i>Correspondence</span><span class="lf"><i></i>MoMs</span></div></div>
+        <div><span class="node" style="--c:var(--leaf);--cb:var(--leafbg)">HR department</span>
+          <div class="leafs" style="--c:var(--leaf)"><span class="lf"><i></i>Contracts</span><span class="lf"><i></i>Drawings</span><span class="lf"><i></i>Approvals</span><span class="lf"><i></i>Correspondence</span><span class="lf"><i></i>MoMs</span></div></div>
+        <div><span class="node" style="--c:var(--sun);--cb:var(--sunbg)">Civil department</span>
+          <div class="leafs" style="--c:var(--sun)"><span class="lf"><i></i>Contracts</span><span class="lf"><i></i>Drawings</span><span class="lf"><i></i>…and folders they add</span></div></div>
+      </div>
+    </div>
+    <div class="grid3" style="margin-top:24px">
+      <div class="card" style="--c:var(--leaf);--cb:var(--leafbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M4 6h6l2 2h8v11H4z"/><path d="M12 11v5M9.5 13.5h5"/></svg></div><h3>Ready on day one</h3><p>Each new department starts with five standard folders, and adds its own.</p></div>
+      <div class="card" style="--c:var(--sun);--cb:var(--sunbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3 3 7 3s7-1.3 7-3"/></svg></div><h3>Fair storage</h3><p>IT gives each project and department its share of space, and sees how much is used.</p></div>
+      <div class="card" style="--c:var(--plum);--cb:var(--plumbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v18M3 12h18"/></svg></div><h3>Quick to roll out</h3><p>Many departments can be set up at once from a spreadsheet, and old shared drives imported with their folders.</p></div>
+    </div>
+    <div class="shot"><img src="screenshots/dms-files.webp" alt="A department’s files in the document system"></div>
+    <p class="cap">Finance’s room: its folders, and nothing from any other department.</p>
+  </div>
+</section>
+
+<!-- 5 -->
+<section class="sheet" id="p5">
+  <div class="band">
+    <span class="pg">5 / 10</span>
+    <p class="kick">Everyday work</p>
+    <h2>A document’s journey, from upload to archive</h2>
+    <p class="sub">No more files lost in email attachments or on someone’s desktop.</p>
+  </div>
+  <div class="in">
+    <div class="steps" style="--n:5">
+      <div class="st" style="--c:var(--blue)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></div><b>Upload</b><span>Drag in files up to 500 MB; big ones resume if the line drops</span></div>
+      <div class="st" style="--c:var(--leaf)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg></div><b>Virus check</b><span>Every file scanned; bad ones blocked</span></div>
+      <div class="st" style="--c:var(--sun)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg></div><b>Find</b><span>By name, number, or words inside, even scanned pages</span></div>
+      <div class="st" style="--c:var(--rose)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></div><b>Update</b><span>New versions; old ones always kept</span></div>
+      <div class="st" style="--c:var(--plum)"><div class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><rect x="4" y="5" width="16" height="4" rx="1"/><path d="M6 9v10h12V9M10 13h4"/></svg></div><b>Keep</b><span>Retention rules, legal hold, safe deletion</span></div>
+    </div>
+    <h3 class="sect" style="margin-top:28px">Changing a file without stepping on toes</h3>
+    <div class="tl" style="--n:4">
+      <div style="--c:var(--blue)"><b>Check out</b><span>“I’m editing this.” Others can still read it.</span></div>
+      <div style="--c:var(--sun)"><b>Edit</b><span>Work on your copy.</span></div>
+      <div style="--c:var(--leaf)"><b>Check in</b><span>Upload it: version 2 becomes current.</span></div>
+      <div style="--c:var(--plum)"><b>Go back any time</b><span>Restore version 1 in one click; nothing is lost.</span></div>
+    </div>
+    <h3 class="sect">Small things that save time</h3>
+    <div class="grid3">
+      <div class="tile" style="--c:var(--blue);--cb:var(--sky)"><div><b>Auto numbering</b><span>Pick a document type and the number follows the department’s series.</span></div></div>
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div><b>Expiry reminders</b><span>Contracts and guarantees warn before they run out.</span></div></div>
+      <div class="tile" style="--c:var(--leaf);--cb:var(--leafbg)"><div><b>Email and scanner</b><span>Mail or scan straight into a folder.</span></div></div>
+      <div class="tile" style="--c:var(--rose);--cb:var(--rosebg)"><div><b>Compare versions</b><span>See what changed between two.</span></div></div>
+      <div class="tile" style="--c:var(--plum);--cb:var(--plumbg)"><div><b>Digital signatures</b><span>Shows who signed a PDF and flags changes after signing.</span></div></div>
+      <div class="tile" style="--c:var(--teal);--cb:var(--tealbg)"><div><b>Many at once</b><span>Move, reclassify or download a set of files together.</span></div></div>
+    </div>
+    <div class="shot"><img src="screenshots/dms-details.webp" alt="A file’s details: versions, status and actions"></div>
+    <p class="cap">A file’s details: its versions, its status and what you can do with it.</p>
+  </div>
+</section>
+
+<!-- 6 -->
+<section class="sheet" id="p6">
+  <div class="band g">
+    <span class="pg">6 / 10</span>
+    <p class="kick">Security</p>
+    <h2>Who can see what</h2>
+    <p class="sub">Each file carries one of four security levels, and each person has one role in their department.</p>
+  </div>
+  <div class="in">
+    <h3 class="sect">Four security levels</h3>
+    <div class="rung"><div class="bar" style="--c:#0F8A5F;--w:45%">Public</div><span>Open to the whole department</span></div>
+    <div class="rung"><div class="bar" style="--c:#214AAB;--w:62%">Internal</div><span>The normal level for day-to-day files</span></div>
+    <div class="rung"><div class="bar" style="--c:#B8630A;--w:80%">Confidential</div><span>Words inside are not searchable; never downloaded through a share</span></div>
+    <div class="rung"><div class="bar" style="--c:#C7365F;--w:100%">Restricted</div><span>Only the department head opens it whole</span></div>
+
+    <h3 class="sect" style="margin-top:26px">Who opens a file, at each level</h3>
+    <table>
+      <thead><tr><th></th><th>Public</th><th>Internal</th><th>Confidential</th><th>Restricted</th></tr></thead>
+      <tbody>
+        <tr><td>Department head</td><td><span class="y">Opens</span></td><td><span class="y">Opens</span></td><td><span class="y">Opens</span></td><td><span class="y">Opens</span></td></tr>
+        <tr><td>Contributors and viewers</td><td><span class="y">Opens</span></td><td><span class="y">Opens</span></td><td><span class="y">Opens</span></td><td><span class="p">Pages only</span></td></tr>
+        <tr><td>Project Admin, once allowed</td><td><span class="m">Reads</span></td><td><span class="m">Reads</span></td><td><span class="m">Reads</span></td><td><span class="p">Pages only</span></td></tr>
+        <tr><td>Another department</td><td><span class="m">If shared</span></td><td><span class="m">If shared</span></td><td><span class="m">If shared</span></td><td><span class="n">Never</span></td></tr>
+        <tr><td>IT Super Admin</td><td><span class="n">No</span></td><td><span class="n">No</span></td><td><span class="n">No</span></td><td><span class="n">No</span></td></tr>
+      </tbody>
+    </table>
+    <div class="key"><span><span class="p">Pages only</span> page images with the reader’s name printed across; no download</span><span><span class="m">Reads</span> only after two IT approvals</span><span><span class="n">No</span> except emergency access (page 9)</span></div>
+
+    <h3 class="sect">Departments cannot see each other</h3>
+    <div class="depts">
+      <div class="dept" style="--c:var(--blue);--cb:var(--sky)"><h3>Finance</h3><div class="files"><span class="f"></span><span class="f"></span><span class="f"></span><span class="f"></span></div><p>Sees only Finance files.</p></div>
+      <div class="dept" style="--c:var(--leaf);--cb:var(--leafbg)"><h3>HR</h3><div class="files"><span class="f"></span><span class="f"></span><span class="f"></span></div><p>Finance files do not even appear in search.</p></div>
+      <div class="dept" style="--c:var(--sun);--cb:var(--sunbg)"><h3>Civil</h3><div class="files"><span class="f"></span><span class="f"></span><span class="f"></span><span class="f"></span><span class="f"></span></div><p>A link to another room’s file just says “not found”.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 -->
+<section class="sheet" id="p7">
+  <div class="band">
+    <span class="pg">7 / 10</span>
+    <p class="kick">Approvals</p>
+    <h2>Approvals without paper or chasing</h2>
+    <p class="sub">Send a file to named colleagues; each is told when it is their turn, and the result is sealed.</p>
+  </div>
+  <div class="in">
+    <div class="grid2">
+      <div class="card" style="--c:var(--plum);--cb:var(--plumbg)">
+        <h3 style="margin-top:0">One after another</h3>
+        <div class="chain" style="margin-top:14px">
+          <span class="who"><span class="av" style="--c:var(--blue)">A</span>Author</span><span class="arr">→</span>
+          <span class="who"><span class="av" style="--c:var(--sun)">1</span>Checker</span><span class="arr">→</span>
+          <span class="who"><span class="av" style="--c:var(--rose)">2</span>Head</span>
+        </div>
+        <p style="margin-top:12px">The next person is asked only when the one before has approved.</p>
+      </div>
+      <div class="card" style="--c:var(--teal);--cb:var(--tealbg)">
+        <h3 style="margin-top:0">All at once</h3>
+        <div class="fan" style="margin-top:14px">
+          <span class="who"><span class="av" style="--c:var(--blue)">A</span>Author</span><span class="arr">→</span>
+          <span class="stack"><span class="who"><span class="av" style="--c:var(--sun)">1</span>Legal</span><span class="who"><span class="av" style="--c:var(--leaf)">2</span>Finance</span><span class="who"><span class="av" style="--c:var(--rose)">3</span>Head</span></span>
+        </div>
+        <p style="margin-top:12px">Everyone reviews in parallel; done when all approve.</p>
+      </div>
+    </div>
+
+    <h3 class="sect" style="margin-top:26px">What each reviewer can say</h3>
+    <div class="grid3">
+      <div class="tile" style="--c:var(--leaf);--cb:var(--leafbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="m5 12 4 4 10-10"/></svg></div><div><b>Approve</b><span>Passes it on, or completes it</span></div></div>
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></div><div><b>Return for changes</b><span>With a written remark</span></div></div>
+      <div class="tile" style="--c:var(--rose);--cb:var(--rosebg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></div><div><b>Reject</b><span>With a written reason</span></div></div>
+    </div>
+
+    <h3 class="sect">Built-in fairness</h3>
+    <div class="grid2">
+      <div class="tile" style="--c:var(--blue);--cb:var(--sky)"><div><b>Up to 10 reviewers</b><span>In order, or all together.</span></div></div>
+      <div class="tile" style="--c:var(--plum);--cb:var(--plumbg)"><div><b>One review at a time</b><span>A file cannot be in two approvals at once.</span></div></div>
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div><b>Changed file, fresh review</b><span>If a new version is uploaded, the old approval no longer counts.</span></div></div>
+      <div class="tile" style="--c:var(--teal);--cb:var(--tealbg)"><div><b>Someone on leave?</b><span>The sender or the department head hands that step to another person.</span></div></div>
+    </div>
+
+    <div class="big" style="--c:var(--leaf);--cb:var(--leafbg);margin-top:22px"><span class="seal"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="m5 12 4 4 10-10"/></svg>Sealed</span><span>The final record shows who approved, which exact version, and when. It cannot be edited afterwards.</span></div>
+  </div>
+</section>
+
+<!-- 8 -->
+<section class="sheet" id="p8">
+  <div class="band g">
+    <span class="pg">8 / 10</span>
+    <p class="kick">Working together</p>
+    <h2>Talk about a file next to the file</h2>
+    <p class="sub">Discussions, related papers and controlled sharing, without copies flying around by email.</p>
+  </div>
+  <div class="in">
+    <div class="grid3">
+      <div class="card" style="--c:var(--blue);--cb:var(--sky)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8"/></svg></div><h3>Comments and @mentions</h3><p>Mention a colleague and they are notified. Comments stay with the file.</p></div>
+      <div class="card" style="--c:var(--leaf);--cb:var(--leafbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></div><h3>Related files</h3><p>Tie a contract to its amendments and letters, so one leads to the others.</p></div>
+      <div class="card" style="--c:var(--sun);--cb:var(--sunbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16z"/><path d="M10 21h4"/></svg></div><h3>Notifications</h3><p>The bell says when it is your turn to review or you are mentioned, and opens the file.</p></div>
+    </div>
+
+    <h3 class="sect" style="margin-top:26px">Sharing one file with someone outside the department</h3>
+    <div class="card" style="--c:var(--plum);--cb:var(--plumbg)">
+      <div class="chain">
+        <span class="who"><span class="av" style="--c:var(--rose)">DA</span>Department head</span><span class="arr">→</span>
+        <span class="pill" style="--c:var(--plum);--cb:var(--page)">One file</span><span class="arr">→</span>
+        <span class="who"><span class="av" style="--c:var(--teal)">E</span>One named employee</span><span class="arr">→</span>
+        <span class="pill" style="--c:var(--sun);--cb:var(--page)">Ends by itself after 1–90 days</span>
+      </div>
+      <ul class="dots" style="--c:var(--plum);margin-top:14px">
+        <li>Only the department head shares, and writes down why.</li>
+        <li>The other person sees that one file only, nothing else in the room.</li>
+        <li>Download only if allowed, and never for Confidential files. Restricted files are never shared.</li>
+        <li>The department head, or the person it was shared with, can end it early.</li>
+      </ul>
+    </div>
+
+    <h3 class="sect">Finding things again</h3>
+    <div class="grid4">
+      <div class="tile" style="--c:var(--blue);--cb:var(--sky)"><div><b>Starred</b><span>Your favourites</span></div></div>
+      <div class="tile" style="--c:var(--leaf);--cb:var(--leafbg)"><div><b>Recent</b><span>What you opened lately</span></div></div>
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div><b>Reviews</b><span>Waiting for your decision</span></div></div>
+      <div class="tile" style="--c:var(--rose);--cb:var(--rosebg)"><div><b>Shared with you</b><span>Files lent to you</span></div></div>
+    </div>
+    <div class="duo">
+      <div><div class="shot" style="margin-top:0"><img src="screenshots/dms-hindi.webp" alt="The document system in Hindi"></div><p class="cap">Every screen also works in Hindi.</p></div>
+      <div><div class="shot ph" style="margin-top:0;max-width:210px;margin-inline:auto"><img src="screenshots/dms-phone.webp" alt="The document system on a phone"></div><p class="cap" style="text-align:center">And on a phone.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 -->
+<section class="sheet" id="p9">
+  <div class="band">
+    <span class="pg">9 / 10</span>
+    <p class="kick">Safety nets</p>
+    <h2>Mistakes can be undone; misuse cannot hide</h2>
+    <p class="sub">Even IT cannot open a document on its own, and every action is written to a record that cannot be quietly changed.</p>
+  </div>
+  <div class="in">
+    <div class="grid3">
+      <div class="card" style="--c:var(--leaf);--cb:var(--leafbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></div><h3>Recycle bin</h3><p>Deleted files wait 30 days and come back in one click.</p></div>
+      <div class="card" style="--c:var(--sun);--cb:var(--sunbg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v18M5 8l7-5 7 5M4 14h6l-3-6zM14 14h6l-3-6z"/></svg></div><h3>Legal hold</h3><p>For a court case or inquiry: nobody can delete the file or replace it until it is released.</p></div>
+      <div class="card" style="--c:var(--rose);--cb:var(--rosebg)"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 9l6 6M15 9l-6 6"/></svg></div><h3>Virus quarantine</h3><p>A suspect file is frozen until the department head checks and releases it.</p></div>
+    </div>
+
+    <h3 class="sect" style="margin-top:26px">Two keys for the big doors</h3>
+    <div class="card" style="--c:var(--plum);--cb:var(--plumbg)">
+      <div class="chain">
+        <span class="who"><span class="av" style="--c:var(--navy)">IT</span>One administrator asks</span><span class="arr">→</span>
+        <span class="who"><span class="av" style="--c:var(--plum)">IT</span>A second administrator approves</span><span class="arr">→</span>
+        <span class="pill" style="--c:var(--leaf);--cb:var(--page)">Then it takes effect</span>
+      </div>
+      <p style="margin-top:12px">Needed for: top roles (Project Admin, Auditor), letting a Project Admin read documents, and emergency access. Nobody approves their own request, and brand-new admin accounts cannot approve at all.</p>
+    </div>
+
+    <h3 class="sect">Emergency access, if ever needed</h3>
+    <div class="tl" style="--n:4">
+      <div style="--c:var(--navy)"><b>Ask</b><span>With the case, incident or order number</span></div>
+      <div style="--c:var(--plum)"><b>Second approval</b><span>Another administrator agrees</span></div>
+      <div style="--c:var(--sun)"><b>Read only</b><span>One department, at most 2 hours</span></div>
+      <div style="--c:var(--leaf)"><b>Closes itself</b><span>Every file opened is on record</span></div>
+    </div>
+
+    <h3 class="sect">The record of everything</h3>
+    <div class="grid3">
+      <div class="tile" style="--c:var(--blue);--cb:var(--sky)"><div><b>Who, what, when</b><span>Every open, change, share and refusal</span></div></div>
+      <div class="tile" style="--c:var(--teal);--cb:var(--tealbg)"><div><b>Tamper-evident</b><span>Each entry is chained to the last, so an edit shows</span></div></div>
+      <div class="tile" style="--c:var(--rose);--cb:var(--rosebg)"><div><b>For the Auditor</b><span>Read and exported by the Auditor role</span></div></div>
+    </div>
+    <div class="grid2" style="margin-top:14px">
+      <div class="tile" style="--c:var(--leaf);--cb:var(--leafbg)"><div><b>Files stored encrypted</b><span>A copied disk is useless without the keys.</span></div></div>
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div><b>Leavers lose access</b><span>The HR update removes people who leave or move.</span></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 -->
+<section class="sheet" id="p10">
+  <div class="band g">
+    <span class="pg">10 / 10</span>
+    <p class="kick">Roles and readiness</p>
+    <h2>Six clear roles, and a system that has been checked</h2>
+    <p class="sub">Everyone knows what they may do. Nobody can give a role to themselves.</p>
+  </div>
+  <div class="in">
+    <div class="grid2">
+      <div class="role" style="--c:var(--blue);--cb:var(--sky)"><span class="av">V</span><small>In a department</small><h3>Viewer</h3><p>Finds, reads and comments.</p></div>
+      <div class="role" style="--c:var(--leaf);--cb:var(--leafbg)"><span class="av">C</span><small>In a department</small><h3>Contributor</h3><p>Uploads and updates files, sends them for approval. Deletes only their own.</p></div>
+      <div class="role" style="--c:var(--sun);--cb:var(--sunbg)"><span class="av">DA</span><small>Head of a department</small><h3>Dept Admin</h3><p>Adds members, sets folder access, handles Restricted files, shares and holds.</p></div>
+      <div class="role" style="--c:var(--plum);--cb:var(--plumbg)"><span class="av">PA</span><small>For a project</small><h3>Project Admin</h3><p>Adds departments and appoints their heads. Reads documents only if allowed.</p></div>
+      <div class="role" style="--c:var(--rose);--cb:var(--rosebg)"><span class="av">SA</span><small>IT</small><h3>Super Admin</h3><p>Creates projects, users and storage. Opens no document on their own.</p></div>
+      <div class="role" style="--c:var(--teal);--cb:var(--tealbg)"><span class="av">AU</span><small>Oversight</small><h3>Auditor</h3><p>Reads the record of everything and checks it was not altered.</p></div>
+    </div>
+
+    <h3 class="sect" style="margin-top:26px">Who sets up whom</h3>
+    <div class="chain">
+      <span class="who"><span class="av" style="--c:var(--rose)">SA</span>IT, with a second IT approval</span><span class="arr">→</span>
+      <span class="who"><span class="av" style="--c:var(--plum)">PA</span>Project Admin</span><span class="arr">→</span>
+      <span class="who"><span class="av" style="--c:var(--sun)">DA</span>Dept Admin</span><span class="arr">→</span>
+      <span class="who"><span class="av" style="--c:var(--leaf)">C</span>Contributors and viewers</span>
+    </div>
+
+    <h3 class="sect" style="margin-top:26px">Checked before it reaches anyone</h3>
+    <div class="grid3">
+      <div class="big" style="--c:var(--leaf);--cb:var(--leafbg)"><b>1,000+</b><span>automated checks, all passing</span></div>
+      <div class="big" style="--c:var(--blue);--cb:var(--sky)"><b>105</b><span>step-by-step tests for a human tester</span></div>
+      <div class="big" style="--c:var(--plum);--cb:var(--plumbg)"><b>2</b><span>languages on every screen</span></div>
+    </div>
+    <div class="grid3" style="margin-top:14px">
+      <div class="tile" style="--c:var(--sun);--cb:var(--sunbg)"><div><b>Training guide</b><span>An interactive playbook walks each role through its steps.</span></div></div>
+      <div class="tile" style="--c:var(--teal);--cb:var(--tealbg)"><div><b>Accessible</b><span>Larger text, high contrast and keyboard use.</span></div></div>
+      <div class="tile" style="--c:var(--rose);--cb:var(--rosebg)"><div><b>Phone-ready</b><span>File lists turn into cards on small screens.</span></div></div>
+    </div>
+
+    <div class="foot">
+      <div class="chips"><span class="chip">Two-step sign-in</span><span class="chip">Departments kept apart</span><span class="chip">Approvals sealed</span><span class="chip">Everything on record</span></div>
+      <span><b>SJVN ERP Portal</b> · December 2026</span>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
