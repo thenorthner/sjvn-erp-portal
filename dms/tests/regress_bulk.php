@@ -643,6 +643,37 @@ try {
     check($r['status'] === 404 && q1('SELECT COUNT(*) FROM dms_saved_searches WHERE id = ?', [$sid]) == 1, 'F13 others cannot remove it', $r);
     $r = post('view', 'saved_search_remove', ['id' => $sid]);
     check($r['status'] === 200 && q1('SELECT COUNT(*) FROM dms_saved_searches WHERE id = ?', [$sid]) == 0, 'F14 the owner removes it', $r);
+    // at the limit of 30: a name already kept is replaced, a new name is refused
+    for ($i = 1; $i <= 30; $i++) q('INSERT INTO dms_saved_searches (user_id, name, params) VALUES (?,?,?)', [$USERS['view'], "Limit $i", '{"q":"x"}']);
+    $r1 = post('view', 'saved_search_add', ['name' => 'Limit 7', 'type' => 'MDCC']);
+    $r2 = post('view', 'saved_search_add', ['name' => 'Limit 31', 'type' => 'MDCC']);
+    check($r1['status'] === 200 && $r2['status'] === 422 && q1("SELECT params FROM dms_saved_searches WHERE user_id = ? AND name = 'Limit 7'", [$USERS['view']]) === '{"type":"MDCC"}',
+          'F33 with 30 saved searches, saving under a name already kept replaces it; a new name is refused', [$r1, $r2]);
+    q('DELETE FROM dms_saved_searches WHERE user_id = ?', [$USERS['view']]);
+
+    // a long scanned file: the hit and its page come from the database, not from the whole text
+    $verM = (string) q1('SELECT current_version_id FROM dms_documents WHERE id = ?', [$fMdcc]);
+    $oldBody = (string) q1('SELECT body FROM dms_doc_text WHERE document_id = ? AND version_id = ?', [$fMdcc, $verM]);
+    $pagesL = [];
+    for ($i = 1; $i <= 400; $i++) $pagesL[] = "Sheet $i. " . str_repeat('Erection of penstock liner segments as per drawing. ', 40) . ($i === 333 ? " Quillfeather{$RUN} inspection " : '');
+    q('UPDATE dms_doc_text SET body = ? WHERE document_id = ? AND version_id = ?', [implode("\f", $pagesL), $fMdcc, $verM]);
+    $r = api('view', 'search', ['q' => "quillfeather{$RUN}"]);
+    $hitL = array_values(array_filter($r['json']['results'] ?? [], static fn($x) => $x['id'] === $fMdcc))[0] ?? null;
+    check(($hitL['page'] ?? null) === 333 && str_starts_with($hitL['snippet'] ?? '', '…') && str_contains($hitL['snippet'] ?? '', "Quillfeather{$RUN} inspection"),
+          'F34 in a 400-page text the words are found on page 333, with the words around them', $r);
+    q('UPDATE dms_doc_text SET body = ? WHERE document_id = ? AND version_id = ?', [$oldBody, $fMdcc, $verM]);
+
+    // references read from text need a digit; a short cue ("No.") counts only at the start of a line
+    if (!defined('DMS')) define('DMS', true);
+    require_once $ROOT . '/dms/lib/findability.php';
+    $tMd = ['fields' => [['key' => 'mdcc_no', 'label' => 'MDCC number', 'kind' => 'text']]];
+    $tLt = ['fields' => [['key' => 'letter_no', 'label' => 'Letter number', 'kind' => 'text']]];
+    $sx1 = dms_fields_from_text("MATERIAL DISPATCH CLEARANCE (MDCC)\nMDCC for 220 kV transformer\nDate: 12.03.2026", $tMd);
+    $sx2 = dms_fields_from_text("Subject: supply\nPO No. 4500012345 dated 2.1.2026", $tLt);
+    $sx3 = dms_fields_from_text("No. SJVN/CC/2026/118\nTo\nM/s BHEL", $tLt);
+    $sx4 = dms_fields_from_text("MDCC No: SJVN/DLS/MDCC/0457 dated 18.03.2026", $tMd);
+    check($sx1 === [] && $sx2 === [] && ($sx3['letter_no'] ?? '') === 'SJVN/CC/2026/118' && ($sx4['mdcc_no'] ?? '') === 'SJVN/DLS/MDCC/0457',
+          'F35 "MDCC for …" gives no MDCC number, "PO No." is not a letter number, real numbers are still read', [$sx1, $sx2, $sx3, $sx4]);
 
     // fields from the file's text
     $r = api('con', 'type_suggest', ['id' => $fMdcc, 'type' => 'MDCC']);

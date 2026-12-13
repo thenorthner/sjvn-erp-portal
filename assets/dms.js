@@ -1608,12 +1608,15 @@
   }
   if ($('dms-cam-input')) {
     $('dms-cam-input').addEventListener('change', function () {
+      var skipped = 0;
       Array.prototype.forEach.call(this.files, function (f) {
-        if (!/^image\/(jpeg|png|webp)$/.test(f.type) || camPages.length >= 100) return;
+        if (!/^image\/(jpeg|png|webp)$/.test(f.type) || camPages.length >= 100) { skipped++; return; }
         camPages.push({ file: f, url: URL.createObjectURL(f), rot: 0 });
       });
       this.value = '';
-      $('dms-cam-status').textContent = camPages.length + (camPages.length === 1 ? ' page' : ' pages');
+      // say what was left out: a HEIC photo from an iPhone's library, or pages past the hundredth
+      $('dms-cam-status').textContent = camPages.length + (camPages.length === 1 ? ' page' : ' pages')
+        + (skipped ? '. ' + skipped + (skipped === 1 ? ' photo was' : ' photos were') + ' left out: only JPEG, PNG or WebP photos, up to 100 pages.' : '');
       renderCam();
     });
     $('dms-cam-make').addEventListener('click', function () {
@@ -1896,14 +1899,14 @@
     if (y && y.options.length === 1) {
       for (var yr = new Date().getFullYear(); yr >= 2000; yr--) y.appendChild(el('option', { value: String(yr), text: String(yr) }));
     }
-    loadSaved();
-    if (!s || s.options.length > 1) return;
+    // the saved searches are shown once the types are in the list, so running one keeps its type and field
+    if (!s || s.options.length > 1) { loadSaved(); return; }
     docTypes().then(function (types) {
       if (s.options.length > 1) return;
       searchTypes = types;
       types.forEach(function (t) { s.appendChild(el('option', { value: t.code, text: t.label })); });
       fillFieldFilter();
-    }).catch(function () {});
+    }).catch(function () {}).then(loadSaved);
   }
   /* the fields of the chosen type ("Supplier", "MDCC number"): search inside one of them */
   function fillFieldFilter(keep) {
@@ -2004,7 +2007,7 @@
   function saveSearch() {
     if (!lastSearch) return;
     var p = lastSearch;
-    var guess = [p.q, p.type ? $('dms-q-type').selectedOptions[0].text : '', p.value, p.year].filter(Boolean).join(' · ').slice(0, 80);
+    var guess = [p.q, p.type ? (searchTypes.filter(function (t) { return t.code === p.type; })[0] || { label: p.type }).label : '', p.value, p.year].filter(Boolean).join(' · ').slice(0, 80);
     promptBox('Save this search', 'Name', guess, 'Save', function (v) {
       return post('saved_search_add', { name: v, q: p.q, type: p.type, expiring: p.expiring, year: p.year, field: p.field, value: p.value, scope: p.scope })
         .then(function () { flash('Saved. It is under the search form.'); loadSaved(); });

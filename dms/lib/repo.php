@@ -241,7 +241,9 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     // 3. words inside the file (dms_doc_text, Public and Internal files only): shown only to people who may open it
     $seen = array_flip(array_column($rows, 'id'));
     if ($ft !== null && dms_text_index_available()) {
-        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id, t.body AS _body,
+        // the text itself is not fetched here (a scanned file keeps up to DMS_INDEX_TEXT_MAX characters): only the
+        // few words around the hit, for the results shown (dms_text_hit)
+        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id,
                                      MATCH(t.body) AGAINST (? IN BOOLEAN MODE) AS score
                               FROM dms_doc_text t JOIN dms_documents d ON d.id = t.document_id JOIN dms_folders f ON f.id = d.folder_id
                               WHERE t.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
@@ -267,8 +269,7 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
         $page = null;
         if (!empty($d['_content'])) {
             if (!($bits & (DMS_P_PREVIEW | DMS_P_DOWNLOAD))) continue;   // no peeking at words of a file you cannot open
-            $snippet = dms_snippet((string) $d['_body'], $q);
-            $page = dms_snippet_page((string) $d['_body'], $q);
+            [$snippet, $page] = dms_text_hit($d['id'], (string) $d['current_version_id'], $q);
         }
         $ws = dms_workspace($d['workspace_id']);
         $out[] = ['id' => $d['id'], 'workspace_id' => $d['workspace_id'], 'name' => $d['name'], 'title' => $d['title'], 'doc_number' => $d['doc_number'],
@@ -307,28 +308,31 @@ function dms_text_index_available(): bool
     return $ok;
 }
 
-/** About 160 characters of $body around the first word of $q found in it. */
-function dms_snippet(string $body, string $q): string
+/**
+ * About 160 characters of a document's searchable text around the first word of $q found in it, and the page
+ * (1-based) that word is on when the text keeps its page breaks (form feeds, dms/lib/textract.php for PDFs).
+ * Found in the database: only the 170 characters come back, never the whole text (it can hold a million characters
+ * of OCR). The text column's collation makes LOCATE ignore case. @return array{0:string,1:?int} [snippet, page]
+ */
+function dms_text_hit(string $docId, string $verId, string $q): array
 {
-    $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY);
-    $lc = mb_strtolower($body);
-    $pos = 0;
-    foreach ($words as $w) { if (mb_strlen($w) >= 3 && ($p = mb_strpos($lc, $w)) !== false) { $pos = $p; break; } }
-    $start = max(0, $pos - 60);
-    $s = trim(preg_replace('/\s+/u', ' ', mb_substr($body, $start, 170)));
-    return ($start > 0 ? '…' : '') . $s . (mb_strlen($body) > $start + 170 ? '…' : '');
-}
-
-/** The page (1-based) of the first word of $q found in $body, when the text keeps its page breaks (form feeds,
-    dms/lib/textract.php for PDFs); null otherwise. */
-function dms_snippet_page(string $body, string $q): ?int
-{
-    if (!str_contains($body, "\f")) return null;
-    $lc = mb_strtolower($body);
-    foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY) as $w) {
-        if (mb_strlen($w) >= 3 && ($p = mb_strpos($lc, $w)) !== false) return substr_count(mb_substr($body, 0, $p), "\f") + 1;
-    }
-    return null;
+    global $conn;
+    $words = [];
+    foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY) as $w) if (mb_strlen($w) >= 3) $words[] = $w;
+    $words = array_slice(array_values(array_unique($words)), 0, 6);
+    $pos = $words ? 'COALESCE(' . implode(', ', array_fill(0, count($words), 'NULLIF(LOCATE(?, body), 0)')) . ', 0)' : '0';
+    $st = $conn->prepare("SELECT SUBSTRING(body, GREATEST(1, p - 60), 170) AS win, CHAR_LENGTH(body) AS len, p,
+                                 IF(p > 0 AND LOCATE(?, body) > 0, 1 + CHAR_LENGTH(LEFT(body, p - 1)) - CHAR_LENGTH(REPLACE(LEFT(body, p - 1), ?, '')), NULL) AS page
+                          FROM (SELECT body, $pos AS p FROM dms_doc_text WHERE document_id = ? AND version_id = ?) x");
+    $ff = "\f";
+    $args = array_merge([$ff, $ff], $words, [$docId, $verId]);
+    $st->bind_param(str_repeat('s', count($args)), ...$args);
+    $st->execute();
+    $r = $st->get_result()->fetch_assoc();
+    if (!$r) return ['', null];
+    $start = max(0, (int) $r['p'] - 61);   // 0-based, as many characters before the word as the snippet shows
+    $s = trim(preg_replace('/\s+/u', ' ', (string) $r['win']));
+    return [($start > 0 ? '…' : '') . $s . ((int) $r['len'] > $start + 170 ? '…' : ''), $r['page'] !== null ? (int) $r['page'] : null];
 }
 
 /** The filled fields of a document's type, as [label, value] pairs, for a search result (dates and money as typed). */

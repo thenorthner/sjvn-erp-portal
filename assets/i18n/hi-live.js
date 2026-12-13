@@ -810,6 +810,7 @@ window.I18N_HI = {
   ],
   patterns: [
     /* findability (search fields, checklist, camera scan) */
+    [/^(\d+) pages?\. (\d+) photos? (?:was|were) left out: only JPEG, PNG or WebP photos, up to 100 pages\.$/, '$1 पृष्ठ। $2 फ़ोटो छोड़ी गई: केवल JPEG, PNG या WebP फ़ोटो, अधिकतम 100 पृष्ठ।'],
     [/^Open at page (\d+)$/, 'पृष्ठ $1 पर खोलें'],
     [/^Found on page (\d+):$/, 'पृष्ठ $1 पर मिला:'],
     [/^(\d+) fields? filled from the text\. Check them before you save\.$/, 'पाठ से $1 फ़ील्ड भरे गए। सहेजने से पहले जाँच लें।'],

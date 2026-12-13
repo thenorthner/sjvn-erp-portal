@@ -49,10 +49,12 @@ function dms_saved_add(array $u, string $name, array $params): ?string
     if (mb_strlen($name) < 2 || mb_strlen($name) > 80) return 'Give the search a name of 2 to 80 characters.';
     $p = dms_saved_params($params);
     if (!$p) return 'There is nothing to save: search for something first.';
-    $st = $conn->prepare('SELECT COUNT(*) FROM dms_saved_searches WHERE user_id = ?');
-    $st->bind_param('i', $u['id']);
+    // the limit counts new names only: saving again under a name already kept replaces that search
+    $st = $conn->prepare('SELECT COUNT(*), SUM(name = ?) FROM dms_saved_searches WHERE user_id = ?');
+    $st->bind_param('si', $name, $u['id']);
     $st->execute();
-    if ((int) $st->get_result()->fetch_row()[0] >= DMS_SAVED_MAX) return 'You can keep up to ' . DMS_SAVED_MAX . ' saved searches. Remove one first.';
+    [$have, $same] = $st->get_result()->fetch_row();
+    if (!(int) $same && (int) $have >= DMS_SAVED_MAX) return 'You can keep up to ' . DMS_SAVED_MAX . ' saved searches. Remove one first.';
     $json = json_encode($p, JSON_UNESCAPED_UNICODE);
     $st = $conn->prepare('INSERT INTO dms_saved_searches (user_id, name, params) VALUES (?,?,?) ON DUPLICATE KEY UPDATE params = VALUES(params)');
     $st->bind_param('iss', $u['id'], $name, $json);
@@ -118,7 +120,8 @@ function dms_fields_from_text(string $text, array $type): array
             // a reference may follow its cue directly ("P.O. No. 4500012345"); anything else needs a colon or a dash
             $isRef = (bool) preg_match('/_(no|ref)$/', $f['key']);
             $sep = $isRef ? '\s*(?:number|no\.?)?\s*[:.\-–]?\s*' : '\s*[:\-–]\s*';
-            $rx = '/(?:^|[^\p{L}])' . preg_quote($cue, '/') . $sep . '(.+)$/iu';
+            // a short cue ("No.", "To") counts only at the start of a line: "PO No. 4500…" is not a letter number
+            $rx = '/' . (mb_strlen($cue) <= 3 ? '^' : '(?:^|[^\p{L}])') . preg_quote($cue, '/') . $sep . '(.+)$/iu';
             foreach ($lines as $li => $line) {
                 $rest = null;
                 if (preg_match($rx, trim($line), $m)) $rest = trim($m[1], " \t:.-–,;");
@@ -133,7 +136,9 @@ function dms_fields_from_text(string $text, array $type): array
                 elseif ($f['kind'] === 'select') {
                     foreach ($f['options'] ?? [] as $o) if (stripos($rest, $o) !== false) { $val = $o; break; }
                 } elseif ($isRef) {
-                    $val = preg_match('/[A-Z0-9][A-Z0-9\/\-.]{1,60}/i', $rest, $n) ? rtrim($n[0], '.') : null;   // a reference: one token
+                    // a reference: the first word after the cue, and only if it has a digit ("MDCC for the transformer" has none)
+                    $tok = rtrim((string) strtok($rest, " \t,;"), '.');
+                    $val = preg_match('/^[A-Z0-9][A-Z0-9\/\-.]{1,60}$/i', $tok) && preg_match('/\d/', $tok) ? $tok : null;
                 } else {
                     $val = mb_substr(preg_replace('/\s{2,}.*$/u', '', preg_replace('/^M\/s\.?\s*/i', '', $rest)), 0, 120);   // a name: up to a wide gap
                 }
