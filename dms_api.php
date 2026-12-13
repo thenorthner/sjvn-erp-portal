@@ -30,6 +30,12 @@ if (in_array($action, DMS_POST_ACTIONS, true)) {
 $in = $isPost ? dms_input() : $_GET;
 $str = static fn(string $k): string => is_string($in[$k] ?? null) ? (string) $in[$k] : '';
 
+/* heavy actions have a per-person limit per minute (config rate_limits, dms/lib/ratelimit.php) */
+if (!dms_rate_hit($u, $action)) {
+    header('Retry-After: 60');
+    dms_json(['error' => 'Too many requests in a short time. Wait a minute, then try again.'], 429);
+}
+
 /* Audit timestamps are stored in UTC (UTC_TIMESTAMP(6)); they leave the API as ISO-8601 with a Z suffix. */
 $utcIso = static function ($ts): ?string {
     if (!is_string($ts) || $ts === '') return null;
@@ -456,6 +462,11 @@ try {
         if ($n + count($files) > (int) $DMS_CFG['dl_limit']) {
             dms_audit('download_zip', null, null, $docs[0]['workspace_id'], 'denied', 'rate limit: ' . count($files) . ' files, ' . $n . ' already in the window');
             dms_json(['error' => 'That would be more downloads than allowed in a short time (' . (int) $DMS_CFG['dl_limit'] . ' in ' . intdiv($w, 60) . ' minutes). Wait a few minutes, or choose fewer files.'], 429);
+        }
+        // one ZIP at a time per person: each one holds a PHP worker while it decrypts and streams up to zip_max_bytes,
+        // so a person (or a stuck browser retrying) cannot take many workers at once. The lock ends with the request.
+        if ((int) $conn->query("SELECT GET_LOCK('dms_zip_u" . (int) $u['id'] . "', 0)")->fetch_row()[0] !== 1) {
+            dms_json(['error' => 'A ZIP of yours is still being made. Wait for it to finish, then try again.'], 429);
         }
         // first pass: decrypt and check every file before anything is sent
         try {

@@ -71,6 +71,19 @@ $cfg = [
     'intake_authserv_id' => $env('DMS_INTAKE_AUTHSERV', ''),
     'intake_mail_max_mb' => (int) $env('DMS_INTAKE_MAIL_MAX_MB', 25),
     'intake_settle_s'  => (int) $env('DMS_INTAKE_SETTLE_S', 30),   // a scanned file untouched this long is complete
+    // Scale (docs/dms-operations.md): text index workers that may read files at once (one per CPU core given to OCR),
+    // per-person limits on heavy actions (per minute; 0 = no limit), and the health check's alert levels
+    'text_workers'     => (int) $env('DMS_TEXT_WORKERS', 1),
+    'rate_limits'      => [
+        'search'       => (int) $env('DMS_RATE_SEARCH', 60),        // searches
+        'type_suggest' => (int) $env('DMS_RATE_SUGGEST', 30),       // "Fill from the file's text"
+        'upload_start' => (int) $env('DMS_RATE_UPLOAD', 120),       // files started
+        'link_suggest' => (int) $env('DMS_RATE_RELATED', 60),       // "Maybe related" (searches for each reference)
+        // single downloads, previews and ZIPs already have their own limit (dl_limit files per dl_window_s), and a
+        // person gets one ZIP at a time (dms_api.php download_zip)
+    ],
+    'health_disk_pct'  => (int) $env('DMS_HEALTH_DISK_PCT', 80),    // storage disk use that raises an alert
+    'health_backlog'   => (int) $env('DMS_HEALTH_BACKLOG', 500),    // files waiting for their text that raises an alert
     'folder_template'  => ['Contracts', 'Drawings', 'Approvals', 'Correspondence', 'MoMs'],
     // Folders a new department starts with, by kind of project (dms_projects.folder_template), each with the
     // document types its checklist asks for (dms_folder_requirements). 'standard' is the list above.

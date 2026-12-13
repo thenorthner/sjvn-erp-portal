@@ -308,7 +308,7 @@ include 'partials/icons.php';
         <?php if ($isSuper): ?>
         <section class="panel-box" aria-labelledby="cs-h">
           <h2 id="cs-h">Set up projects and departments from a CSV file</h2>
-          <p class="dms-hint">One row per department, with the columns <code>project_code, project_name, project_quota_gb, department, department_quota_gb</code>. A project that does not exist yet is created from its first row. Nothing is changed until you have checked the file and pressed Create.</p>
+          <p class="dms-hint">One row per department, with the columns <code>project_code, project_name, project_quota_gb, department, department_quota_gb</code>. A project that does not exist yet is created from its first row; an optional <code>project_kind</code> column (standard, hydro, solar, wind or transmission) gives it the folders of that kind of plant. Nothing is changed until you have checked the file and pressed Create.</p>
           <form class="form" id="csvForm">
             <div class="field field--full">
               <label for="cs-file">CSV file (UTF-8, up to 900 KB) <abbr class="req" title="required">*</abbr></label>

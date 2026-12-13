@@ -675,6 +675,37 @@ try {
     check($sx1 === [] && $sx2 === [] && ($sx3['letter_no'] ?? '') === 'SJVN/CC/2026/118' && ($sx4['mdcc_no'] ?? '') === 'SJVN/DLS/MDCC/0457',
           'F35 "MDCC for …" gives no MDCC number, "PO No." is not a letter number, real numbers are still read', [$sx1, $sx2, $sx3, $sx4]);
 
+    // a Viewer's file found behind 320 newer matches in a folder closed to them (the permission check is per row,
+    // so the search must read on past the first batch)
+    $r = post('da', 'mkdir', ['parent_id' => $ROOTF, 'name' => "Closed $RUN"]);
+    $closed = (string) ($r['json']['id'] ?? '');
+    q('UPDATE dms_folders SET inherit_perms = 0 WHERE id = ?', [$closed]);
+    $cols = array_column(q("SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'dms_documents'
+                             AND extra NOT LIKE '%GENERATED%' ORDER BY ordinal_position")->fetch_all(), 0);
+    $clone = static function (string $folder, string $name, string $when) use ($cols, $fMdcc): string {
+        $id = sprintf('%08x-%04x-4%03x-a%03x-%012x', random_int(0, 0xffffffff), random_int(0, 0xffff), random_int(0, 0xfff), random_int(0, 0xfff), random_int(0, 0xffffffffffff));
+        $set = ['id' => $id, 'name' => $name, 'folder_id' => $folder, 'updated_at' => $when];   // bound in column order
+        $null = ['doc_number', 'numbered_at', 'type_fields'];
+        $sel = [];
+        $args = [];
+        foreach ($cols as $c) {
+            if (array_key_exists($c, $set)) { $sel[] = '?'; $args[] = $set[$c]; }
+            else $sel[] = in_array($c, $null, true) ? 'NULL' : "`$c`";
+        }
+        $args[] = $fMdcc;
+        q('INSERT INTO dms_documents (`' . implode('`, `', $cols) . '`) SELECT ' . implode(', ', $sel) . ' FROM dms_documents WHERE id = ?', $args);
+        return $id;
+    };
+    $mine = $clone($ROOTF, "Penstockzz$RUN visible.pdf", '2020-01-01 10:00:00');
+    for ($i = 1; $i <= 320; $i++) $clone($closed, "Penstockzz$RUN hidden $i.pdf", date('Y-m-d H:i:s', time() - $i));
+    $r = api('view', 'search', ['q' => "penstockzz$RUN"]);
+    $ids = array_column($r['json']['results'] ?? [], 'id');
+    check($r['status'] === 200 && $ids === [$mine], 'F36 a Viewer finds their file behind 320 newer matches they may not see, and sees none of those', $r);
+    $r = api('da', 'search', ['q' => "penstockzz$RUN"]);
+    check(count($r['json']['results'] ?? []) === 100, 'F37 the Dept Admin, who sees them all, still gets at most 100 results', count($r['json']['results'] ?? []));
+    q("DELETE FROM dms_documents WHERE folder_id IN (?, ?) AND name LIKE ?", [$closed, $ROOTF, "Penstockzz$RUN %"]);
+    q('DELETE FROM dms_folders WHERE id = ?', [$closed]);
+
     // fields from the file's text
     $r = api('con', 'type_suggest', ['id' => $fMdcc, 'type' => 'MDCC']);
     $sg = $r['json']['fields'] ?? [];
@@ -729,6 +760,85 @@ try {
     check($r['status'] === 200 && q1('SELECT folder_template FROM dms_projects WHERE id = ?', [$r['json']['id'] ?? '']) === 'standard', 'F31 an unknown template leaves the standard one', $r);
     $r = admin('sa', 'update_project', ['id' => $HP, 'folder_template' => 'solar']);
     check($r['status'] === 200 && q1('SELECT folder_template FROM dms_projects WHERE id = ?', [$HP]) === 'solar', 'F32 the template can be changed for departments added later', $r);
+
+    /* ── G. at scale: OCR workers, limits, health (docs/dms-operations.md) ── */
+    // per-person limit: a person already at 60 searches this minute is refused, and that is audited
+    if ((int) date('s') >= 57) sleep(4);   // stay inside one minute
+    q('INSERT INTO dms_rate_limits (user_id, action, minute, hits) VALUES (?, ?, ?, 60) ON DUPLICATE KEY UPDATE hits = 60', [$USERS['view'], 'search', intdiv(time(), 60)]);
+    $r = api('view', 'search', ['q' => 'stator']);
+    $r2 = api('hr', 'search', ['q' => 'stator']);
+    check($r['status'] === 429 && $r2['status'] === 200 && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'rate_limited' AND user_id = ?", [$USERS['view']]) === 1,
+          'G1 a person past 60 searches in a minute gets 429 (audited); someone else is not affected', [$r, $r2]);
+    q('DELETE FROM dms_rate_limits WHERE user_id = ?', [$USERS['view']]);
+    $r = api('view', 'search', ['q' => 'stator']);
+    check($r['status'] === 200, 'G2 the next minute (counter gone) the search works again', $r);
+
+    // one ZIP at a time: while one is being made for a person, a second is refused
+    q("SELECT GET_LOCK(?, 0)", ['dms_zip_u' . $USERS['con']]);
+    $r = post('con', 'download_zip', ['ids' => [$fMdcc]]);
+    q("SELECT RELEASE_LOCK(?)", ['dms_zip_u' . $USERS['con']]);
+    $r2 = post('con', 'download_zip', ['ids' => [$fMdcc]]);
+    check($r['status'] === 429 && $r2['status'] === 200 && str_starts_with($r2['body'], "PK"), 'G3 a second ZIP while one is being made is refused; afterwards it works', [$r['status'], $r2['status']]);
+
+    // the year filter as date ranges: a document date in 2019 is found, another year is not
+    $r1 = api('view', 'search', ['q' => '', 'type' => 'MDCC', 'year' => (string) q1('SELECT YEAR(COALESCE(doc_date, created_at)) FROM dms_documents WHERE id = ?', [$fMdcc])]);
+    $r2 = api('view', 'search', ['q' => '', 'type' => 'MDCC', 'year' => '2001']);
+    check(in_array($fMdcc, array_column($r1['json']['results'] ?? [], 'id'), true) && !in_array($fMdcc, array_column($r2['json']['results'] ?? [], 'id'), true),
+          'G4 the year filter (now date ranges for the index) finds the file in its year only', [$r1, $r2]);
+
+    // OCR workers: a busy slot stops a run; a second slot lets it go; a file claimed by another worker is left alone
+    $gW = $upload('con', 'Worker claim.pdf', $pdfPages([['Worker claim test page', 'Erection of the draft tube cone']]), 'internal');
+    $gV = (string) q1('SELECT current_version_id FROM dms_documents WHERE id = ?', [$gW]);
+    q("SELECT GET_LOCK('dms_textindex_1', 0)");
+    $r1 = cli('textindex.php', ['--workspace=' . $W]);
+    $saveEnv = $ENV;
+    $ENV['DMS_TEXT_WORKERS'] = '2';
+    q('SELECT GET_LOCK(?, 0)', ["dms_ti_$gV"]);
+    $r2 = cli('textindex.php', ['--workspace=' . $W]);
+    $claimedSkipped = (int) q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$gW]) === 0;
+    q('SELECT RELEASE_LOCK(?)', ["dms_ti_$gV"]);
+    $r3 = cli('textindex.php', ['--workspace=' . $W]);
+    $ENV = $saveEnv;
+    q("SELECT RELEASE_LOCK('dms_textindex_1')");
+    check(str_contains($r1['out'], 'workers are busy') && $claimedSkipped && $r3['code'] === 0 && (int) q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ? AND version_id = ?', [$gW, $gV]) === 1,
+          'G5 one worker allowed and busy: the run stops; with two, a file another worker holds is skipped, then read once free', [$r1, $r2, $r3]);
+
+    // the overview shows the queue to the Super Admin only
+    $r = admin('sa', 'overview');
+    $r2 = admin('da', 'overview');
+    check(isset($r['json']['text_backlog']['waiting'], $r['json']['text_backlog']['reading']) && !isset($r2['json']['text_backlog']),
+          'G6 the Super Admin overview shows how many files wait for their text; others do not get it', [$r['json']['text_backlog'] ?? null, array_keys($r2['json'] ?? [])]);
+
+    // health check: every check reported, as JSON, with an exit code that matches the worst one
+    $r = cli('health.php', ['--json']);
+    $h = json_decode($r['out'], true);
+    $names = array_column($h['checks'] ?? [], 'check');
+    $worst = max(array_column($h['checks'] ?? [], 'level') ?: [9]);
+    check(!array_diff(['database', 'keys', 'disk', 'text_queue', 'uploads'], $names) && $r['code'] === $worst && ($h['checks'][array_search('keys', $names)]['state'] ?? '') === 'OK',
+          'G7 health.php reports database, keys (a real wrap and unwrap), disk, OCR queue and uploads, exit code = worst state', $r);
+
+    // purge: a part file left without its upload for more than a day is removed; a fresh one is kept
+    $ud = "$TMP/storage/uploads";
+    if (!is_dir($ud)) mkdir($ud, 0700, true);
+    file_put_contents("$ud/" . sprintf('%08x-0000-4000-a000-%012x', random_int(0, 0xffffff), random_int(0, 0xffffff)) . '.part', 'old');
+    $old = glob("$ud/*.part")[0];
+    touch($old, time() - 2 * 86400);
+    $fresh = "$ud/" . sprintf('%08x-1111-4000-a000-%012x', random_int(0, 0xffffff), random_int(0, 0xffffff)) . '.part';
+    file_put_contents($fresh, 'new');
+    $r = cli('purge.php', ['--workspace=' . $W]);
+    check(!is_file($old) && is_file($fresh), 'G8 purge removes a part file a day old with no upload, keeps a fresh one', $r);
+    @unlink($fresh);
+
+    // bulk setup: the optional project_kind column gives a new project its plant folders
+    $csv = "project_code,project_name,project_quota_gb,department,department_quota_gb,project_kind\n"
+         . "SOL-$RUN,Solar $RUN,0.1,Electrical,0.05,Solar\nBAD-$RUN,Bad $RUN,0.1,Finance,0.05,castle\n";
+    $r = admin('sa', 'csv_setup', ['csv' => $csv, 'dry' => 0]);
+    $sp = (string) q1('SELECT id FROM dms_projects WHERE code = ?', ["SOL-$RUN"]);
+    $sNames = array_column(q('SELECT f.name FROM dms_folders f JOIN dms_workspaces w ON w.id = f.workspace_id WHERE w.project_id = ? AND f.depth = 1', [$sp])->fetch_all(), 0);
+    $bad = array_values(array_filter($r['json']['rows'] ?? [], static fn($x) => $x['project'] === "BAD-$RUN"))[0] ?? [];
+    check(q1('SELECT folder_template FROM dms_projects WHERE id = ?', [$sp]) === 'solar' && in_array('Drawings and layouts', $sNames, true)
+          && ($bad['result'] ?? '') === 'refused' && str_contains($bad['message'] ?? '', 'project_kind') && (int) q1('SELECT COUNT(*) FROM dms_projects WHERE code = ?', ["BAD-$RUN"]) === 0,
+          'G9 bulk setup with project_kind=Solar makes a solar project with its folders; an unknown kind is refused', ['r' => $r, 'names' => $sNames]);
 
     /* ── X. audit archive ── */
     $arc = "$TMP/audit.jsonl.gz";

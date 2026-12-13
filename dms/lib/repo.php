@@ -168,6 +168,9 @@ function dms_list_folder(array $u, array $folder, int $page = 1, string $sort = 
  * Search: name + metadata, ALWAYS permission-filtered per result. Only workspaces the user can read are queried,
  * so names from other workspaces never leave the database.
  */
+const DMS_SEARCH_SCAN = 3000;
+const DMS_SEARCH_RANK_MAX = 1000;   // files whose text matches, at most, for the words inside files to be ranked by relevance   // matching rows checked at most per search part, looking for 100 the person may see
+
 function dms_search(array $u, string $q, ?string $wsId = null, array $filters = []): array
 {
     global $conn;
@@ -182,7 +185,6 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     if ($wsId !== null) $wsIds = in_array($wsId, $wsIds, true) ? [$wsId] : [];
     if (!$wsIds) return [];
     $in = implode(',', array_fill(0, count($wsIds), '?'));
-    $rows = [];
     // type and expiry filters: applied in SQL, and on their own when no words were typed
     $fSql = '';
     $fArgs = [];
@@ -192,83 +194,35 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
         if ($exp === 'expired') { $fSql .= ' AND d.expires_on < ?'; $fArgs[] = $today; }
         else { $fSql .= ' AND d.expires_on >= ? AND d.expires_on <= ?'; $fArgs[] = $today; $fArgs[] = (new DateTimeImmutable($today))->modify('+' . (int) $exp . ' days')->format('Y-m-d'); }
     }
-    if ($year !== null) { $fSql .= ' AND YEAR(COALESCE(d.doc_date, d.created_at)) = ?'; $fArgs[] = (string) $year; }
+    if ($year !== null) {   // as ranges, not YEAR(…), so the date index (sql/029) can be used
+        $fSql .= ' AND ((d.doc_date >= ? AND d.doc_date < ?) OR (d.doc_date IS NULL AND d.created_at >= ? AND d.created_at < ?))';
+        array_push($fArgs, "$year-01-01", ($year + 1) . '-01-01', "$year-01-01 00:00:00", ($year + 1) . '-01-01 00:00:00');
+    }
     if ($field !== null) {   // the key is checked against the type's fields by the caller: safe in a JSON path
         $fSql .= " AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(d.type_fields, ?))) LIKE ?";
         $fArgs[] = '$.' . $field[0];
         $fArgs[] = '%' . addcslashes(mb_strtolower($field[1]), '%_\\') . '%';
     }
-    if (mb_strlen($q) < 2) {
-        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
-                              FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
-                              WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL $fSql
-                              ORDER BY " . ($exp !== null ? 'd.expires_on ASC' : 'd.updated_at DESC') . " LIMIT 300");
-        $st->bind_param(str_repeat('s', count($wsIds) + count($fArgs)), ...array_merge($wsIds, $fArgs));
-        $st->execute();
-        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
-        $ft = null;
-        goto results;
-    }
-    // 1. the full-text index (dms_bulk.sql): every word must match, as a word or the start of one ("turb" → turbine)
-    $ft = dms_ft_query($q);
-    if ($ft !== null && dms_ft_available()) {
-        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id,
-                                     MATCH(" . dms_ft_columns() . ") AGAINST (? IN BOOLEAN MODE) AS score
-                              FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
-                              WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
-                                AND MATCH(" . dms_ft_columns() . ") AGAINST (? IN BOOLEAN MODE) $fSql
-                              ORDER BY score DESC, d.updated_at DESC LIMIT 300");
-        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's' . str_repeat('s', count($fArgs)), $ft, ...array_merge($wsIds, [$ft], $fArgs));
-        $st->execute();
-        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
-    }
-    // 2. nothing there (short words, part of a word, a document number with symbols): the substring search
-    if (!$rows) {
-        $like = '%' . addcslashes(mb_strtolower($q), '%_\\') . '%';
-        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
-                              FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
-                              WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
-                                AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
-                                     OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?"
-                                     . (dms_fields_text_available() ? " OR LOWER(d.fields_text) LIKE ?" : '') . ") $fSql
-                              ORDER BY d.updated_at DESC LIMIT 300");
-        $likes = array_fill(0, dms_fields_text_available() ? 6 : 5, $like);
-        $types = str_repeat('s', count($wsIds)) . str_repeat('s', count($likes)) . str_repeat('s', count($fArgs));
-        $st->bind_param($types, ...array_merge($wsIds, $likes, $fArgs));
-        $st->execute();
-        $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
-    }
-    // 3. words inside the file (dms_doc_text, Public and Internal files only): shown only to people who may open it
-    $seen = array_flip(array_column($rows, 'id'));
-    if ($ft !== null && dms_text_index_available()) {
-        // the text itself is not fetched here (a scanned file keeps up to DMS_INDEX_TEXT_MAX characters): only the
-        // few words around the hit, for the results shown (dms_text_hit)
-        $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id,
-                                     MATCH(t.body) AGAINST (? IN BOOLEAN MODE) AS score
-                              FROM dms_doc_text t JOIN dms_documents d ON d.id = t.document_id JOIN dms_folders f ON f.id = d.folder_id
-                              WHERE t.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
-                                AND d.classification IN ('public','internal') AND t.version_id = d.current_version_id
-                                AND MATCH(t.body) AGAINST (? IN BOOLEAN MODE) $fSql
-                              ORDER BY score DESC LIMIT 200");
-        $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's' . str_repeat('s', count($fArgs)), $ft, ...array_merge($wsIds, [$ft], $fArgs));
-        $st->execute();
-        foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
-            if (isset($seen[$r['id']])) continue;
-            $r['_content'] = true;
-            $rows[] = $r;
-        }
-    }
-    results:
+    /* The permission check runs in PHP on each row (dms_doc_perms), so a page of matches can hold no file this
+       person may see: someone with a few folders of a big department would get "nothing found" while their files
+       sit further down. Matches are therefore read in batches until 100 visible results are found, the matches
+       run out, or DMS_SEARCH_SCAN rows have been checked. */
     $out = [];
-    foreach ($rows as $d) {
+    $seen = [];
+    $inBin = [];
+    $want = 100;
+    $emit = static function (array $d) use ($u, $q, &$out, &$seen, &$inBin, $want): bool {
+        if (isset($seen[$d['id']])) return count($out) < $want;
+        $seen[$d['id']] = true;
         $folder = ['id' => $d['folder_id'], 'workspace_id' => $d['workspace_id'], 'path' => $d['path'], 'inherit_perms' => $d['inherit_perms']];
-        if (dms_folder_in_bin($folder)) continue;
+        $inBin[$d['folder_id']] ??= dms_folder_in_bin($folder);
+        if ($inBin[$d['folder_id']]) return true;
         $bits = dms_doc_perms($u, $d, $folder);
-        if (!($bits & DMS_P_VIEW)) continue;
+        if (!($bits & DMS_P_VIEW)) return true;
         $snippet = null;
         $page = null;
         if (!empty($d['_content'])) {
-            if (!($bits & (DMS_P_PREVIEW | DMS_P_DOWNLOAD))) continue;   // no peeking at words of a file you cannot open
+            if (!($bits & (DMS_P_PREVIEW | DMS_P_DOWNLOAD))) return true;   // no peeking at words of a file you cannot open
             [$snippet, $page] = dms_text_hit($d['id'], (string) $d['current_version_id'], $q);
         }
         $ws = dms_workspace($d['workspace_id']);
@@ -279,7 +233,77 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
                   'match' => $snippet !== null ? 'content' : 'details', 'snippet' => $snippet,
                   'doc_type' => $d['doc_type'], 'expires_on' => $d['expires_on'] ?? null, 'days_left' => dms_days_left($d['expires_on'] ?? null),
                   'page' => $page, 'fields' => dms_search_fields_shown($d)];
-        if (count($out) >= 100) break;
+        return count($out) < $want;
+    };
+    // runs $sql (ending in LIMIT ? OFFSET ?) batch by batch through $emit; returns how many rows matched in SQL
+    $scan = static function (string $sql, array $args, int $batch, bool $content = false) use ($conn, $emit): int {
+        $rows = 0;
+        for ($off = 0; $off < DMS_SEARCH_SCAN; $off += $batch) {
+            $st = $conn->prepare($sql);
+            $st->bind_param(str_repeat('s', count($args)) . 'ii', ...array_merge($args, [$batch, $off]));
+            $st->execute();
+            $got = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+            $rows += count($got);
+            foreach ($got as $r) {
+                if ($content) $r['_content'] = true;
+                if (!$emit($r)) return $rows;
+            }
+            if (count($got) < $batch) break;
+        }
+        return $rows;
+    };
+    if (mb_strlen($q) < 2) {
+        $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
+               FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
+               WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL $fSql
+               ORDER BY " . ($exp !== null ? 'd.expires_on ASC' : 'd.updated_at DESC') . ", d.id LIMIT ? OFFSET ?",
+              array_merge($wsIds, $fArgs), 300);
+        return $out;
+    }
+    // 1. the full-text index (dms_bulk.sql): every word must match, as a word or the start of one ("turb" → turbine)
+    $ft = dms_ft_query($q);
+    $matched = 0;
+    if ($ft !== null && dms_ft_available()) {
+        $matched = $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id,
+                                 MATCH(" . dms_ft_columns() . ") AGAINST (? IN BOOLEAN MODE) AS score
+                          FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
+                          WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+                            AND MATCH(" . dms_ft_columns() . ") AGAINST (? IN BOOLEAN MODE) $fSql
+                          ORDER BY score DESC, d.updated_at DESC, d.id LIMIT ? OFFSET ?",
+                         array_merge([$ft], $wsIds, [$ft], $fArgs), 300);
+    }
+    // 2. nothing there (short words, part of a word, a document number with symbols): the substring search
+    if (!$matched) {
+        $like = '%' . addcslashes(mb_strtolower($q), '%_\\') . '%';
+        $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
+               FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
+               WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+                 AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
+                      OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?"
+                      . (dms_fields_text_available() ? " OR LOWER(d.fields_text) LIKE ?" : '') . ") $fSql
+               ORDER BY d.updated_at DESC, d.id LIMIT ? OFFSET ?",
+              array_merge($wsIds, array_fill(0, dms_fields_text_available() ? 6 : 5, $like), $fArgs), 300);
+    }
+    // 3. words inside the file (dms_doc_text, Public and Internal files only): shown only to people who may open it.
+    //    The text itself is not fetched here (a scanned file keeps up to DMS_INDEX_TEXT_MAX characters): only the few
+    //    words around the hit, for the results shown (dms_text_hit)
+    //    Ranking by relevance scores every matching text, which costs about half a second per 20,000 matches: a word
+    //    found in most files ("turbine" at a hydro plant) is read unranked instead, which stops after the rows it needs.
+    if (count($out) < $want && $ft !== null && dms_text_index_available()) {
+        // counted over all texts, not this person's departments: on the full-text index alone the count stops at the
+        // limit (tens of ms); a department condition would make it look at every match
+        $st = $conn->prepare('SELECT COUNT(*) FROM (SELECT 1 FROM dms_doc_text WHERE MATCH(body) AGAINST (? IN BOOLEAN MODE) LIMIT ' . (DMS_SEARCH_RANK_MAX + 1) . ') x');
+        $st->bind_param('s', $ft);
+        $st->execute();
+        $rank = (int) $st->get_result()->fetch_row()[0] <= DMS_SEARCH_RANK_MAX;
+        $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id"
+              . ($rank ? ', MATCH(t.body) AGAINST (? IN BOOLEAN MODE) AS score' : '') . "
+               FROM dms_doc_text t JOIN dms_documents d ON d.id = t.document_id JOIN dms_folders f ON f.id = d.folder_id
+               WHERE t.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+                 AND d.classification IN ('public','internal') AND t.version_id = d.current_version_id
+                 AND MATCH(t.body) AGAINST (? IN BOOLEAN MODE) $fSql
+               " . ($rank ? 'ORDER BY score DESC, d.id ' : '') . 'LIMIT ? OFFSET ?',
+              array_merge($rank ? [$ft] : [], $wsIds, [$ft], $fArgs), 200, true);
     }
     return $out;
 }
@@ -424,6 +448,15 @@ function dms_create_workspace(array $u, string $projectId, string $department, i
         throw $e;
     }
     return $wsId;
+}
+
+/** True once sql/028 has given projects their folder template column. */
+function dms_folder_template_column(): bool
+{
+    global $conn;
+    static $ok = null;
+    if ($ok === null) $ok = (bool) $conn->query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'dms_projects' AND column_name = 'folder_template' LIMIT 1")->fetch_row();
+    return $ok;
 }
 
 /** The folders (name => checklist type codes) a new department of project $projectId starts with. */

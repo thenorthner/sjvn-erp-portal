@@ -7,11 +7,15 @@ For the first load of documents from shared drives or an old system, about 1 TB 
 Make a CSV file (UTF-8) with one row per department:
 
 ```csv
-project_code,project_name,project_quota_gb,department,department_quota_gb
-NJHPS,Nathpa Jhakri Hydro Power Station,200,Finance,20
-NJHPS,Nathpa Jhakri Hydro Power Station,200,HR,10
-RHPS,Rampur Hydro Power Station,150,Finance,15
+project_code,project_name,project_quota_gb,department,department_quota_gb,project_kind
+NJHPS,Nathpa Jhakri Hydro Power Station,200,Finance,20,hydro
+NJHPS,Nathpa Jhakri Hydro Power Station,200,HR,10,hydro
+RHPS,Rampur Hydro Power Station,150,Finance,15,hydro
 ```
+
+`project_kind` is optional: `standard`, `hydro`, `solar`, `wind` or `transmission` (empty means standard). A new
+project's departments start with that kind of plant's folders (for hydro: Contracts and LoAs, MDCC, Acceptance
+letters, Drawings, Bank guarantees, …), each with its missing-document checklist.
 
 ```bash
 php dms/cli/workspaces.php --csv=workspaces.csv --as=it.admin@sjvn.nic.in --dry-run

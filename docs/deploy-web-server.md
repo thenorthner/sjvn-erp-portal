@@ -107,6 +107,8 @@ Run the migrations in `sql/` once on the production database, in file-name order
 
 ## Documents at organisation scale
 
+PHP-FPM pools, nginx limits, MariaDB settings, clamd, Vault and the load test for thousands of users: `docs/dms-operations.md`.
+
 - Storage: about 1 TB of documents, plus versions and encryption overhead, so plan for about 1.5 TB on a separate disk or NAS mounted at `DMS_STORAGE_DIR`. Back it up daily to another place, and back up the master key (`DMS_KEY_FILE`) separately.
 - Projects and departments in bulk: `php dms/cli/workspaces.php --csv=workspaces.csv --as=<it admin email> --dry-run`, then without `--dry-run`.
 - Existing documents: see `docs/dms-bulk-import.md`.
@@ -118,7 +120,8 @@ Run the migrations in `sql/` once on the production database, in file-name order
 Run these as the web server's user, not root. Each one is safe to run again if a run is missed.
 
 ```
-*/10 * * * *  php /var/www/sjvn/dms/cli/textindex.php          # file text for content search (Public and Internal files only)
+*/5 * * * *   for i in 1 2 3 4; do php /var/www/sjvn/dms/cli/textindex.php --quiet & done; wait   # file text for content search (Public and Internal only); as many runs as DMS_TEXT_WORKERS
+*/5 * * * *   php /var/www/sjvn/dms/cli/health.php > /tmp/dms-health.txt || cat /tmp/dms-health.txt   # Vault, keys, antivirus, disk, OCR queue, abandoned uploads
 15 1 * * *    php /var/www/sjvn/cli/manuals_index.php --quiet  # text of every user manual page, for search inside manuals; re-reads only changed files
 30 2 * * *    php /var/www/sjvn/dms/cli/import.php --reap      # clears unfinished chunked uploads
 0 6 1 * *     php /var/www/sjvn/dms/cli/retention.php          # tells Dept Admins which files have passed their retention period; never deletes

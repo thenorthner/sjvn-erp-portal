@@ -1584,6 +1584,9 @@
 
   /* ── scan with the phone camera: page photos become one PDF here in the browser, then go up like any file ── */
   var camPages = [];   // { file, url, rot }
+  /* pages in one scan: every page is drawn on a full-size canvas in the phone's memory, and a low-end phone's
+     browser tab can be closed by the system past a few dozen; scan a longer file in parts */
+  var CAM_MAX = 30;
   function camName() {
     var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
     return 'Scan ' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + '-' + p(d.getMinutes());
@@ -1610,13 +1613,13 @@
     $('dms-cam-input').addEventListener('change', function () {
       var skipped = 0;
       Array.prototype.forEach.call(this.files, function (f) {
-        if (!/^image\/(jpeg|png|webp)$/.test(f.type) || camPages.length >= 100) { skipped++; return; }
+        if (!/^image\/(jpeg|png|webp)$/.test(f.type) || camPages.length >= CAM_MAX) { skipped++; return; }
         camPages.push({ file: f, url: URL.createObjectURL(f), rot: 0 });
       });
       this.value = '';
       // say what was left out: a HEIC photo from an iPhone's library, or pages past the hundredth
       $('dms-cam-status').textContent = camPages.length + (camPages.length === 1 ? ' page' : ' pages')
-        + (skipped ? '. ' + skipped + (skipped === 1 ? ' photo was' : ' photos were') + ' left out: only JPEG, PNG or WebP photos, up to 100 pages.' : '');
+        + (skipped ? '. ' + skipped + (skipped === 1 ? ' photo was' : ' photos were') + ' left out: only JPEG, PNG or WebP photos, up to ' + CAM_MAX + ' pages in one scan.' : '');
       renderCam();
     });
     $('dms-cam-make').addEventListener('click', function () {

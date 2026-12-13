@@ -49,3 +49,22 @@ function dms_ocr_progress_available(): bool
     if ($ok === null) $ok = (int) $conn->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'dms_ocr_progress'")->fetch_row()[0] === 1;
     return $ok;
 }
+
+/**
+ * How many files wait for their searchable text (the text index's queue) and how many are being read right now,
+ * for the Super Admin's overview and dms/cli/health.php. A count only: no names.
+ * @return array{waiting:int, reading:int}
+ */
+function dms_text_backlog(): array
+{
+    global $conn;
+    $waiting = (int) $conn->query("SELECT COUNT(*) FROM dms_documents d JOIN dms_versions v ON v.id = d.current_version_id
+            LEFT JOIN dms_doc_text t ON t.document_id = d.id AND t.version_id = d.current_version_id
+            LEFT JOIN dms_doc_text_skip s ON s.version_id = d.current_version_id
+            WHERE d.deleted_at IS NULL AND d.status = 'available' AND d.classification IN ('public','internal')
+              AND v.scan_status IN ('clean','not_scanned') AND t.document_id IS NULL AND s.version_id IS NULL
+              AND LOWER(SUBSTRING_INDEX(d.name, '.', -1)) IN ('" . implode("','", DMS_TEXT_EXTS) . "')")->fetch_row()[0];
+    $reading = dms_ocr_progress_available()
+        ? (int) $conn->query('SELECT COUNT(*) FROM dms_ocr_progress WHERE updated_at > NOW() - INTERVAL ' . DMS_OCR_STALE_SECONDS . ' SECOND')->fetch_row()[0] : 0;
+    return ['waiting' => $waiting, 'reading' => $reading];
+}

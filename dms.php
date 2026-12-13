@@ -476,7 +476,7 @@ include __DIR__ . '/partials/head.php';
     <?php if (in_array('pdf', $allowedExt, true)): ?>
     <details class="dms-cam" id="dms-cam">
       <summary><?= icon('camera') ?><span>Scan paper with the phone camera</span></summary>
-      <p class="form__note" id="dms-cam-hint">Take a photo of each page, in order. They become one PDF, and its words become searchable a few minutes after upload.</p>
+      <p class="form__note" id="dms-cam-hint">Take a photo of each page, in order, up to 30 pages. They become one PDF, and its words become searchable a few minutes after upload.</p>
       <div class="field">
         <label for="dms-cam-input">Take or choose page photos</label>
         <input id="dms-cam-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple aria-describedby="dms-cam-hint">

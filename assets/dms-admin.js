@@ -248,6 +248,11 @@
         kpi('Given to projects', fmtBytes(a), `${pct(a, q)}% of the pool`),
         kpi('Used by documents', fmtBytes(totals.used), `${pct(totals.used, q)}% of the pool`),
         kpi('Projects', String(ps.length), `${totals.ws} ${totals.ws === 1 ? 'department' : 'departments'}`));
+      // the text index's queue: a long one means more workers are needed (docs/dms-operations.md)
+      if (d.text_backlog) {
+        const tb = d.text_backlog;
+        kpis.append(kpi('Waiting for search text', String(num(tb.waiting)), num(tb.reading) ? `${num(tb.reading)} being read now` : 'Files whose words are not searchable yet'));
+      }
       pool.append(
         el('div', { class: 'dms-pool__row' }, el('b', { text: 'Pool given to projects' }), bar(a, q)),
         el('div', { class: 'dms-pool__row' }, el('b', { text: 'Pool used by documents' }), bar(totals.used, q)));

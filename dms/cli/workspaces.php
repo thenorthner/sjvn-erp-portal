@@ -4,14 +4,17 @@
      php dms/cli/workspaces.php --csv=workspaces.csv --as=it.admin@sjvn.nic.in [--dry-run]
 
    CSV (UTF-8, header row required; column order does not matter):
-     project_code,project_name,project_quota_gb,department,department_quota_gb
-     NJHPS,Nathpa Jhakri Hydro Power Station,200,Finance,20
-     NJHPS,Nathpa Jhakri Hydro Power Station,200,HR,10
-     RHPS,Rampur Hydro Power Station,150,Finance,15
+     project_code,project_name,project_quota_gb,department,department_quota_gb[,project_kind]
+     NJHPS,Nathpa Jhakri Hydro Power Station,200,Finance,20,hydro
+     NJHPS,Nathpa Jhakri Hydro Power Station,200,HR,10,hydro
+     RHPS,Rampur Hydro Power Station,150,Finance,15,hydro
 
    - A project that does not exist yet is created with project_name and project_quota_gb (from its first row).
      An existing project keeps its name and quota; the file cannot change them (use Document administration).
-   - Each row adds one department (workspace) with its quota and the standard folder template.
+   - project_kind (optional: standard, hydro, solar, wind or transmission; empty = standard) is used when the project
+     is created: its departments start with that kind of plant's folders and checklists (dms/config.php
+     folder_templates). An existing project keeps its kind; change it in Document administration.
+   - Each row adds one department (workspace) with its quota and the project's folder template.
      A department that already exists in that project is left as it is ("exists").
    - Space is checked like the admin screen does: department quotas cannot add up to more than the project quota,
      and project quotas not to more than the organisation pool. A row that does not fit is refused, the others go on.

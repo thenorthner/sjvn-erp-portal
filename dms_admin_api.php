@@ -95,6 +95,7 @@ try {
         if ($u['is_super']) {
             $resp['org'] = ['quota' => dms_org_quota(), 'allocated' => dms_org_allocated()];
             $resp['folder_templates'] = dms_folder_template_labels();
+            $resp['text_backlog'] = dms_text_backlog();   // files waiting for their searchable text (OCR queue)
             dms_approvals_expire();
             $resp['approvals_open'] = (int) $conn->query("SELECT COUNT(*) FROM dms_approvals WHERE status = 'pending'")->fetch_row()[0];
             $resp['two_person'] = dms_two_person();

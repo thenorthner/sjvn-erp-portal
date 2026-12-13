@@ -31,7 +31,7 @@ $ROOT = dirname(__DIR__, 2);
 $DMS_CFG = require $ROOT . '/dms/config.php';
 require_once $ROOT . '/db.php';                    // $conn (throws on failure because of mysqli_report above)
 mysqli_set_charset($conn, 'utf8mb4');
-foreach (['util', 'audit', 'authz', 'quota', 'storage', 'repo'] as $lib) require_once $ROOT . "/dms/lib/$lib.php";
+foreach (['util', 'audit', 'authz', 'quota', 'storage', 'repo', 'ratelimit', 'ingest'] as $lib) require_once $ROOT . "/dms/lib/$lib.php";
 
 $opts = getopt('', ['dry-run', 'days:', 'help', 'workspace:', 'reap-age:', 'reconcile', 'apply']);
 if (isset($opts['help'])) { echo "Usage: php dms/cli/purge.php [--dry-run] [--days=N] [--workspace=UUID] [--reap-age=SECONDS] [--reconcile [--apply]]\n"; exit(0); }
@@ -209,6 +209,27 @@ if ($reconcile) {
     printf("%sReconcile: %d workspace(s) checked, %d with differences.\n", $tag, count($wsList), $diffs);
 }
 
+// per-person rate-limit counters (sql/029) older than a day
+if (!$dry && function_exists('dms_rate_prune')) dms_rate_prune();
+// disk left behind (dms/cli/health.php reports it): expired uploads, part files whose upload row is gone (a crash
+// between the two), and OCR scratch folders of text index workers that were killed; each a day old at least
+if (!$dry) {
+    $reaped = 0;
+    do { $n = dms_upload_reap($conn, 500); $reaped += $n; } while ($n === 500);
+    $updir = rtrim($DMS_CFG['storage_dir'], '/') . '/uploads';
+    $live = array_flip(array_column($conn->query('SELECT id FROM dms_upload_sessions')->fetch_all(), 0));
+    $orph = 0;
+    foreach (glob("$updir/*.part") ?: [] as $p) {
+        if (!isset($live[basename($p, '.part')]) && filemtime($p) < time() - 86400 && @unlink($p)) $orph++;
+    }
+    $scratch = 0;
+    foreach (array_merge(glob(sys_get_temp_dir() . '/dms-ocr-*', GLOB_ONLYDIR) ?: [], glob(rtrim($DMS_CFG['storage_dir'], '/') . '/tmp/txt-*') ?: []) as $p) {
+        if (filemtime($p) >= time() - 86400) continue;
+        if (is_dir($p)) { foreach (glob("$p/*") ?: [] as $f) @unlink($f); if (@rmdir($p)) $scratch++; }
+        elseif (@unlink($p)) $scratch++;
+    }
+    if ($reaped || $orph || $scratch) echo "Removed $reaped expired upload(s), $orph orphan part file(s), $scratch OCR scratch item(s).\n";
+}
 $conn->query("SELECT RELEASE_LOCK('dms_cli_purge')");
 if ($errors) { fwrite(STDERR, "$errors object(s) failed.\n"); exit(1); }
 exit(0);
