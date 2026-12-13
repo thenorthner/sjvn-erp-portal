@@ -72,6 +72,31 @@ $cfg = [
     'intake_mail_max_mb' => (int) $env('DMS_INTAKE_MAIL_MAX_MB', 25),
     'intake_settle_s'  => (int) $env('DMS_INTAKE_SETTLE_S', 30),   // a scanned file untouched this long is complete
     'folder_template'  => ['Contracts', 'Drawings', 'Approvals', 'Correspondence', 'MoMs'],
+    // Folders a new department starts with, by kind of project (dms_projects.folder_template), each with the
+    // document types its checklist asks for (dms_folder_requirements). 'standard' is the list above.
+    'folder_templates' => [
+        'standard' => ['label' => 'Standard office', 'folders' => [
+            'Contracts' => ['CON'], 'Drawings' => ['DRG'], 'Approvals' => [], 'Correspondence' => ['LTR'], 'MoMs' => ['MOM'],
+        ]],
+        'hydro' => ['label' => 'Hydro power plant', 'folders' => [
+            'Contracts and LoAs' => ['CON'], 'MDCC' => ['MDCC'], 'Acceptance letters' => ['ACPT'], 'Drawings' => ['DRG'],
+            'Bank guarantees' => ['BG'], 'Inspection and test reports' => ['RPT'], 'Statutory clearances' => ['CERT'],
+            'Correspondence' => ['LTR'], 'MoMs' => ['MOM'],
+        ]],
+        'solar' => ['label' => 'Solar project', 'folders' => [
+            'Contracts and LoAs' => ['CON'], 'MDCC' => ['MDCC'], 'Acceptance letters' => ['ACPT'], 'Drawings and layouts' => ['DRG'],
+            'Bank guarantees' => ['BG'], 'Commissioning and test reports' => ['RPT'], 'Land and statutory clearances' => ['CERT'],
+            'Correspondence' => ['LTR'], 'MoMs' => ['MOM'],
+        ]],
+        'wind' => ['label' => 'Wind project', 'folders' => [
+            'Contracts and LoAs' => ['CON'], 'MDCC' => ['MDCC'], 'Acceptance letters' => ['ACPT'], 'Drawings' => ['DRG'],
+            'Bank guarantees' => ['BG'], 'Commissioning and test reports' => ['RPT'], 'Correspondence' => ['LTR'], 'MoMs' => ['MOM'],
+        ]],
+        'transmission' => ['label' => 'Transmission line', 'folders' => [
+            'Contracts and LoAs' => ['CON'], 'MDCC' => ['MDCC'], 'Acceptance letters' => ['ACPT'], 'Route and tower drawings' => ['DRG'],
+            'Bank guarantees' => ['BG'], 'Forest and statutory clearances' => ['CERT'], 'Correspondence' => ['LTR'], 'MoMs' => ['MOM'],
+        ]],
+    ],
 
     // Allowlist: extension => acceptable sniffed MIME types.
     'allowed_types'    => [

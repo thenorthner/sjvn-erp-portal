@@ -131,6 +131,11 @@ include 'partials/icons.php';
               <input id="pf-quota" name="quota_gb" type="number" min="0" step="0.01" inputmode="decimal" required aria-describedby="pf-quota-hint">
               <p class="dms-hint" id="pf-quota-hint">Taken from the organisation's storage pool.</p>
             </div>
+            <div class="field">
+              <label for="pf-template">Kind of project</label>
+              <select id="pf-template" name="folder_template" aria-describedby="pf-template-hint"></select>
+              <p class="dms-hint" id="pf-template-hint">Sets the folders each new department starts with, and the document types each folder's checklist asks for.</p>
+            </div>
 
             <fieldset class="dms-fieldset field--full" id="pf-policy" hidden>
               <legend>Project Admin access to documents</legend>

@@ -67,7 +67,7 @@ function dms_pdf_page_count(string $path): ?int
  * @return array{0:string,1:string} [text, method]: method is 'pdf' (no OCR), 'ocr' (every page with text came
  *         from OCR), 'pdf+ocr' (both), with '-partial' added when the OCR time budget ran out.
  */
-function dms_pdf_text(string $path, int $max): array
+function dms_pdf_text(string $path, int $max, ?callable $progress = null): array
 {
     $pt = dms_tool('pdftotext');
     $layer = $pt ? (string) dms_run([$pt, '-q', '-enc', 'UTF-8', '-l', (string) DMS_PDF_MAX_PAGES, $path, '-'], 600) : '';
@@ -84,6 +84,8 @@ function dms_pdf_text(string $path, int $max): array
         $dir = sys_get_temp_dir() . '/dms-ocr-' . bin2hex(random_bytes(6));
         mkdir($dir, 0700);
         $end = microtime(true) + DMS_OCR_BUDGET;
+        $read = 0;
+        if ($progress) $progress(0, count($scanned));
         try {
             // runs of consecutive scanned pages, at most DMS_OCR_BATCH pages each
             $runs = [];
@@ -102,6 +104,7 @@ function dms_pdf_text(string $path, int $max): array
                     if ($n >= $from && $n <= $to && microtime(true) <= $end) {
                         $o = dms_ocr_image($img);
                         if (mb_strlen(trim($o)) >= 3) { $pages[$n - 1] = $o; $ocrPages++; }   // even a short scanned page (a signature, a stamp) keeps its words
+                        if ($progress) $progress(++$read, count($scanned));
                     } elseif (microtime(true) > $end) {
                         $partial = true;
                     }
@@ -118,7 +121,7 @@ function dms_pdf_text(string $path, int $max): array
     for ($n = 1; $n <= $count && $len <= $max; $n++) {
         $t = (string) ($pages[$n - 1] ?? '');
         if (!isset($wasScanned[$n]) && !$thin($t)) $typed++;
-        $text .= $t . "\n";
+        $text .= ($n > 1 ? "\f" : '') . $t;   // a form feed between pages: search finds the page a word is on
         $len += mb_strlen($t) + 1;
     }
     $method = $ocrPages === 0 ? 'pdf' : ($typed === 0 ? 'ocr' : 'pdf+ocr');
@@ -126,14 +129,15 @@ function dms_pdf_text(string $path, int $max): array
 }
 
 /** @return array{0:string,1:string} [text, method] — text may be '' (nothing found).
- *  $max: characters kept (DMS_TEXT_MAX by default; the search index passes DMS_INDEX_TEXT_MAX). */
-function dms_extract_text(string $path, string $ext, int $max = DMS_TEXT_MAX): array
+ *  $max: characters kept (DMS_TEXT_MAX by default; the search index passes DMS_INDEX_TEXT_MAX).
+ *  $progress: called as (scanned pages read, scanned pages in all) while a PDF's scanned pages are OCRed. */
+function dms_extract_text(string $path, string $ext, int $max = DMS_TEXT_MAX, ?callable $progress = null): array
 {
     $ext = strtolower($ext);
     $text = '';
     $method = $ext;
     if ($ext === 'pdf') {
-        [$text, $method] = dms_pdf_text($path, $max);
+        [$text, $method] = dms_pdf_text($path, $max, $progress);
     } elseif (in_array($ext, ['png', 'jpg', 'jpeg', 'tif', 'tiff'], true)) {
         $text = dms_ocr_image($path);
         $method = 'ocr';
@@ -165,7 +169,7 @@ function dms_extract_text(string $path, string $ext, int $max = DMS_TEXT_MAX): a
         return ['', 'none'];
     }
     if (!mb_check_encoding($text, 'UTF-8')) $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
-    $text = preg_replace('/[^\P{C}\n\t]+/u', ' ', $text);          // control characters out
+    $text = preg_replace('/[^\P{C}\n\t\f]+/u', ' ', $text);       // control characters out (form feeds mark pages)
     $text = trim(preg_replace('/[ \t]+/u', ' ', preg_replace('/\n{3,}/u', "\n\n", (string) $text)));
     return [mb_substr($text, 0, $max), $method];
 }

@@ -174,7 +174,9 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     $q = trim($q);
     $type = $filters['type'] ?? null;            // a code from dms_doc_types()
     $exp  = $filters['expiring'] ?? null;        // '30', '90' (days from today) or 'expired'
-    $filtered = $type !== null || $exp !== null;
+    $year = $filters['year'] ?? null;            // the year of the document date (or of the upload, without one)
+    $field = $filters['field'] ?? null;          // [key, words]: a field of the chosen type contains these words
+    $filtered = $type !== null || $exp !== null || $year !== null || $field !== null;
     if (mb_strlen($q) < 2 && !$filtered) return [];
     $wsIds = array_column(dms_content_workspaces($u), 'id');
     if ($wsId !== null) $wsIds = in_array($wsId, $wsIds, true) ? [$wsId] : [];
@@ -189,6 +191,12 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
         $today = (new DateTimeImmutable('today', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
         if ($exp === 'expired') { $fSql .= ' AND d.expires_on < ?'; $fArgs[] = $today; }
         else { $fSql .= ' AND d.expires_on >= ? AND d.expires_on <= ?'; $fArgs[] = $today; $fArgs[] = (new DateTimeImmutable($today))->modify('+' . (int) $exp . ' days')->format('Y-m-d'); }
+    }
+    if ($year !== null) { $fSql .= ' AND YEAR(COALESCE(d.doc_date, d.created_at)) = ?'; $fArgs[] = (string) $year; }
+    if ($field !== null) {   // the key is checked against the type's fields by the caller: safe in a JSON path
+        $fSql .= " AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(d.type_fields, ?))) LIKE ?";
+        $fArgs[] = '$.' . $field[0];
+        $fArgs[] = '%' . addcslashes(mb_strtolower($field[1]), '%_\\') . '%';
     }
     if (mb_strlen($q) < 2) {
         $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
@@ -205,10 +213,10 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     $ft = dms_ft_query($q);
     if ($ft !== null && dms_ft_available()) {
         $st = $conn->prepare("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id,
-                                     MATCH(d.name, d.title, d.doc_number, d.doc_type, d.tags) AGAINST (? IN BOOLEAN MODE) AS score
+                                     MATCH(" . dms_ft_columns() . ") AGAINST (? IN BOOLEAN MODE) AS score
                               FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
                               WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
-                                AND MATCH(d.name, d.title, d.doc_number, d.doc_type, d.tags) AGAINST (? IN BOOLEAN MODE) $fSql
+                                AND MATCH(" . dms_ft_columns() . ") AGAINST (? IN BOOLEAN MODE) $fSql
                               ORDER BY score DESC, d.updated_at DESC LIMIT 300");
         $st->bind_param('s' . str_repeat('s', count($wsIds)) . 's' . str_repeat('s', count($fArgs)), $ft, ...array_merge($wsIds, [$ft], $fArgs));
         $st->execute();
@@ -221,10 +229,12 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
                               FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
                               WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
                                 AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
-                                     OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?) $fSql
+                                     OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?"
+                                     . (dms_fields_text_available() ? " OR LOWER(d.fields_text) LIKE ?" : '') . ") $fSql
                               ORDER BY d.updated_at DESC LIMIT 300");
-        $types = str_repeat('s', count($wsIds)) . 'sssss' . str_repeat('s', count($fArgs));
-        $st->bind_param($types, ...array_merge($wsIds, [$like, $like, $like, $like, $like], $fArgs));
+        $likes = array_fill(0, dms_fields_text_available() ? 6 : 5, $like);
+        $types = str_repeat('s', count($wsIds)) . str_repeat('s', count($likes)) . str_repeat('s', count($fArgs));
+        $st->bind_param($types, ...array_merge($wsIds, $likes, $fArgs));
         $st->execute();
         $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
     }
@@ -254,9 +264,11 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
         $bits = dms_doc_perms($u, $d, $folder);
         if (!($bits & DMS_P_VIEW)) continue;
         $snippet = null;
+        $page = null;
         if (!empty($d['_content'])) {
             if (!($bits & (DMS_P_PREVIEW | DMS_P_DOWNLOAD))) continue;   // no peeking at words of a file you cannot open
             $snippet = dms_snippet((string) $d['_body'], $q);
+            $page = dms_snippet_page((string) $d['_body'], $q);
         }
         $ws = dms_workspace($d['workspace_id']);
         $out[] = ['id' => $d['id'], 'workspace_id' => $d['workspace_id'], 'name' => $d['name'], 'title' => $d['title'], 'doc_number' => $d['doc_number'],
@@ -264,7 +276,8 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
                   'updated_at' => $d['updated_at'], 'folder_id' => $d['folder_id'], 'folder_name' => $d['folder_name'],
                   'workspace' => $ws['project_code'] . ' / ' . $ws['department'], 'perms' => dms_perm_names($bits),
                   'match' => $snippet !== null ? 'content' : 'details', 'snippet' => $snippet,
-                  'doc_type' => $d['doc_type'], 'expires_on' => $d['expires_on'] ?? null, 'days_left' => dms_days_left($d['expires_on'] ?? null)];
+                  'doc_type' => $d['doc_type'], 'expires_on' => $d['expires_on'] ?? null, 'days_left' => dms_days_left($d['expires_on'] ?? null),
+                  'page' => $page, 'fields' => dms_search_fields_shown($d)];
         if (count($out) >= 100) break;
     }
     return $out;
@@ -306,6 +319,56 @@ function dms_snippet(string $body, string $q): string
     return ($start > 0 ? '…' : '') . $s . (mb_strlen($body) > $start + 170 ? '…' : '');
 }
 
+/** The page (1-based) of the first word of $q found in $body, when the text keeps its page breaks (form feeds,
+    dms/lib/textract.php for PDFs); null otherwise. */
+function dms_snippet_page(string $body, string $q): ?int
+{
+    if (!str_contains($body, "\f")) return null;
+    $lc = mb_strtolower($body);
+    foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY) as $w) {
+        if (mb_strlen($w) >= 3 && ($p = mb_strpos($lc, $w)) !== false) return substr_count(mb_substr($body, 0, $p), "\f") + 1;
+    }
+    return null;
+}
+
+/** The filled fields of a document's type, as [label, value] pairs, for a search result (dates and money as typed). */
+function dms_search_fields_shown(array $d): array
+{
+    $vals = json_decode((string) ($d['type_fields'] ?? ''), true);
+    if (!is_array($vals) || !$vals || !function_exists('dms_doc_type_for_label')) return [];
+    $t = dms_doc_type_for_label((string) $d['doc_type']);
+    $out = [];
+    foreach (($t['fields'] ?? []) as $f) {
+        $v = $vals[$f['key']] ?? null;
+        if ($v === null || $v === '' || !is_scalar($v)) continue;
+        $out[] = [$f['label'], (string) $v];
+        if (count($out) >= 4) break;
+    }
+    return $out;
+}
+
+/** The columns of the full-text index on documents: with the type field values once sql/028 is applied. */
+function dms_ft_columns(): string
+{
+    return 'd.name, d.title, d.doc_number, d.doc_type, d.tags' . (dms_fields_text_indexed() ? ', d.fields_text' : '');
+}
+
+function dms_fields_text_indexed(): bool
+{
+    global $conn;
+    static $ok = null;
+    if ($ok === null) $ok = (bool) $conn->query("SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'dms_documents' AND index_name = 'ft_doc_meta' AND column_name = 'fields_text' LIMIT 1")->fetch_row();
+    return $ok;
+}
+
+function dms_fields_text_available(): bool
+{
+    global $conn;
+    static $ok = null;
+    if ($ok === null) $ok = (bool) $conn->query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'dms_documents' AND column_name = 'fields_text' LIMIT 1")->fetch_row();
+    return $ok;
+}
+
 /** True when the full-text index from dms_bulk.sql exists (checked once per request). */
 function dms_ft_available(): bool
 {
@@ -333,12 +396,23 @@ function dms_create_workspace(array $u, string $projectId, string $department, i
         $st = $conn->prepare('INSERT INTO dms_folders (id, workspace_id, parent_id, name, path, depth, created_by) VALUES (?,?,NULL,?,?,0,?)');
         $st->bind_param('ssssi', $rootId, $wsId, $department, $path, $u['id']);
         $st->execute();
-        foreach ($DMS_CFG['folder_template'] as $name) {
+        // the project's folder template (sql/028): folders, each with its checklist of document types
+        $tpl = dms_folder_template_of($projectId);
+        $types = function_exists('dms_doc_types') ? dms_doc_types() : [];
+        $reqOk = function_exists('dms_findability_table') && dms_findability_table('dms_folder_requirements');
+        foreach ($tpl as $name => $codes) {
             $fid = dms_uuid4();
             $fpath = $path . $fid . '/';
             $st = $conn->prepare('INSERT INTO dms_folders (id, workspace_id, parent_id, name, path, depth, created_by) VALUES (?,?,?,?,?,1,?)');
             $st->bind_param('sssssi', $fid, $wsId, $rootId, $name, $fpath, $u['id']);
             $st->execute();
+            if (!$reqOk) continue;
+            foreach ($codes as $c) {
+                if (!isset($types[$c])) continue;   // a type turned off or not set up yet: no checklist entry
+                $st = $conn->prepare('INSERT IGNORE INTO dms_folder_requirements (folder_id, type_code, created_by) VALUES (?,?,?)');
+                $st->bind_param('ssi', $fid, $c, $u['id']);
+                $st->execute();
+            }
         }
         $conn->commit();
     } catch (Throwable $e) {
@@ -346,6 +420,32 @@ function dms_create_workspace(array $u, string $projectId, string $department, i
         throw $e;
     }
     return $wsId;
+}
+
+/** The folders (name => checklist type codes) a new department of project $projectId starts with. */
+function dms_folder_template_of(string $projectId): array
+{
+    global $conn, $DMS_CFG;
+    $all = $DMS_CFG['folder_templates'] ?? [];
+    $key = 'standard';
+    $has = $conn->query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'dms_projects' AND column_name = 'folder_template' LIMIT 1")->fetch_row();
+    if ($has) {
+        $st = $conn->prepare('SELECT folder_template FROM dms_projects WHERE id = ?');
+        $st->bind_param('s', $projectId);
+        $st->execute();
+        $key = (string) ($st->get_result()->fetch_row()[0] ?? 'standard');
+    }
+    if (isset($all[$key]['folders'])) return $all[$key]['folders'];
+    return array_fill_keys($DMS_CFG['folder_template'], []);
+}
+
+/** The folder templates for the admin screen: key => label. */
+function dms_folder_template_labels(): array
+{
+    global $DMS_CFG;
+    $out = [];
+    foreach ($DMS_CFG['folder_templates'] ?? [] as $k => $t) $out[$k] = ['label' => $t['label'], 'folders' => array_keys($t['folders'])];
+    return $out;
 }
 
 /** Folder ids in the subtree (including itself). */

@@ -44,6 +44,9 @@ try {
     $st->execute();
     $todo = $st->get_result()->fetch_all(MYSQLI_ASSOC);
 
+    // progress rows need sql/027; a stopped run may have left some behind
+    $progressOn = (int) $conn->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'dms_ocr_progress'")->fetch_row()[0] === 1;
+    if ($progressOn) $conn->query('DELETE FROM dms_ocr_progress');
     $tmpDir = rtrim($DMS_CFG['storage_dir'], '/') . '/tmp';
     if (!is_dir($tmpDir)) mkdir($tmpDir, 0700, true);
     $done = 0; $empty = 0; $failed = 0;
@@ -56,7 +59,15 @@ try {
             chmod($tmp, 0600);
             dms_stream_file($row, static function (string $c) use ($fh) { fwrite($fh, $c); });
             fclose($fh);
-            [$text, $method] = dms_extract_text($tmp, (string) $row['ext'], DMS_INDEX_TEXT_MAX);
+            // progress for the file's details ("Reading scanned pages: 37 of 120"); removed when this file is done
+            $prog = $progressOn ? static function (int $done, int $total) use ($conn, $verId, $docId): void {
+                $st = $conn->prepare('INSERT INTO dms_ocr_progress (version_id, document_id, pages_done, pages_total) VALUES (?,?,?,?)
+                                      ON DUPLICATE KEY UPDATE pages_done = VALUES(pages_done), pages_total = VALUES(pages_total), updated_at = CURRENT_TIMESTAMP');
+                $st->bind_param('ssii', $verId, $docId, $done, $total);
+                $st->execute();
+            } : null;
+            if ($prog) $prog(0, 0);
+            [$text, $method] = dms_extract_text($tmp, (string) $row['ext'], DMS_INDEX_TEXT_MAX, $prog);
             if (mb_strlen($text) < 3) {
                 $st = $conn->prepare('INSERT IGNORE INTO dms_doc_text_skip (version_id, reason) VALUES (?, ?)');
                 $why = $method === 'none' ? 'file type has no text' : 'no text found';
@@ -84,6 +95,7 @@ try {
         } finally {
             if (isset($fh) && is_resource($fh)) fclose($fh);
             @unlink($tmp);
+            if ($progressOn) { $st = $conn->prepare('DELETE FROM dms_ocr_progress WHERE version_id = ?'); $st->bind_param('s', $verId); $st->execute(); }
         }
     }
     if (!$quiet || $failed) echo "Text index: $done indexed, $empty without text, $failed failed, $removed removed.\n";

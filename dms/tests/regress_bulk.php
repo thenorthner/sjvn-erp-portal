@@ -482,6 +482,8 @@ try {
         $tLong = $rc1 === 0 ? $upload('con', 'Long scan.pdf', (string) file_get_contents("$TMP/long.pdf"), 'internal') : null;
     }
     check($tIn && $tConf, 'T0 fixture: files uploaded');
+    $r = api('view', 'doc', ['id' => $tIn]);
+    check(($r['json']['document']['search_text']['state'] ?? '') === 'waiting', 'T0b before the reading, the details say the file waits to be read', $r);
     $r = cli('textindex.php', ['--workspace=' . $W]);
     check($r['code'] === 0 && q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tIn]) == 1, 'T1 the indexer stores the text of an Internal PDF', $r);
     check(q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tConf]) == 0, 'T2 a Confidential file is never put in plain text');
@@ -510,6 +512,28 @@ try {
     $r = cli('textindex.php', ['--workspace=' . $W]);
     check(q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tIn]) == 0, 'T10 and it is not indexed again', $r);
     check(!glob(rtrim(sys_get_temp_dir(), '/') . '/dms-ocr-*') && !glob("$TMP/storage/tmp/txt-*"), 'T11 no plain-text temporary files are left behind');
+    /* search-text status in the details panel (dms/lib/searchtext.php) */
+    $r = api('view', 'doc', ['id' => $tScan ?? $tIn]);
+    $stt = $r['json']['document']['search_text'] ?? [];
+    check(($stt['state'] ?? '') === 'ready' && (!$scanOk || $stt['ocr'] === true) && $stt['partial'] === false, 'T12 an indexed file shows as searchable (and read with OCR for a scan)', $r);
+    $r = api('view', 'text_status', ['id' => $tConf]);
+    check(($r['json']['search_text']['state'] ?? '') === 'not_indexed' && !isset($r['json']['search_text']['text']), 'T13 a Confidential file says it is never searched inside', $r);
+    check(q1('SELECT COUNT(*) FROM dms_ocr_progress') == 0, 'T14 the reading leaves no progress rows behind');
+    $tProg = $upload('con', 'Being read.pdf', $textpdf('Progress fixture'), 'internal');
+    $pv = q1('SELECT current_version_id FROM dms_documents WHERE id = ?', [$tProg]);
+    q('INSERT INTO dms_ocr_progress (version_id, document_id, pages_done, pages_total) VALUES (?,?,37,120)', [$pv, $tProg]);
+    $r = api('view', 'text_status', ['id' => $tProg]);
+    $stt = $r['json']['search_text'] ?? [];
+    check(($stt['state'] ?? '') === 'reading' && $stt['done'] === 37 && $stt['total'] === 120, 'T15 while it is read, the poll gives the pages read and the pages to read', $r);
+    q('UPDATE dms_ocr_progress SET updated_at = NOW() - INTERVAL 20 MINUTE WHERE version_id = ?', [$pv]);
+    $r = api('view', 'text_status', ['id' => $tProg]);
+    check(($r['json']['search_text']['state'] ?? '') === 'waiting', 'T16 progress from a run that stopped 20 minutes ago shows as waiting again', $r);
+    $r = api('hr', 'text_status', ['id' => $tProg]);
+    check($r['status'] === 404, 'T17 another department cannot ask about the file', $r);
+    $audits = q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'view' AND object_id = ?", [$tProg]);
+    check((int) $audits === 0, 'T18 polling the status writes nothing to the audit log');
+    $r = cli('textindex.php', ['--workspace=' . $W]);
+    check(q1('SELECT COUNT(*) FROM dms_ocr_progress') == 0 && ($tProg && q1('SELECT COUNT(*) FROM dms_doc_text WHERE document_id = ?', [$tProg]) == 1), 'T19 the next run clears the stale row and reads the file', $r);
 
     /* ── V. Restricted: watermarked view only ── */
     $tRes = $upload('con', 'Vigilance report.pdf', $textpdf('Vigilance findings page one'), 'restricted');
@@ -543,6 +567,137 @@ try {
     check(($r['json']['document']['view_pages'] ?? true) === false, 'V10 non-Restricted files do not use the page view', $r);
     check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE object_id = ? AND action IN ('view_restricted','view_page') AND result = 'success' AND user_id = ?", [$tRes, $USERS['view']]) === 2, 'V11 opening and each page are audited');
     check(!glob("$TMP/storage/tmp/view-*"), 'V12 no decrypted temporary file is left behind');
+
+    /* ── F. findability: type fields in search, filters, pages, saved searches, fields from text, checklist,
+          related files by reference, folder templates (sql/028, dms/lib/findability.php) ── */
+    $pdfPages = static function (array $pages): string {   // a typed PDF: each page a list of lines
+        $objs = ["<< /Type /Catalog /Pages 2 0 R >>", '', "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+        $kids = [];
+        foreach ($pages as $lines) {
+            $c = 'BT /F1 14 Tf 50 740 Td 18 TL';
+            foreach ($lines as $l) $c .= ' (' . addcslashes($l, '()\\') . ') Tj T*';
+            $c .= ' ET';
+            $n = count($objs) + 1;
+            $objs[] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents " . ($n + 1) . " 0 R >>";
+            $objs[] = "<< /Length " . strlen($c) . " >>\nstream\n$c\nendstream";
+            $kids[] = "$n 0 R";
+        }
+        $objs[1] = '<< /Type /Pages /Kids [' . implode(' ', $kids) . '] /Count ' . count($kids) . ' >>';
+        $out = "%PDF-1.4\n"; $off = [];
+        foreach ($objs as $i => $o) { $off[] = strlen($out); $out .= ($i + 1) . " 0 obj\n$o\nendobj\n"; }
+        $x = strlen($out);
+        $out .= "xref\n0 " . (count($objs) + 1) . "\n0000000000 65535 f \n";
+        foreach ($off as $o) $out .= sprintf("%010d 00000 n \n", $o);
+        return $out . "trailer\n<< /Size " . (count($objs) + 1) . " /Root 1 0 R >>\nstartxref\n$x\n%%EOF\n";
+    };
+    $sup = 'Vendrix' . strtolower($RUN);
+    $po = 'PO-' . substr(preg_replace('/\D/', '', md5($RUN)) . '4500123', 0, 7);
+    $fMdcc = $upload('con', 'MDCC stator bars.pdf', $pdfPages([
+        ['SJVN LIMITED', 'MATERIAL DISPATCH CLEARANCE CERTIFICATE'],
+        ['MDCC No: SJVN/DLS/MDCC/0457', "Supplier: M/s $sup Heavy Works, Haridwar", "P.O. No. $po dated 12.03.2025",
+         'Material: Generator stator bars', 'Date of Issue: 18 March 2026'],
+    ]), 'internal');
+    $fAcpt = $upload('con', 'Acceptance letter.pdf', $pdfPages([['Letter No. SJVN/DLS/ACC/112', 'Subject: acceptance of supply']]), 'internal');
+    $fConf = $upload('con', 'MDCC confidential.pdf', $pdfPages([['MDCC No: SJVN/DLS/MDCC/0999', "Supplier: $sup"]]), 'confidential');
+    check($fMdcc && $fAcpt && $fConf, 'F0 fixture: an MDCC (two pages), an acceptance letter and a Confidential MDCC');
+    q("UPDATE dms_documents SET doc_type = 'Material dispatch clearance (MDCC)', doc_date = '2019-05-04', type_fields = ? WHERE id = ?",
+      [json_encode(['mdcc_no' => 'SJVN/DLS/MDCC/0457', 'supplier' => "$sup Heavy Works, Haridwar", 'po_ref' => $po, 'material' => 'Stator bars']), $fMdcc]);
+    q("UPDATE dms_documents SET doc_type = 'Acceptance letter', doc_date = '2021-01-10', type_fields = ? WHERE id = ?",
+      [json_encode(['letter_no' => 'SJVN/DLS/ACC/112', 'issued_to' => 'Larsen', 'contract_ref' => $po]), $fAcpt]);
+    cli('textindex.php', ['--workspace=' . $W]);
+
+    $r = api('view', 'search', ['q' => $sup]);
+    $hit = array_values(array_filter($r['json']['results'] ?? [], static fn($x) => $x['id'] === $fMdcc))[0] ?? null;
+    check($hit && in_array(['Supplier', "$sup Heavy Works, Haridwar"], $hit['fields'] ?? [], true), 'F1 a supplier typed in the MDCC fields is found by search, and the result shows the fields', $r);
+    $r = api('view', 'search', ['type' => 'MDCC', 'field' => 'supplier', 'value' => substr($sup, 0, 6)]);
+    $ids = array_column($r['json']['results'] ?? [], 'id');
+    check(in_array($fMdcc, $ids, true) && !in_array($fAcpt, $ids, true), 'F2 type MDCC + "Supplier contains" finds it', $r);
+    $r = api('view', 'search', ['type' => 'MDCC', 'field' => 'supplier', 'value' => 'Nobodyhere']);
+    check(!in_array($fMdcc, array_column($r['json']['results'] ?? [], 'id'), true), 'F3 a supplier that does not match finds nothing', $r);
+    $r = api('view', 'search', ['type' => 'MDCC', 'field' => 'password', 'value' => 'x\' OR 1=1']);
+    check($r['status'] === 200 && in_array($fMdcc, array_column($r['json']['results'] ?? [], 'id'), true), 'F4 a field the type does not have is ignored (no error, type filter still applies)', $r);
+    $r1 = api('view', 'search', ['q' => $sup, 'year' => '2019']);
+    $r2 = api('view', 'search', ['q' => $sup, 'year' => '2020']);
+    check(in_array($fMdcc, array_column($r1['json']['results'] ?? [], 'id'), true) && !in_array($fMdcc, array_column($r2['json']['results'] ?? [], 'id'), true),
+          'F5 the year filter uses the document date', [$r1, $r2]);
+    $r = api('hr', 'search', ['q' => $sup]);
+    check(!in_array($fMdcc, array_column($r['json']['results'] ?? [], 'id'), true), 'F6 another department does not find it', $r);
+    $r = api('view', 'search', ['q' => 'stator bars']);
+    $hit = array_values(array_filter($r['json']['results'] ?? [], static fn($x) => $x['id'] === $fMdcc))[0] ?? null;
+    $r2 = api('view', 'search', ['q' => 'Generator stator']);
+    $hit2 = array_values(array_filter($r2['json']['results'] ?? [], static fn($x) => $x['id'] === $fMdcc))[0] ?? null;
+    check(($hit2['page'] ?? null) === 2, 'F7 words inside the file give the page they are on (page 2)', $r2);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'search' AND user_id = ? AND detail LIKE '%year=2019%'", [$USERS['view']]) === 1, 'F8 the year filter is recorded with the search');
+
+    // saved searches
+    $r = post('view', 'saved_search_add', ['name' => 'Vendor MDCCs', 'q' => '', 'type' => 'MDCC', 'field' => 'supplier', 'value' => $sup]);
+    check($r['status'] === 200 && count($r['json']['searches'] ?? []) === 1 && ($r['json']['searches'][0]['params']['field'] ?? '') === 'supplier', 'F9 a search is saved with its filters', $r);
+    $r = post('view', 'saved_search_add', ['name' => 'Vendor MDCCs', 'type' => 'MDCC', 'year' => '2019']);
+    check($r['status'] === 200 && count($r['json']['searches']) === 1 && ($r['json']['searches'][0]['params']['year'] ?? '') === '2019', 'F10 saving under the same name replaces it', $r);
+    $r = post('view', 'saved_search_add', ['name' => 'Empty']);
+    check($r['status'] === 422, 'F11 a search with nothing in it is not saved', $r);
+    $sid = $r['json']['searches'][0]['id'] ?? (int) q1('SELECT id FROM dms_saved_searches WHERE user_id = ?', [$USERS['view']]);
+    $r = api('hr', 'saved_searches');
+    check(($r['json']['searches'] ?? null) === [], 'F12 others do not see it', $r);
+    $r = post('hr', 'saved_search_remove', ['id' => $sid]);
+    check($r['status'] === 404 && q1('SELECT COUNT(*) FROM dms_saved_searches WHERE id = ?', [$sid]) == 1, 'F13 others cannot remove it', $r);
+    $r = post('view', 'saved_search_remove', ['id' => $sid]);
+    check($r['status'] === 200 && q1('SELECT COUNT(*) FROM dms_saved_searches WHERE id = ?', [$sid]) == 0, 'F14 the owner removes it', $r);
+
+    // fields from the file's text
+    $r = api('con', 'type_suggest', ['id' => $fMdcc, 'type' => 'MDCC']);
+    $sg = $r['json']['fields'] ?? [];
+    check(($sg['mdcc_no'] ?? '') === 'SJVN/DLS/MDCC/0457' && ($sg['po_ref'] ?? '') === $po && ($sg['issued_on'] ?? '') === '2026-03-18'
+          && str_starts_with($sg['supplier'] ?? '', "$sup Heavy Works"), 'F15 the MDCC number, supplier, PO and date are read from the text', $r);
+    $r = api('con', 'type_suggest', ['id' => $fConf, 'type' => 'MDCC']);
+    check($r['status'] === 200 && ($r['json']['fields'] ?? null) == [], 'F16 a Confidential file gives no suggestions (its text is never read)', $r);
+    $r = api('view', 'type_suggest', ['id' => $fMdcc, 'type' => 'MDCC']);
+    check($r['status'] === 404, 'F17 a Viewer (no right to edit details) cannot ask', $r);
+    $r = api('con', 'type_suggest', ['id' => $fMdcc, 'type' => 'NOPE']);
+    check($r['status'] === 422, 'F18 an unknown type is refused', $r);
+
+    // related files by a shared reference
+    $r = api('view', 'link_suggest', ['id' => $fMdcc]);
+    $sgs = $r['json']['suggestions'] ?? [];
+    check(count($sgs) === 1 && $sgs[0]['doc']['id'] === $fAcpt && str_contains($sgs[0]['because'], $po) && ($r['json']['can_add'] ?? true) === false,
+          'F19 the acceptance letter with the same PO is suggested (a Viewer may not link it)', $r);
+    $r = api('hr', 'link_suggest', ['id' => $fAcpt]);
+    check($r['status'] === 404, 'F20 another department cannot ask', $r);
+    $r = post('con', 'link_add', ['id' => $fMdcc, 'target_id' => $fAcpt, 'kind' => 'related']);
+    $r = api('con', 'link_suggest', ['id' => $fMdcc]);
+    check(($r['json']['suggestions'] ?? null) === [], 'F21 once linked it is no longer suggested', $r);
+
+    // the folder checklist
+    $r = post('con', 'checklist_set', ['folder_id' => $ROOTF, 'types' => ['MDCC', 'ACPT']]);
+    check($r['status'] === 404 || $r['status'] === 403, 'F22 only the Dept Admin sets a checklist', $r);
+    $r = post('da', 'checklist_set', ['folder_id' => $ROOTF, 'types' => ['MDCC', 'ACPT', 'BG', 'BOGUS']]);
+    $items = array_column($r['json']['items'] ?? [], 'count', 'code');
+    check($r['status'] === 200 && count($items) === 3 && ($items['MDCC'] ?? -1) === 1 && ($items['ACPT'] ?? -1) === 1 && ($items['BG'] ?? -1) === 0,
+          'F23 the Dept Admin sets MDCC, acceptance letter and bank guarantee: two present, BG missing, unknown types dropped', $r);
+    $r = api('view', 'checklist', ['folder_id' => $ROOTF]);
+    check(count($r['json']['items'] ?? []) === 3 && ($r['json']['can_edit'] ?? true) === false, 'F24 a Viewer sees the checklist but cannot change it', $r);
+    $r = api('da', 'checklist_gaps', ['workspace_id' => $W]);
+    $g = array_values(array_filter($r['json']['folders'] ?? [], static fn($x) => $x['folder_id'] === $ROOTF))[0] ?? null;
+    check($g && $g['missing'] === ['Bank guarantee'], 'F25 the list of folders with gaps names what is missing', $r);
+    $r = api('view', 'checklist_gaps', ['workspace_id' => $W]);
+    check($r['status'] === 404, 'F26 only the Dept Admin gets the list of gaps', $r);
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE action = 'checklist_set' AND object_id = ? AND result = 'success'", [$ROOTF]) === 1, 'F27 setting a checklist is audited');
+    $r = post('da', 'checklist_set', ['folder_id' => $ROOTF, 'types' => []]);
+    check(($r['json']['items'] ?? null) === [], 'F28 the checklist can be cleared', $r);
+
+    // folder templates
+    $r = admin('sa', 'create_project', ['code' => "HYD-$RUN", 'name' => "Hydro $RUN", 'quota_gb' => '0.1', 'folder_template' => 'hydro']);
+    $HP = $r['json']['id'] ?? '';
+    check($r['status'] === 200 && q1('SELECT folder_template FROM dms_projects WHERE id = ?', [$HP]) === 'hydro', 'F29 a project is created with the hydro template', $r);
+    $r = admin('sa', 'create_workspace', ['project_id' => $HP, 'department' => 'Electrical', 'quota_gb' => '0.05']);
+    $HW = $r['json']['id'] ?? '';
+    $names = array_column(q('SELECT name FROM dms_folders WHERE workspace_id = ? AND depth = 1', [$HW])->fetch_all(), 0);
+    $req = q1("SELECT r.type_code FROM dms_folder_requirements r JOIN dms_folders f ON f.id = r.folder_id WHERE f.workspace_id = ? AND f.name = 'MDCC'", [$HW]);
+    check(in_array('MDCC', $names, true) && in_array('Acceptance letters', $names, true) && $req === 'MDCC', 'F30 its new department gets the plant folders, each with its checklist', ['names' => $names, 'req' => $req]);
+    $r = admin('sa', 'create_project', ['code' => "STD-$RUN", 'name' => "Std $RUN", 'quota_gb' => '0.1', 'folder_template' => 'castle']);
+    check($r['status'] === 200 && q1('SELECT folder_template FROM dms_projects WHERE id = ?', [$r['json']['id'] ?? '']) === 'standard', 'F31 an unknown template leaves the standard one', $r);
+    $r = admin('sa', 'update_project', ['id' => $HP, 'folder_template' => 'solar']);
+    check($r['status'] === 200 && q1('SELECT folder_template FROM dms_projects WHERE id = ?', [$HP]) === 'solar', 'F32 the template can be changed for departments added later', $r);
 
     /* ── X. audit archive ── */
     $arc = "$TMP/audit.jsonl.gz";

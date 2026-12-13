@@ -128,6 +128,7 @@ include __DIR__ . '/partials/head.php';
             </div>
             <div class="dms-folder-actions" id="dms-folder-actions"></div>
           </div>
+          <div class="dms-checklist" id="dms-checklist" hidden></div>
           <div class="dms-bulkbar" id="dms-bulkbar" role="region" aria-labelledby="dms-bulk-count" hidden>
             <p class="dms-bulkbar__count" id="dms-bulk-count" aria-live="polite"></p>
             <div class="dms-bulkbar__acts">
@@ -172,7 +173,7 @@ include __DIR__ . '/partials/head.php';
           <h2 id="dms-search-h">Search documents</h2>
           <form class="dms-search" id="dms-search-form" role="search">
             <div class="field">
-              <label for="dms-q">Name, title, document number, type or tag</label>
+              <label for="dms-q">Name, number, supplier, reference or words inside</label>
               <input id="dms-q" type="search" maxlength="100" autocomplete="off">
             </div>
             <div class="field">
@@ -189,6 +190,18 @@ include __DIR__ . '/partials/head.php';
               </select>
             </div>
             <div class="field">
+              <label for="dms-q-year">Year</label>
+              <select id="dms-q-year"><option value="">Any year</option></select>
+            </div>
+            <div class="field" id="dms-q-fieldwrap" hidden>
+              <label for="dms-q-field">Field</label>
+              <select id="dms-q-field"></select>
+            </div>
+            <div class="field" id="dms-q-valuewrap" hidden>
+              <label for="dms-q-value">Contains</label>
+              <input id="dms-q-value" type="text" maxlength="100" autocomplete="off">
+            </div>
+            <div class="field">
               <label for="dms-q-scope">Look in</label>
               <select id="dms-q-scope">
                 <option value="all">All my workspaces</option>
@@ -197,7 +210,8 @@ include __DIR__ . '/partials/head.php';
             </div>
             <button class="btn btn--primary" type="submit"><?= icon('search') ?><span>Search</span></button>
           </form>
-          <p class="form__note">Type at least two characters, or choose a type or an expiry filter on its own. You see only documents you are allowed to open.</p>
+          <p class="form__note">Type at least two characters, or choose a filter on its own. You see only documents you are allowed to open.</p>
+          <div id="dms-saved" class="dms-saved" aria-label="Saved searches"></div>
           <div id="dms-search-results"></div>
         </section>
       </div>
@@ -410,6 +424,8 @@ include __DIR__ . '/partials/head.php';
   <span data-ic="folder"><?= icon('folder') ?></span>
   <span data-ic="shield-alert"><?= icon('shield-alert') ?></span>
   <span data-ic="star"><?= icon('star') ?></span>
+  <span data-ic="search"><?= icon('search') ?></span>
+  <span data-ic="camera"><?= icon('camera') ?></span>
   <span data-ic="file"><?= icon('file-text') ?></span>
   <span data-ic="sheet"><?= icon('file-spreadsheet') ?></span>
   <span data-ic="image"><?= icon('image-off') ?></span>
@@ -457,6 +473,29 @@ include __DIR__ . '/partials/head.php';
       </div>
       <p class="form__note" id="dms-files-hint">Allowed: <?= dms_h(implode(', ', array_map('strtoupper', $allowedExt))) ?>. Up to <?= dms_h(dms_bytes($maxUpload)) ?> each. Every file is scanned for viruses.</p>
     </div>
+    <?php if (in_array('pdf', $allowedExt, true)): ?>
+    <details class="dms-cam" id="dms-cam">
+      <summary><?= icon('camera') ?><span>Scan paper with the phone camera</span></summary>
+      <p class="form__note" id="dms-cam-hint">Take a photo of each page, in order. They become one PDF, and its words become searchable a few minutes after upload.</p>
+      <div class="field">
+        <label for="dms-cam-input">Take or choose page photos</label>
+        <input id="dms-cam-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple aria-describedby="dms-cam-hint">
+      </div>
+      <ol class="dms-cam__pages" id="dms-cam-pages" aria-label="Scanned pages"></ol>
+      <div class="dms-check dms-cam__clean">
+        <input type="checkbox" id="dms-cam-clean" checked>
+        <label for="dms-cam-clean">Make it look like a scan (black and white, sharper text)</label>
+      </div>
+      <div class="field">
+        <label for="dms-cam-name">File name</label>
+        <input id="dms-cam-name" maxlength="120" autocomplete="off">
+      </div>
+      <div class="btn-row">
+        <button class="btn btn--primary btn--sm" type="button" id="dms-cam-make" disabled>Make PDF and add it to the list</button>
+      </div>
+      <p class="form__note" id="dms-cam-status" role="status"></p>
+    </details>
+    <?php endif; ?>
     <div class="field">
       <label for="dms-up-class">Classification <abbr class="req" title="required">*</abbr></label>
       <select id="dms-up-class" required aria-describedby="dms-up-class-hint">
