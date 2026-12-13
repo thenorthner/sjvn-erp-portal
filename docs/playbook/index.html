@@ -1,0 +1,2265 @@
+<meta charset="utf-8">
+<title>SJVN ERP Playbook</title>
+<meta name="claude:search" content="An interactive playbook for the SJVN ERP portal and its document management system. A line map of ten missions opens into swim lanes showing who signs in, which button to press and what changes, with a powers matrix, status lifecycles, an access checker and a quiz. Dark navy signage style, like a transit map.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Interactive guide to the SJVN ERP portal and its Document Management System: every mission, role, hand-off, status and rule.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Instrument+Serif:ital@0;1&family=Overpass+Mono:wght@500;700&family=Overpass:wght@600;800;900&display=swap">
+<style>
+/* Layout: a wayfinding app. A line map of the cycle up top; each station opens a
+   mission drawn as a sequence of role lanes; the rest (players, powers, lifecycles,
+   log-in relay, money, side quests, quiz) are tabs on the same signage bar. */
+:root{
+  --bg:#F2F5FA; --surface:#FFFFFF; --surface-2:#E8EDF6; --ink:#121D35; --muted:#52607C; --line:#D2D9E8;
+  --brand:#162F6A; --map-loop:#162F6A; --map-setup:#97A5C4;
+  --head-bg:#162F6A; --head-ink:#FFFFFF; --head-muted:#C5D0E8; --signal:#FFC845; --on-signal:#1B1300;
+  --good:#0F7F4E; --bad:#BF3328; --wait:#946000; --focus:#1F6FEB; --on-role:#FFFFFF; --scrim:rgb(9 14 28 / .5);
+  --c-maker:#1F62D6; --c-checker:#946A00; --c-hod:#7A3CC6; --c-fin:#0D8357; --c-mgmt:#B2335E; --c-admin:#4A5872;
+  --c-seller:#C64A14; --c-buyer:#0A7F97; --c-sys:#69738C;
+  --font-display:"Overpass","Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-serif:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --font-body:"Atkinson Hyperlegible","Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-mono:"Overpass Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --shadow:0 1px 2px rgb(18 29 53 / .06),0 6px 20px rgb(18 29 53 / .07);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0B1120; --surface:#131B2E; --surface-2:#1B2541; --ink:#E5EBF7; --muted:#9DA9C4; --line:#29344F;
+    --brand:#8FB0FF; --map-loop:#8FB0FF; --map-setup:#56648A;
+    --head-bg:#0E1630; --head-ink:#EEF2FB; --head-muted:#9AA7C6; --signal:#FFC845; --on-signal:#1B1300;
+    --good:#43CD8F; --bad:#FF8073; --wait:#F2BC4C; --focus:#86B4FF; --on-role:#0B1120; --scrim:rgb(0 0 0 / .62);
+    --c-maker:#6AA2FF; --c-checker:#F1C24A; --c-hod:#B892F7; --c-fin:#45D196; --c-mgmt:#F383A6; --c-admin:#A8B4CE;
+    --c-seller:#FF8C55; --c-buyer:#45CBE4; --c-sys:#A9B2C6;
+    --shadow:0 1px 2px rgb(0 0 0 / .45),0 8px 24px rgb(0 0 0 / .35);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0B1120; --surface:#131B2E; --surface-2:#1B2541; --ink:#E5EBF7; --muted:#9DA9C4; --line:#29344F;
+  --brand:#8FB0FF; --map-loop:#8FB0FF; --map-setup:#56648A;
+  --head-bg:#0E1630; --head-ink:#EEF2FB; --head-muted:#9AA7C6; --signal:#FFC845; --on-signal:#1B1300;
+  --good:#43CD8F; --bad:#FF8073; --wait:#F2BC4C; --focus:#86B4FF; --on-role:#0B1120; --scrim:rgb(0 0 0 / .62);
+  --c-maker:#6AA2FF; --c-checker:#F1C24A; --c-hod:#B892F7; --c-fin:#45D196; --c-mgmt:#F383A6; --c-admin:#A8B4CE;
+  --c-seller:#FF8C55; --c-buyer:#45CBE4; --c-sys:#A9B2C6;
+  --shadow:0 1px 2px rgb(0 0 0 / .45),0 8px 24px rgb(0 0 0 / .35);
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--font-body);-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+.vh{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+h1,h2,h3,h4{font-family:var(--font-display);text-wrap:balance;margin:0;line-height:1.15}
+/* Large titles in Instrument Serif, as on the portal's pages (calm.css). It has
+   one weight, so they stay at 400 and get their presence from size; headings
+   under ~20px, buttons, chips and figures stay in Overpass. */
+h1,h2,.sw-box h3,.qq{font-family:var(--font-serif);font-weight:400;letter-spacing:0;font-synthesis:none}
+h1{font-size:clamp(32px,4.6vw,48px);line-height:1.08}
+h2{font-size:28px;line-height:1.12}
+h3{font-size:18px;font-weight:800}
+p{margin:0}
+.eyebrow{font:700 12.5px/1.2 var(--font-mono);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.lede{font-size:17px;color:var(--muted);max-width:70ch;margin-top:12px}
+.ic{width:16px;height:16px;flex:none;vertical-align:-3px}
+.lnk{border:0;background:none;padding:0;color:var(--brand);font:800 15px var(--font-display);cursor:pointer}
+.lnk:hover{text-decoration:underline}
+
+/* top signage bar */
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--head-bg);z-index:31}
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:30;background:var(--head-bg);color:var(--head-ink);box-shadow:0 1px 0 rgb(0 0 0 / .2)}
+.top-in{max-width:1240px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:10px 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
+.brand{display:flex;align-items:center;gap:11px;color:inherit;margin-right:auto;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+.brand svg{width:36px;height:36px;flex:none}
+.brand b{display:block;font:900 20px/1 var(--font-display);letter-spacing:.01em}
+.brand small{display:block;font-size:13px;color:var(--head-muted);margin-top:4px}
+.xp{display:flex;align-items:center;gap:10px;font:700 13px/1 var(--font-mono);color:var(--head-muted);background:none;border:0;padding:4px 0;cursor:pointer}
+.xp b{color:var(--head-ink);font-family:var(--font-display);font-weight:800;font-size:14px}
+.xp-bar{width:110px;height:8px;border-radius:99px;background:rgb(255 255 255 / .16);overflow:hidden}
+.xp-bar i{display:block;height:100%;background:var(--signal);width:0;transition:width .5s}
+.theme-btn{border:1px solid rgb(255 255 255 / .28);background:transparent;color:var(--head-ink);border-radius:9px;width:38px;height:38px;display:grid;place-items:center;cursor:pointer}
+.theme-btn .ic{width:18px;height:18px}
+.tabs{flex:0 0 calc(100% + 20px);display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;margin:2px -10px 0}
+.tabs::-webkit-scrollbar{display:none}
+.tab{border:0;background:none;color:var(--head-muted);font:800 15px/1 var(--font-display);padding:12px 10px;border-bottom:3px solid transparent;white-space:nowrap;cursor:pointer}
+.tab:hover{color:var(--head-ink)}
+.tab[aria-current="page"]{color:var(--head-ink);border-bottom-color:var(--signal)}
+
+main{max-width:1240px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:30px 150px;outline:none}
+.blk{margin-top:44px}
+.blk-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px 16px;flex-wrap:wrap;margin-bottom:14px}
+.blk-h p{color:var(--muted);font-size:15px}
+
+/* role badges, status pills, button chips */
+.rb{--c:var(--c-sys);display:inline-grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;background:var(--c);color:var(--on-role);font:900 12px/1 var(--font-display);letter-spacing:.02em;box-shadow:0 0 0 2px var(--surface);padding-top:.12em}
+.rb .ic{width:60%;height:60%;margin-top:-.12em}
+.rb.xs{width:20px;height:20px;font-size:9px}
+.rb.sm{width:24px;height:24px;font-size:10.5px}
+.rb.md{width:36px;height:36px;font-size:14px}
+.rb.lg{width:44px;height:44px;font-size:16px}
+.rb.xl{width:64px;height:64px;font-size:22px}
+.st{display:inline-flex;align-items:center;font:700 12.5px/1.15 var(--font-mono);letter-spacing:.02em;padding:5px 8px 4px;border-radius:6px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);overflow-wrap:anywhere}
+.st.good{border-color:var(--good);color:var(--good)}
+.st.bad{border-color:var(--bad);color:var(--bad)}
+.st.wait{border-color:var(--wait);color:var(--wait)}
+.st.start{border-style:dashed;color:var(--muted)}
+.st.big{font-size:14px;padding:8px 11px 7px}
+.ui{display:inline-block;max-width:100%;font:700 14px/1.3 var(--font-display);padding:3px 8px 2px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);box-shadow:0 2px 0 var(--line);color:var(--ink);overflow-wrap:break-word;text-align:left}
+.arw{color:var(--muted);font-weight:800}
+.tag{font:700 11.5px/1 var(--font-mono);text-transform:uppercase;letter-spacing:.05em;padding:4px 6px 3px;border-radius:5px;background:var(--surface-2);color:var(--muted)}
+.btn{border:1.5px solid var(--line);background:var(--surface);border-radius:10px;padding:11px 16px 10px;font:800 15px/1 var(--font-display);cursor:pointer;display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.btn:hover{border-color:var(--ink)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:var(--bg)}
+.btn.ok{border-color:var(--good);color:var(--good)}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:8px 13px 7px;font:800 14px/1 var(--font-display);cursor:pointer;color:var(--ink);display:inline-flex;align-items:center;gap:6px}
+.chip:hover{border-color:var(--ink)}
+.chip[aria-pressed="true"],.chip[aria-current="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.done::after{content:"✓";color:var(--good);font-weight:900}
+.chip[aria-current="true"].done::after{color:var(--signal)}
+
+/* map view */
+.intro{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 48px;align-items:end;margin-bottom:24px}
+.stats{display:grid;grid-template-columns:repeat(4,auto);gap:6px 28px}
+.stat b{display:block;font:900 36px/1 var(--font-display);font-variant-numeric:tabular-nums}
+.stat span{font:700 12px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.me{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-top:22px;padding:12px 14px 12px 18px;border-radius:14px;background:var(--surface);border:1px solid var(--line);max-width:720px}
+.me small{display:block;font:700 11.5px var(--font-mono);text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.me b{font:800 17px var(--font-display)}
+.me-bar{flex:1 1 120px;height:10px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.me-bar i{display:block;height:100%;background:var(--brand)}
+.me-n{font-size:14.5px;color:var(--muted)}
+.me-n b{font-size:15px;color:var(--ink)}
+.mapbox{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px 18px 10px;box-shadow:var(--shadow)}
+.map-top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 20px;align-items:center;margin-bottom:4px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14.5px;color:var(--muted)}
+.lgd{display:inline-flex;align-items:center;gap:8px}
+.lgd i{display:inline-block;width:30px;height:8px;border-radius:4px;background:var(--map-loop)}
+.lgd i.s{background:var(--map-setup)}
+.lgd i.d{width:16px;height:16px;border-radius:50%;background:var(--good)}
+.map-svg svg{display:block;width:100%;height:auto}
+.ln-setup{fill:none;stroke:var(--map-setup);stroke-width:10;stroke-linejoin:round}
+.ln-loop{fill:none;stroke:var(--map-loop);stroke-width:12;stroke-linejoin:round}
+.ln-term{stroke:var(--map-setup);stroke-width:8;stroke-linecap:round}
+.chev{fill:none;stroke:var(--surface);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.stn{cursor:pointer;outline:none}
+.stn-c{fill:var(--surface);stroke:var(--ink);stroke-width:5}
+.stn-x{fill:var(--surface);stroke:var(--map-loop);stroke-width:4}
+.stn-n{font:900 18px var(--font-display);fill:var(--ink)}
+.stn-name{font:800 17px var(--font-display);fill:var(--ink)}
+.stn-meta{font:700 12px var(--font-mono);fill:var(--muted)}
+.stn:hover .stn-c,.stn:focus-visible .stn-c{stroke:var(--focus);stroke-width:7}
+.stn:hover .stn-name,.stn:focus-visible .stn-name{fill:var(--focus)}
+.stn.done .stn-c{fill:var(--good);stroke:var(--good)}
+.stn.done .stn-n{fill:var(--surface)}
+.m-note{font:700 12px var(--font-mono);letter-spacing:.14em;fill:var(--muted)}
+.m-water{font:800 15px var(--font-mono);letter-spacing:.42em;fill:var(--muted)}
+.bdg circle{fill:var(--c)}
+.bdg text{font:900 10px var(--font-display);fill:var(--on-role)}
+.ll{display:none}
+.ll-h{font:700 12.5px var(--font-mono);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:16px 0 4px}
+.ll-i{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr);gap:6px 12px;align-items:center;padding:10px 0;text-decoration:none;color:inherit}
+.ll-i::before{content:"";position:absolute;left:19px;top:0;bottom:0;width:6px;background:var(--map-loop)}
+.ll-i.setup::before{background:var(--map-setup)}
+.ll-n{position:relative;width:44px;height:44px;border-radius:50%;border:5px solid var(--ink);background:var(--surface);display:grid;place-items:center;font:900 17px var(--font-display);padding-top:.1em}
+.ll-i.done .ll-n{background:var(--good);border-color:var(--good);color:var(--surface)}
+.ll-t b{display:block;font:800 17px/1.2 var(--font-display)}
+.ll-t small{font:700 12.5px var(--font-mono);color:var(--muted)}
+.ll-b{grid-column:2;display:flex;gap:4px;flex-wrap:wrap}
+.roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:12px}
+.rcard{--c:var(--c-sys);display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);text-align:left;cursor:pointer}
+.rcard:hover{border-color:var(--c)}
+.rcard b{font:800 16px/1.2 var(--font-display);display:block}
+.rcard small{color:var(--muted);font-size:14px;display:block}
+.rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(225px,100%),1fr));gap:12px}
+.rule{padding:15px 16px;border-radius:12px;background:var(--surface-2);display:grid;gap:8px;align-content:start}
+.rule .rw{display:flex;gap:4px;align-items:center;min-height:28px;color:var(--muted)}
+.rule .rw .ic{width:22px;height:22px}
+.rule b{font:800 16.5px/1.25 var(--font-display)}
+.rule p{font-size:15px;color:var(--muted)}
+
+/* mission view */
+.mnav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:22px}
+.mnav .sp{flex:1}
+.mhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,380px);gap:20px 44px;align-items:start}
+.mmeta{display:grid;gap:12px;margin:0;padding:16px 18px;border-radius:14px;background:var(--surface-2)}
+.mmeta dt{font:700 12px var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.mmeta dd{margin:3px 0 0;font-weight:700;font-size:15.5px}
+.mstats{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;margin-top:18px}
+.mstat{font:700 13px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.mstat b{font:900 22px/1 var(--font-display);color:var(--ink);margin-right:4px;letter-spacing:0}
+.mplayers{display:flex;gap:4px;align-items:center}
+.mact{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.lanes-wrap{margin-top:24px;overflow-x:auto;border-radius:18px;background:var(--surface);border:1px solid var(--line)}
+.lane-key{display:none;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0;padding:14px 16px 0;font-size:14.5px;color:var(--muted)}
+.lane-key > span{display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:700}
+.lanes{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));padding:16px 4px 20px;position:relative}
+.lhead{grid-column:var(--col);grid-row:1;display:flex;flex-direction:column;align-items:center;gap:7px;padding:2px 6px 16px;position:relative;z-index:1}
+.lhead b{font:800 15px/1.1 var(--font-display);text-align:center}
+.lhead small{font:700 11.5px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;text-align:center}
+.rail{grid-column:var(--col);grid-row:2 / var(--end);justify-self:center;width:4px;border-radius:4px;background:var(--c);opacity:.34}
+.cell{grid-column:var(--col);grid-row:var(--row);padding:5px 8px;position:relative;z-index:1;min-width:0;container-type:inline-size}
+.hand{grid-column:var(--a) / var(--b);grid-row:var(--row);position:relative;height:44px;z-index:2}
+.hand .ln{position:absolute;top:50%;left:calc(50% / var(--k));right:calc(50% / var(--k));border-top:2px dashed var(--muted)}
+.hand .ln::after{content:"";position:absolute;top:-6px;border:5px solid transparent}
+.hand.fwd .ln::after{right:-4px;border-left:9px solid var(--muted)}
+.hand.back .ln::after{left:-4px;border-right:9px solid var(--muted)}
+.hand .pill{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1.5px solid var(--ink);border-radius:999px;padding:4px 11px 3px 5px;font:800 13.5px/1.2 var(--font-display);white-space:nowrap}
+.hand .pill.auto{border-style:dashed;padding-left:10px}
+/* Stack mode, when side-by-side lanes would be too narrow: one column, each card
+   staggered to its lane's place, so a hand-off still reads as a move across. */
+.lanes-wrap.stack .lane-key{display:flex}
+.lanes-wrap.stack .lanes{--W:min(100%, 440px);grid-template-columns:minmax(0,1fr);padding:12px 8px 18px}
+.lanes-wrap.stack .lhead{display:none}
+.lanes-wrap.stack .rail{grid-column:1;justify-self:start;margin-left:calc((100% - var(--W)) * var(--i) / var(--nn) + var(--W) / 2 - 2px)}
+.lanes-wrap.stack .cell{grid-column:1;padding-left:calc((100% - var(--W)) * var(--i) / var(--nn) + 6px);padding-right:calc((100% - var(--W)) * (var(--nn) - var(--i)) / var(--nn) + 6px)}
+.lanes-wrap.stack .hand{--pl:calc((100% - var(--W)) * var(--l0) / var(--nn) + var(--W) / 2);--pr:calc((100% - var(--W)) * (var(--nn) - var(--h0)) / var(--nn) + var(--W) / 2);grid-column:1;height:auto;min-height:44px;display:flex;align-items:center;justify-content:center;padding:6px var(--pr) 6px var(--pl)}
+.lanes-wrap.stack .hand .ln{left:var(--pl);right:var(--pr)}
+.lanes-wrap.stack .hand .pill{position:relative;left:auto;top:auto;transform:none;flex:none}
+.lanes-wrap.stack .sc-who{display:inline}
+.step{--c:var(--c-sys);display:flex;flex-direction:column;gap:8px;width:100%;text-align:left;background:var(--surface);border:1.5px solid var(--line);border-radius:12px;padding:10px 11px;cursor:pointer;box-shadow:var(--shadow);transition:transform .15s,border-color .15s,opacity .2s,box-shadow .15s}
+.step:hover{border-color:var(--c);transform:translateY(-1px)}
+.step.opt{border-style:dashed}
+.sc-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.sc-no{font:700 12.5px var(--font-mono);color:var(--muted)}
+.sc-t{font:800 16px/1.25 var(--font-display)}
+.sc-press{display:flex;flex-wrap:wrap;align-items:center;gap:6px 0}
+.sep{color:var(--muted);font-weight:800;margin:0 4px}
+.sc-res{display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:14px;color:var(--muted)}
+.sc-block{display:flex;gap:6px;align-items:flex-start;font-size:14px;line-height:1.35;color:var(--bad)}
+.sc-block .ic{margin-top:1px}
+.sc-who{display:none;font:800 14px var(--font-display);color:var(--c)}
+.sc-lock{display:inline-grid;color:var(--bad)}
+.sc-go{margin-left:auto;font:800 20px/1 var(--font-display);color:var(--muted)}
+@container (max-width:259px){ .sc-block{display:none} }
+@container (min-width:260px){ .sc-lock{display:none} }
+.step.cur{border-color:var(--c);box-shadow:0 0 0 3px var(--c),var(--shadow);transform:scale(1.025)}
+body.playing .step:not(.cur){opacity:.4}
+.mfoot{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;margin-top:22px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.panel h3{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.panel h3 .ic{color:var(--bad)}
+.blist,.alist{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.blist li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;font-size:15px}
+.alist li{position:relative;padding-left:18px;font-size:15px}
+.alist li::before{content:"";position:absolute;left:2px;top:.6em;width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.xgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px}
+.xgrid ul{margin:0;padding-left:20px;display:grid;gap:5px;font-size:15px}
+.ladder{display:grid;gap:10px}
+.lad{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:center}
+.lad b{font:800 15px var(--font-display)}
+.lad-steps{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.lad-steps .lv{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 3px 4px;border-radius:999px;background:var(--surface-2);font:700 13.5px var(--font-mono)}
+.clock{position:relative;margin:8px 0 4px}
+.clock-bar{display:flex;height:12px;border-radius:6px;overflow:hidden}
+.clock-bar i{display:block;height:100%}
+.clock-marks{display:flex;justify-content:space-between;gap:10px;margin-top:8px;font-size:14px}
+.clock-marks div{flex:1}
+.clock-marks b{display:block;font:800 15px var(--font-display)}
+.tier{width:100%;border-collapse:collapse;font-size:14.5px}
+.tier th,.tier td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:center;vertical-align:top}
+.tier th{font:800 13px var(--font-display)}
+.tier th:first-child,.tier td:first-child{text-align:left}
+.tier .ic{color:var(--good)}
+.tier .no{color:var(--muted)}
+
+/* drawer + play mode */
+.scrim{position:fixed;inset:0;background:var(--scrim);z-index:40}
+.dlayer{position:fixed;inset:0;z-index:41;overflow:hidden;pointer-events:none}
+.drawer{position:absolute;top:0;right:0;bottom:0;pointer-events:auto;width:min(520px,100%);background:var(--surface);border-left:1px solid var(--line);box-shadow:var(--shadow);overflow-y:auto;padding:calc(18px + env(safe-area-inset-top,0px)) max(22px,env(safe-area-inset-right,0px)) calc(28px + env(safe-area-inset-bottom,0px)) 22px;transform:translateX(104%);transition:transform .25s ease,visibility .25s;visibility:hidden}
+.drawer.open{transform:none;visibility:visible}
+.d-top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.d-top small{display:block;font:700 12px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.07em}
+.d-top b{font:800 17px var(--font-display)}
+.dclose{margin-left:auto;border:1px solid var(--line);background:var(--surface);border-radius:9px;width:38px;height:38px;cursor:pointer;font:800 18px/1 var(--font-display)}
+.drawer h2{font-size:31px;margin:8px 0 16px}
+.dsec{border-top:1px solid var(--line);padding:14px 0}
+.dsec h4{font:700 12.5px var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 9px}
+.dsec ul{margin:0;padding-left:20px;display:grid;gap:7px;font-size:15.5px}
+.dsec p{font-size:15.5px}
+.dsec .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.quote{padding:9px 12px;background:var(--surface-2);border-radius:8px;font-style:italic;font-size:15px;border:1px dashed var(--bad)}
+.quote+.quote{margin-top:8px}
+.dlog{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--surface-2);font-size:15px}
+.dnav{display:flex;justify-content:space-between;gap:10px;padding-top:16px;border-top:1px solid var(--line)}
+.hud{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:35;width:min(840px,calc(100% - 24px));background:var(--head-bg);color:var(--head-ink);border-radius:16px;padding:10px 12px 12px;box-shadow:0 12px 34px rgb(0 0 0 / .32);display:grid;gap:9px}
+.hud-dots{display:flex;gap:4px}
+.hud-dots span{flex:1;height:5px;border-radius:3px;background:rgb(255 255 255 / .18)}
+.hud-dots span.past{background:rgb(255 255 255 / .55)}
+.hud-dots span.on{background:var(--signal)}
+.hud-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.hud-txt{flex:1;min-width:190px}
+.hud-txt small{display:block;color:var(--head-muted);font:700 12.5px var(--font-mono)}
+.hud-txt b{font:800 16.5px/1.25 var(--font-display)}
+.hud-btns{display:flex;gap:6px;flex-wrap:wrap}
+.hb{border:1px solid rgb(255 255 255 / .3);background:transparent;color:var(--head-ink);border-radius:9px;padding:10px 13px 9px;font:800 14.5px/1 var(--font-display);cursor:pointer}
+.hb.primary{background:var(--signal);border-color:var(--signal);color:var(--on-signal)}
+.hb:disabled{opacity:.4;cursor:default}
+.switch{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:var(--scrim);padding:20px}
+.sw-box{background:var(--surface);border-radius:20px;padding:26px 28px 24px;max-width:540px;width:100%;text-align:center;box-shadow:var(--shadow);animation:pop .28s ease}
+.sw-box h3{font-size:28px}
+.sw-row{display:flex;align-items:center;justify-content:center;gap:16px;margin:18px 0 12px}
+.sw-who{display:grid;justify-items:center;gap:6px;font:800 15px var(--font-display)}
+.sw-from{opacity:.45}
+.sw-arrow{font:900 30px var(--font-display);color:var(--muted)}
+.sw-hint{color:var(--muted);font-size:15px}
+.sw-btns{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:18px}
+@keyframes pop{from{transform:scale(.94);opacity:0}to{transform:none;opacity:1}}
+
+/* players */
+.side-h{margin:34px 0 14px;display:flex;align-items:center;gap:10px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:14px}
+.pc{--c:var(--c-sys);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px;display:grid;gap:13px;align-content:start;scroll-margin-top:140px}
+.pc.flash{box-shadow:0 0 0 3px var(--c)}
+.pc header{display:flex;gap:14px;align-items:center}
+.pc-cls{font:700 12.5px var(--font-mono);text-transform:uppercase;letter-spacing:.08em;color:var(--c)}
+.pc h3{font-size:21px;margin-top:3px}
+.pc-lvl{margin-top:3px;color:var(--muted);font-size:14.5px}
+.pc-line{font-size:15.5px}
+.pc-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center;background:var(--surface-2);border-radius:10px;padding:10px 6px}
+.pc-stats b{display:block;font:900 22px/1 var(--font-display);font-variant-numeric:tabular-nums}
+.pc-stats span{font:700 11px var(--font-mono);color:var(--muted);text-transform:uppercase}
+.pc-ms{display:flex;flex-wrap:wrap;gap:6px}
+.pc-ms .chip{padding:5px 11px 4px 5px;font-size:13.5px}
+.chip-n{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:2px 5px 0;border-radius:11px;background:var(--surface-2);font:800 12px/1 var(--font-display)}
+.pc details{border-top:1px solid var(--line);padding-top:10px}
+.pc summary{cursor:pointer;font:800 15px var(--font-display)}
+.pc ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px}
+.pc li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:8px;font-size:15px;align-items:start}
+.pc li .ic{margin-top:3px}
+.pc-can .ic{color:var(--good)}
+.pc-cant .ic{color:var(--bad)}
+.mod{font:700 11px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-left:6px;white-space:nowrap}
+.pc-login{display:flex;gap:8px;align-items:center;font-size:14.5px;color:var(--muted);background:var(--surface-2);padding:9px 11px;border-radius:10px}
+
+/* powers */
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:20px 0 12px}
+.search{flex:1 1 220px;max-width:360px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:10px 12px;font:16px var(--font-body)}
+.pw-legend{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;font-size:14.5px;color:var(--muted);margin-bottom:12px}
+.pw-legend > span{display:inline-flex;align-items:center;gap:7px}
+.tbl-wrap{position:relative;overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+table.pw{border-collapse:separate;border-spacing:0;width:100%;min-width:800px}
+.pw th,.pw td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:center}
+.pw thead th{background:var(--surface);font:800 13px/1.1 var(--font-display);vertical-align:bottom;padding-top:12px}
+.pw thead button{border:0;background:none;cursor:pointer;display:grid;justify-items:center;gap:5px;padding:2px 4px;border-radius:8px;width:100%}
+.pw thead button[aria-pressed="true"]{background:var(--surface-2)}
+.pw th[scope="row"]{text-align:left;font:400 15px/1.35 var(--font-body);position:sticky;left:0;background:var(--surface);z-index:1;min-width:260px;padding-left:14px}
+.pw th[scope="row"] small{display:block;color:var(--muted);font-size:13.5px;margin-top:2px}
+.pw tr.grp th{background:var(--surface-2);font:700 12.5px var(--font-mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);text-align:left;padding:8px 14px;position:static}
+.pw td.hl{background:var(--surface-2)}
+.pw td.hl:has(.cd){background:color-mix(in srgb,var(--c) 14%,var(--surface))}
+.cd{--c:var(--c-sys);display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--c);color:var(--on-role)}
+.cd.hollow{background:transparent;border:2px solid var(--c);color:var(--c)}
+.cs{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);opacity:.5}
+.cx{color:var(--bad);display:inline-grid;place-items:center}
+.cn{color:var(--line)}
+.empty{padding:24px;text-align:center;color:var(--muted)}
+
+/* lifecycles */
+.lc-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0}
+.lc-card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-bottom:14px}
+.lc-card h3{margin-bottom:14px}
+.trk{display:flex;flex-wrap:wrap;align-items:center;gap:16px 0}
+.edge{display:inline-flex;flex-direction:column;align-items:center;gap:5px;padding:0 6px;width:150px;text-align:center}
+.edge .who{display:flex;gap:3px;justify-content:center}
+.edge .lbl{font-size:13.5px;line-height:1.25;color:var(--muted)}
+.edge .arr{width:100%;height:10px;position:relative}
+.edge .arr::before{content:"";position:absolute;left:0;right:8px;top:4px;border-top:2px solid var(--muted)}
+.edge .arr::after{content:"";position:absolute;right:0;top:0;border:5px solid transparent;border-left:9px solid var(--muted)}
+.branches{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:9px}
+.branches li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;background:var(--surface-2)}
+.br-act{display:inline-flex;align-items:center;gap:6px;font-size:15px}
+.br-note{font-size:14px;color:var(--muted)}
+.lc-notes{margin:14px 0 0;padding-left:20px;color:var(--muted);font-size:15px;display:grid;gap:5px}
+
+/* relay */
+.relay-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,420px);gap:20px 40px;align-items:start;margin:22px 0}
+.bars-mini{display:grid;gap:7px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.bm{display:grid;grid-template-columns:150px minmax(0,1fr) 22px;gap:10px;align-items:center;font-size:14.5px}
+.bm i{display:block;height:12px;border-radius:6px;background:var(--brand)}
+.bm b{font:800 14px var(--font-mono);text-align:right}
+.relay{list-style:none;margin:0;padding:0}
+.rl{--c:var(--c-sys);display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 14px;position:relative;padding-bottom:4px}
+.rl::before{content:"";position:absolute;left:20px;top:50px;bottom:0;width:4px;background:var(--c);opacity:.35;border-radius:2px}
+.rl-h{display:grid;gap:2px;padding-top:2px}
+.rl-h small{font:700 12.5px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.rl-h b{font:800 18px var(--font-display)}
+.rl-h span{font-size:14.5px;color:var(--muted)}
+.rl-acts{grid-column:2;list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.rl-acts button{display:flex;gap:10px;align-items:baseline;text-align:left;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 12px;cursor:pointer;font-size:15px}
+.rl-acts button:hover{border-color:var(--c)}
+.mtag{font:800 12px var(--font-mono);color:var(--muted);flex:none;min-width:34px}
+.rl-out{grid-column:2;display:flex;align-items:center;gap:8px;font:700 12.5px var(--font-mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:12px 0 16px}
+.rl-out::after{content:"";flex:1;border-top:1.5px dashed var(--line)}
+
+/* money */
+.money{display:grid;grid-template-columns:minmax(260px,350px) minmax(0,1fr);gap:20px;align-items:start;margin-top:22px}
+.inputs{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px;display:grid;gap:16px}
+.inp label{display:flex;justify-content:space-between;gap:8px;font-weight:700;font-size:15px;margin-bottom:6px}
+.inp output{font:700 14px var(--font-mono);white-space:nowrap}
+.inp input[type=range]{width:100%;accent-color:var(--brand)}
+.inp.ck label{justify-content:flex-start;align-items:center;gap:10px;margin:0;font-weight:400}
+.inp.ck input{width:18px;height:18px;accent-color:var(--brand)}
+.bars{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px 20px;display:grid;gap:18px}
+.bl{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;font-size:15px;margin-bottom:7px}
+.bl b{font:800 15.5px var(--font-display)}
+.bl span{font:700 14.5px var(--font-mono);font-variant-numeric:tabular-nums}
+.bar{display:flex;height:30px;border-radius:7px;overflow:hidden;background:var(--surface-2)}
+.bar i{display:block;height:100%;transition:width .3s}
+.s-energy{background:var(--c-seller)} .s-margin{background:var(--brand)} .s-credit{background:repeating-linear-gradient(135deg,var(--bad) 0 5px,transparent 5px 9px)} .s-pay{background:var(--c-buyer)}
+.s-net{background:var(--c-seller)} .s-tds{background:var(--c-admin)} .s-rebate{background:var(--c-fin)} .s-held{background:var(--line)} .s-keep{background:var(--brand)}
+.keys{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:var(--muted)}
+.keys span{display:inline-flex;align-items:center;gap:6px}
+.keys i{display:inline-block;width:12px;height:12px;border-radius:3px}
+.calc{display:grid;font-size:15px;margin-top:4px}
+.calc div{display:flex;justify-content:space-between;align-items:baseline;gap:14px;border-bottom:1px dashed var(--line);padding:8px 0}
+.calc div:last-child{border-bottom:0}
+.calc small{display:block;color:var(--muted);font-size:13.5px}
+.calc .v{font:700 15px var(--font-mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+.calc .tot{font-weight:700}
+
+/* side quests */
+.sq{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:14px;margin-top:22px}
+.sqc{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px;display:grid;gap:11px;align-content:start}
+.sqc .where{font:700 12.5px var(--font-mono);color:var(--muted);letter-spacing:.03em}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.fchip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 3px 4px;border-radius:999px;background:var(--surface-2);font-size:14.5px;line-height:1.25}
+.fchip .rbs{display:inline-flex}
+.fchip .rbs .rb+.rb{margin-left:-6px}
+.farr{color:var(--muted);font-weight:800}
+.sqc ul{margin:0;padding-left:18px;display:grid;gap:5px;font-size:15px;color:var(--muted)}
+.sqc h3{margin:0}
+.sqc h3 a{color:inherit;text-decoration:none}
+.sqc h3 a:hover{text-decoration:underline;text-underline-offset:3px}
+.sq-top{display:flex;align-items:center;gap:10px}
+.sq-n{width:34px;height:34px;flex:none;border-radius:50%;border:4px solid var(--ink);background:var(--surface);display:grid;place-items:center;font:900 14px var(--font-display);padding-top:.1em}
+.sqc.done .sq-n{background:var(--good);border-color:var(--good);color:var(--surface)}
+.sq-meta{font:700 12.5px var(--font-mono);color:var(--muted);letter-spacing:.03em}
+.sq-goal{margin:0;font-size:15px;line-height:1.5;color:var(--muted)}
+.sq-act{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.sq-act .btn{padding:9px 14px 8px;font-size:14px}
+.om{list-style:none;margin:14px 0 0;padding:4px 18px;background:var(--surface);border:1px solid var(--line);border-radius:16px}
+.om-row{display:grid;grid-template-columns:minmax(0,17rem) minmax(0,1fr);gap:8px 16px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.om-row:first-child{border-top:0}
+.om-row span{display:flex;flex-wrap:wrap;gap:8px}
+@media (max-width:560px){.om-row{grid-template-columns:minmax(0,1fr)}}
+
+/* quiz */
+.quiz{max-width:780px;margin:22px auto 0;background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:26px}
+.qprog{display:flex;gap:4px;margin-bottom:20px}
+.qprog span{flex:1;height:6px;border-radius:3px;background:var(--surface-2)}
+.qprog .ok{background:var(--good)} .qprog .no{background:var(--bad)} .qprog .on{background:var(--ink)}
+.qtop{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font:700 13px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.qq{font:400 30px/1.2 var(--font-serif);margin:10px 0 20px;text-wrap:balance}
+.qhint{margin:-8px 0 18px;font-size:15px;color:var(--muted);line-height:1.9}
+.qopts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.qo{--c:var(--c-sys);display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--surface);cursor:pointer;text-align:left;font:800 16px var(--font-display)}
+.qo:hover:not(:disabled){border-color:var(--c)}
+.qo:disabled{cursor:default}
+.qo.right{border-color:var(--good);background:var(--surface-2)}
+.qo.wrong{border-color:var(--bad);background:var(--surface-2)}
+.qfb{margin-top:18px;padding:14px 16px;border-radius:12px;background:var(--surface-2);display:grid;gap:6px}
+.qfb b{font:800 17px var(--font-display)}
+.qfb.ok b{color:var(--good)} .qfb.no b{color:var(--bad)}
+.qend{text-align:center;display:grid;gap:12px;justify-items:center}
+.qend .big{font:900 64px/1 var(--font-display)}
+
+@media (max-width:900px){
+  .intro,.mhead,.relay-top,.money{grid-template-columns:1fr}
+}
+@media (max-width:760px){
+  .lad{grid-template-columns:1fr}
+}
+@media (max-width:560px){
+  .lanes-wrap.stack .rail{display:none}
+}
+@media (max-width:720px){
+  .map-svg{display:none}
+  .ll{display:block}
+  .pgrid,.sq{grid-template-columns:minmax(0,1fr)}
+}
+/* Open this screen, report a problem: on the portal copy only, where the app is one click away. */
+.golink{display:inline-flex;align-items:center;gap:7px;margin-top:9px;color:var(--brand);font:800 15px var(--font-display);text-decoration:none}
+.golink:hover{text-decoration:underline}
+.golink small{font:700 12.5px var(--font-mono);color:var(--muted)}
+.dsec .hint{font-size:14.5px;color:var(--muted);margin-top:6px}
+.hb.go{text-decoration:none;display:inline-flex;align-items:center}
+.sid{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.sid code{font:700 14px var(--font-mono);background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+/* Find a step, and "my steps" */
+.fd-roles{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 14px}
+.fd-roles .chip .rb{margin-left:-4px}
+.fd-sum{font:700 13px var(--font-mono);color:var(--muted);margin:0 0 10px}
+.fd-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.fd-item{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 13px;cursor:pointer;box-shadow:var(--shadow)}
+.fd-item:hover{border-color:var(--ink)}
+.fd-item .rb{grid-row:span 3;align-self:start}
+.fd-item small{font:700 12.5px var(--font-mono);color:var(--muted)}
+.fd-item b{font:800 16px/1.3 var(--font-display)}
+.fd-item .fd-where{font-size:14.5px;color:var(--muted)}
+.fd-item mark{background:var(--signal);color:var(--on-signal);border-radius:3px;padding:0 2px}
+.fd-group{margin:22px 0 8px;font:800 18px var(--font-display)}
+.me-bar-m{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;font-size:15px;color:var(--muted)}
+.lanes.mine .cell:not(.me) .step{opacity:.38}
+.lanes.mine .cell:not(.me) .step:hover,.lanes.mine .cell:not(.me) .step.cur{opacity:1}
+/* Full cycle: every stage on one page */
+.cy-cta{margin-top:14px}
+.cy-nav{display:grid;gap:10px;margin:4px 0 6px}
+.cy-ph small{display:block;font:700 12px var(--font-mono);text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin-bottom:6px}
+.cy-ph>div{display:flex;flex-wrap:wrap;gap:6px}
+.cy-ph .chip{font-size:13.5px;padding:7px 11px 6px}
+.cy-st{margin-top:22px;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px 20px;box-shadow:var(--shadow);scroll-margin-top:120px}
+.cy-h{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px 16px;align-items:start;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.cy-n{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--brand);color:var(--bg);font:900 19px/1 var(--font-display)}
+.cy-hd .eyebrow{margin-bottom:4px}
+.cy-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:8px;font-size:15px;color:var(--muted)}
+.cy-who{display:inline-flex;gap:3px}
+.cy-see{display:grid;gap:5px;justify-items:start;max-width:280px}
+.cy-see small{font:700 12px var(--font-mono);text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.cy-see .lnk{text-align:left;font-size:14.5px}
+.cy-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:14px 26px;margin-top:14px}
+.cy-cols h3{font:700 12.5px var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.cy-c{color:var(--ink)}
+.cy-path{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:cy}
+.cy-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:14px 0 4px}
+.cy-act-n{font:700 13px var(--font-mono);color:var(--muted)}
+.cy-step{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start;width:100%;text-align:left;font:inherit;font-size:15.5px;color:var(--ink);background:none;border:1px solid transparent;border-radius:12px;padding:7px 8px;margin:-7px -8px;cursor:pointer;transition:opacity .2s,box-shadow .2s}
+.cy-step:hover{border-color:var(--line);background:var(--surface-2)}
+.cy-step b{display:block;font:800 16px/1.3 var(--font-display)}
+.cy-step small{display:block;font:700 12px var(--font-mono);color:var(--muted);margin:2px 0 3px}
+.cy-step.cur{border-color:var(--brand);background:var(--surface-2);box-shadow:0 0 0 3px var(--brand)}
+body.playing .cy-step:not(.cur){opacity:.45}
+.cy-path.mine li:not(.me){opacity:.42}
+.cy-dl{list-style:none;padding:0!important}
+.cy-dl li{border-left:3px solid var(--wait);padding:2px 0 2px 10px}
+.cy-dl b{font-family:var(--font-display)}
+.cy-dl .quote{margin-top:6px}
+.cy-dsee{display:grid;gap:6px;justify-items:start}
+.cy-edges{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.cy-edges li{border-left:3px solid var(--wait);background:var(--surface-2);border-radius:0 10px 10px 0;padding:9px 12px}
+.cy-edges li b{display:block;font:800 15.5px/1.35 var(--font-display)}
+.cy-edges li p{font-size:15px;margin-top:3px}
+.cy-edges .quote{margin-top:7px;background:var(--surface)}
+@media (max-width:860px){
+  .cy-h{grid-template-columns:auto minmax(0,1fr)}
+  .cy-see{grid-column:1 / -1;max-width:none}
+  .cy-cols{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:540px){
+  .cy-st{padding:14px 14px}
+  .cy-n{width:36px;height:36px;font-size:16px}
+}
+/* Print: one mission or quest, every step written out in full. */
+.print-only{display:none}
+.note{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:45;margin:0;width:max-content;max-width:min(560px,calc(100% - 24px));background:var(--head-bg);color:var(--head-ink);border-radius:12px;padding:11px 16px;font-size:15px;box-shadow:0 12px 34px rgb(0 0 0 / .32)}
+.note[hidden]{display:none}
+@media print{
+  @page{margin:14mm 12mm}
+  html:root,html:root:not([data-theme="light"]),html:root[data-theme="dark"]{color-scheme:light;--bg:#fff;--surface:#fff;--surface-2:#F1F3F8;--ink:#111;--muted:#444;--line:#BFC6D4;--brand:#162F6A;--shadow:none}
+  body{background:#fff;color:#111;font-size:12pt}
+  .top,.mnav,.lanes-wrap,.mact,.mfoot,.hud,.switch,.dlayer,.scrim,.me-bar-m,.blk,.panel.blk,.note{display:none!important}
+  main{padding:0;max-width:none}
+  .mhead{display:block}
+  .mmeta{margin-top:12px;break-inside:avoid}
+  .print-only{display:block}
+  .pr-step{break-inside:avoid;border-top:1px solid var(--line);padding:10px 0}
+  .pr-step h3{font-size:13.5pt;margin-bottom:4px}
+  .pr-step dl{display:grid;grid-template-columns:110px 1fr;gap:3px 10px;margin:6px 0 0;font-size:11pt}
+  .pr-step dt{font-weight:700;color:var(--muted)}
+  .pr-step dd{margin:0}
+  .pr-step ul{margin:0;padding-left:18px}
+  .pr-foot{margin-top:14px;font-size:10pt;color:var(--muted)}
+  .ui{box-shadow:none}
+  .cy-nav,.cy-tools,.cy-cta,.cy-see,.cy-act{display:none!important}
+  .cy-step{padding:0;margin:0;border:0}
+  .cy-st{box-shadow:none;border-radius:0;border:0;border-top:2px solid var(--ink);padding:12px 0 0;margin-top:16px}
+  .cy-path li,.cy-edges li{break-inside:avoid}
+  .cy-path.mine li{opacity:1!important}
+  .cy-edges li{background:none;border-left-width:2px}
+}
+@media (max-width:540px){
+  .stats{grid-template-columns:repeat(2,auto)}
+  .qopts{grid-template-columns:1fr}
+  .top-in{column-gap:12px}
+  .brand svg{width:30px;height:30px}
+  .xp b,.xp-n{display:none}
+  .xp-bar{width:64px}
+  .brand small{display:none}
+  .bm{grid-template-columns:110px minmax(0,1fr) 22px}
+}
+@media (max-width:360px){
+  .xp{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+</style>
+
+<header class="top">
+  <div class="top-in">
+    <button class="brand" type="button" data-go="map" aria-label="SJVN ERP Playbook home">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#FFC845"/><path d="M6 23h10a5 5 0 0 0 5-5v-1a5 5 0 0 1 5-5h4" fill="none" stroke="#162F6A" stroke-width="3.4" stroke-linecap="round"/><circle cx="8" cy="23" r="3.6" fill="#FFFFFF" stroke="#162F6A" stroke-width="2.4"/><circle cx="28" cy="12" r="3.6" fill="#FFFFFF" stroke="#162F6A" stroke-width="2.4"/></svg>
+      <span><b>SJVN ERP Playbook</b><small>Every step, role and hand-off in the portal and Documents</small></span>
+    </button>
+    <button class="xp" type="button" id="xp" data-go="map" title="Your progress: missions marked done and your best quiz score"></button>
+    <button class="theme-btn" type="button" id="theme" aria-label="Switch light or dark"></button>
+    <nav class="tabs" id="tabs" aria-label="Sections"></nav>
+  </div>
+</header>
+<main id="app" tabindex="-1"></main>
+<div class="scrim" id="scrim" hidden></div>
+<div class="dlayer"><aside class="drawer" id="drawer" aria-hidden="true" aria-label="Step details"></aside></div>
+<div class="hud" id="hud" hidden></div>
+<div class="switch" id="switch" hidden></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ───────────────────────── data: roles ───────────────────────── */
+const R = {
+  C:  { b:'C',  name:'Contributor', short:'Contributor', c:'maker', side:'SJVN', cls:'Does the daily work', level:'Workspace role', demo:'C1 (Contributor, Finance)',
+        line:'Uploads files, keeps their versions, checks them out and in, sends them for review, comments and links related files. Deletes, renames and moves only the files they uploaded.' },
+  V:  { b:'V',  name:'Viewer', short:'Viewer', c:'buyer', side:'SJVN', cls:'Reads', level:'Workspace role', demo:'V1 (Viewer, Finance)',
+        line:'Finds, previews and downloads the department’s files, comments on them and can be named as a reviewer. Changes nothing.' },
+  DA: { b:'DA', name:'Dept Admin', short:'Dept Admin', c:'checker', side:'SJVN', cls:'Runs the department', level:'Workspace role, the highest', demo:'DA (Dept Admin, Finance)',
+        line:'Owns the department’s workspace: members, folder permissions, classification, legal hold, blocked files, shares outside the department, the recycle bin. The only one who opens Restricted files.' },
+  PA: { b:'PA', name:'Project Admin', short:'Project Admin', c:'hod', side:'SJVN', cls:'Runs the project', level:'Project role', demo:'PA (Project Admin, TEST01)',
+        line:'Adds departments to the project and appoints each Dept Admin. Reads no documents unless “Project Admin access to documents” is on, and then only reads.' },
+  SA: { b:'SA', name:'Super Admin (IT)', short:'Super Admin', c:'mgmt', side:'SJVN', cls:'Runs the platform', level:'Portal role: admin', demo:'SA1 (Super Admin)',
+        line:'Creates projects, portal users and notices, sets the storage pool and keys, runs the log integrity check. Opens no document: the only way in is break-glass, approved by a second Super Admin.' },
+  S2: { b:'S2', name:'Second Super Admin', short:'2nd Super Admin', c:'admin', side:'SJVN', cls:'The second pair of eyes', level:'Portal role: admin, account 7+ days old', demo:'SA2 (second Super Admin)',
+        line:'Approves what one Super Admin may not do alone: the Project Admin and Auditor roles, letting Project Admins read documents, and break-glass access.' },
+  AU: { b:'AU', name:'Auditor', short:'Auditor', c:'fin', side:'SJVN', cls:'Watches', level:'Org-wide or one project', demo:'AUD (Auditor)',
+        line:'Reads the DMS audit log, filters it, exports it as CSV and checks it was not altered. Opens no document.' },
+  E:  { b:'E',  name:'Employee', short:'Employee', c:'seller', side:'SJVN', cls:'Uses the portal', level:'Any signed-in employee', demo:'HR1 (an employee outside Finance)',
+        line:'Every employee: signs in with 2FA, reads manuals, notices, the directory and the holiday calendar, gives feedback, and opens a file a Dept Admin shared with them.' },
+  X:  { b:'',   name:'Platform (automatic)', short:'Automatic', c:'sys', side:'System', cls:'Runs on its own', level:'—',
+        line:'Checks and scheduled jobs that need nobody to sign in.' },
+};
+const ROLE_ORDER = ['C','V','DA','PA','SA','S2','AU','E'];
+const AUTO_JOBS = [
+  'Every upload: antivirus scan. An infected file is blocked; one uploaded while the scanner was down waits, and the re-scan job picks it up.',
+  'Every 10 minutes: reads the text of Public and Internal files (OCR for scanned pages) so search finds words inside them.',
+  'Every day: expiry reminders for documents whose expiry date is near.',
+  'Recycle bin: anything deleted more than 30 days ago is removed for good.',
+  'Every month: retention review of documents past their keep period.',
+  'Every action: an audit-log entry, chained to the one before, so an edit or a deletion shows.',
+  'Every week: a review for the CISO of what the most powerful accounts did.',
+  'HR export: leavers lose DMS access, movers lose their old department (erp_sync).',
+];
+
+/* ───────────────────────── data: missions ───────────────────────── */
+const FOLDERS = ['Contracts','Drawings','Approvals','Correspondence','MoMs'];
+const TYPES = ['pdf','docx','xlsx','pptx','dwg','jpg','jpeg','png','txt','csv'];
+
+const MISSIONS = [
+{ n:1, zone:'setup', short:'Sign in safely', name:'Sign in safely: password and 2FA', screen:'Sign-in page',
+  goal:'Every employee signs in with a password and a code from an authenticator app, and keeps backup codes for the day the phone is lost.',
+  start:'A portal account created by IT', end:'2FA {ON}, backup codes saved, signed in',
+  steps:[
+    { who:'E', t:'First sign-in: turn on 2FA', where:'Sign-in page', press:['Sign in to ERP','Turn on 2FA'],
+      fill:['Email and password','Scan the QR code with Google Authenticator (or type the key shown under it)','Code from Google Authenticator: the 6 digits it shows now'],
+      res:{o:'2FA', f:'OFF', t:'ON'},
+      rules:['The screen says “First sign-in · Set up two-factor authentication (2FA)”.','The code changes every 30 seconds: type the one showing now.'] },
+    { who:'E', t:'Save the backup codes', where:'Sign-in page, right after turning on 2FA',
+      fill:['Copy or print the backup codes and keep them away from the phone'],
+      res:{o:'Backup codes', text:'Shown once'},
+      rules:['The codes are shown only this once. Each works one time.'] },
+    { who:'E', t:'Sign in with a code', where:'Sign-in page › Step 2 of 2 · Two-factor authentication', press:['Sign in to ERP','Verify'],
+      fill:['Email and password','Authenticator code'],
+      res:{o:'Session', t:'SIGNED_IN'},
+      rules:['5 wrong passwords pause the account for 15 minutes, with the same message as a wrong password, so nobody learns which accounts exist.','5 wrong codes pause sign-in too, and after each wrong code the password is asked again.','40 failed sign-ins from one network address in 15 minutes pause that address.'],
+      refuse:['The code was not accepted. Sign in again and enter the current code from your app, or an unused backup code.'] },
+    { who:'E', opt:true, t:'Lost the phone: use a backup code', where:'Sign-in page › Step 2 of 2', press:['Lost your phone? Use a backup code','Sign in with backup code'],
+      fill:['One unused backup code'],
+      res:{o:'That backup code', text:'Used up'},
+      rules:['Ask IT to reset 2FA, then set it up again on the new phone.'] },
+    { who:'E', opt:true, t:'Forgot the password', where:'Sign-in page › Forgot password?', press:['Forgot password?'],
+      fill:['Your email'],
+      res:{o:'Reset link', text:'Valid 30 minutes'},
+      rules:['The page answers the same whether or not the email has an account.','The link works once, for 30 minutes.'] },
+    { who:'X', noquiz:true, t:'Idle for 15 minutes: signed out', where:'Every page',
+      res:{o:'Session', t:'ENDED'},
+      rules:['Documents shows “Your session ended” with `Sign in again`. Unsaved typing is lost.','After sign-out, the browser’s Back button shows no private page.'] },
+  ],
+  also:['Change password (My profile): at least 10 characters, and every other session is signed out.','A new account made by IT needs a password of at least 8 characters; the person changes it later.','IT can reset someone’s 2FA when the phone and the backup codes are both lost.'],
+  extra:'signin' },
+
+{ n:2, zone:'setup', short:'Project & departments', name:'Create the project and its departments', screen:'DMS administration › Create project, Add department',
+  goal:'IT creates the project with its storage, a second Super Admin confirms its Project Admin, and the Project Admin adds a workspace for each department.',
+  start:'A new project that needs document storage', end:'Project {ACTIVE}, Project Admin {ACTIVE}, departments {ACTIVE}',
+  steps:[
+    { who:'SA', t:'Create the project', where:'DMS administration › Create project', press:['New project','Create project'],
+      fill:['Project code (letters, digits, dashes), e.g. TEST01','Name','Storage for the project (GB), taken from the organisation pool','Project Admin access to documents: leave it off','Project status: active'],
+      res:{o:'Project', t:'ACTIVE'},
+      rules:['Only a Super Admin creates projects.','The storage cannot exceed what is left in the organisation pool.'],
+      refuse:['Project code TEST01 is already used.','Not enough space left in the org pool (… free).'] },
+    { who:'SA', t:'Give someone the Project Admin role', where:'DMS administration › Roles and people', press:['Give a role','Give role'],
+      fill:['Choose the person','Role: Project Admin','Project'],
+      res:{o:'Role', t:'PENDING'},
+      rules:['A Super Admin’s grant of Project Admin or Auditor waits for a second Super Admin.','Nobody gives a DMS role to themselves.'],
+      refuse:['You cannot give yourself a DMS role. Another Super Admin has to do it.'] },
+    { who:'S2', t:'Approve the grant', where:'DMS administration › Overview › Waiting for a second Super Admin', press:['Approve'],
+      res:{o:'Project Admin role', f:'PENDING', t:'ACTIVE'},
+      rules:['The person who asked cannot approve.','An admin account less than 7 days old cannot approve.','Accounts linked to each other (one created the other) cannot approve for each other.'],
+      block:'Super Admin who asked: no `Approve` on their own request.' },
+    { who:'PA', t:'Add a department', where:'DMS administration › Add department', press:['Add a department','Add department'],
+      fill:['Project','Department name, e.g. Finance','Storage for the department, from the project’s'],
+      res:{o:'Workspace', t:'ACTIVE'},
+      lists:{ 'Folders made for every new department':FOLDERS },
+      rules:['A Super Admin can add departments too.','A closed project takes no new departments.'],
+      refuse:['Finance already exists in this project.','Not enough space left in this project (… free).'] },
+  ],
+  also:['Many projects and departments at once: “Bulk setup and imports” takes a CSV.','Closing a project or archiving a department makes its files read-only.','The organisation storage pool is set under “Storage pool”.'] },
+
+{ n:3, zone:'setup', short:'Appoint people', name:'Appoint the Dept Admin and the members', screen:'DMS administration › Roles and people, then Documents › Members',
+  goal:'The Project Admin appoints a Dept Admin, who adds the department’s contributors and viewers.',
+  start:'Department workspace {ACTIVE}', end:'Dept Admin, contributors and viewers in place',
+  steps:[
+    { who:'PA', t:'Appoint the Dept Admin', where:'DMS administration › Roles and people', press:['Give a role','Give role'],
+      fill:['Choose the person','Role: Dept Admin','The department'],
+      res:{o:'Dept Admin role', t:'ACTIVE'},
+      rules:['Only a Project Admin of this project appoints a Dept Admin. No second approval is needed.','IT Super Admins cannot hold a department role.'],
+      refuse:['Only a Project Admin of this project can appoint a Dept Admin.','IT Super Admins cannot hold a department role. They open content only through break-glass.'],
+      block:'Super Admin: cannot appoint a Dept Admin.' },
+    { who:'DA', t:'Add contributors and viewers', where:'Documents › Members', press:['Add a member'],
+      fill:['Employee ID or email','Role: Contributor or Viewer'],
+      res:{o:'Member', t:'ACTIVE'},
+      rules:['One role per person in a workspace: adding someone again replaces their role.','A Dept Admin adds contributors and viewers, not another Dept Admin.'],
+      refuse:['No single employee matches that employee ID or email.'],
+      block:'Contributor and Viewer: no `Add a member`.' },
+    { who:'C', t:'Open Documents and see the department', where:'Documents',
+      res:{o:'Workspace', text:'Finance, with its five folders'},
+      rules:['Each person sees only the workspaces they belong to. Another department’s files are “not found”, not “forbidden”.'] },
+  ],
+  also:['Removing a member ends their access at once.','Auditor role: a Super Admin gives it, a second Super Admin approves.','“Project Admin access to documents” turned on: waits for a second Super Admin, and then gives reading only.'] },
+
+{ n:4, zone:'setup', short:'Folders & permissions', name:'Folders and folder permissions', screen:'Documents › Files',
+  goal:'The Dept Admin shapes the folder tree and narrows who may see a sensitive folder.',
+  start:'Members added', end:'Folders in place, permissions set',
+  steps:[
+    { who:'DA', t:'Create a folder', where:'Documents › Files', press:['New folder','Save'],
+      fill:['Name, e.g. QA Deny'],
+      res:{o:'Folder', text:'Created'},
+      refuse:['A folder named QA Deny already exists here.'] },
+    { who:'DA', t:'Deny a member a folder', where:'The folder › Folder permissions', press:['Folder permissions','Save'],
+      fill:['Person or role','Effect: deny','What: view'],
+      res:{o:'That member', text:'No longer sees the folder'},
+      rules:['Deny beats allow, down the whole tree.','A Dept Admin is never locked out of their own workspace.'] },
+    { who:'DA', opt:true, t:'Stop inheritance, allow one person', where:'The folder › Folder permissions',
+      fill:['Untick inheriting from the parent folder','Allow: the one person who should see it'],
+      res:{o:'Folder', text:'Only the named person (and the Dept Admin)'},
+      rules:['An allow can widen a member’s rights in one folder, never past what a role may hold.'] },
+    { who:'C', t:'Try to change permissions', where:'The folder',
+      res:{o:'Folder permissions', text:'Not offered'},
+      rules:['Only the Dept Admin manages permissions.'],
+      block:'Contributor: no `Folder permissions`.' },
+  ],
+  also:['Renaming, moving and deleting folders: Dept Admin and contributors.','A move that would lift a folder’s restrictions is refused.'],
+  extra:'roles' },
+
+{ n:5, zone:'month', short:'Upload & versions', name:'Upload a file and keep its versions', screen:'Documents › Files',
+  goal:'Bring a file in with the right classification, let the platform scan it, then change it safely with check-out and versions.',
+  start:'A contributor with a file to store', end:'File available, version 2 checked in',
+  steps:[
+    { who:'C', t:'Upload a file', where:'Documents › Files › a folder', press:['Upload files','Upload'],
+      fill:['Choose the files, or drop them on the window','Classification: Public, Internal or Confidential'],
+      res:{o:'File', t:'SCANNING'},
+      lists:{ 'File types accepted':TYPES },
+      rules:['Up to 500 MB a file. Big files go up in pieces and resume after a dropped connection.','The upload dialog offers Public, Internal or Confidential. Restricted is set afterwards with `Change classification`.','Storage is checked first: “Not enough storage left in this department…”.'],
+      refuse:['A file named … is already in this folder. Upload it as a new version or rename it first.'] },
+    { who:'X', noquiz:true, t:'Antivirus scan and text reading', where:'Automatic',
+      res:{o:'File', f:'SCANNING', t:'AVAILABLE'},
+      rules:['An infected file goes to Blocked files and nobody can open it.','Public and Internal files are read for search within about 10 minutes; Confidential and Restricted are not.'] },
+    { who:'C', t:'Check it out before changing it', where:'The file › Details', press:['Check out'],
+      res:{o:'File', t:'CHECKED_OUT'},
+      rules:['Others still read it, but cannot add a version.'],
+      refuse:['Someone else has already checked this file out.','This file is checked out by someone else.'] },
+    { who:'C', t:'Upload the new version and check in', where:'The file › Details', press:['New version','Check in'],
+      res:{o:'File', f:'CHECKED_OUT', t:'CHECKED_IN'},
+      rules:['Version 2 becomes current; version 1 stays under `Versions`.','A review still open on the file becomes outdated.','A file under legal hold takes no new version.'] },
+    { who:'C', opt:true, t:'Bring back an older version', where:'The file › Versions', press:['Restore version'],
+      res:{o:'Old version', text:'Copied in as the newest'},
+      rules:['Nothing is overwritten: the old version comes back as version 3.'] },
+    { who:'DA', opt:true, t:'Release someone else’s check-out', where:'The file › Details', press:['Release check-out'],
+      res:{o:'File', f:'CHECKED_OUT', t:'CHECKED_IN'},
+      rules:['For when the person who checked it out is away.'],
+      block:'Contributor: cannot release another person’s check-out.' },
+  ],
+  also:['Rename and `Edit details` (title, type, tags, dates): contributors, for their own files.','Contributors delete, rename and move only the files they uploaded.'],
+  extra:'limits' },
+
+{ n:6, zone:'month', short:'Find & read', name:'Find a file and read it', screen:'Documents › Search',
+  goal:'Find any file by name, number or the words inside it, and open it the way its classification allows.',
+  start:'Files in the workspace', end:'File found, previewed or downloaded',
+  steps:[
+    { who:'V', t:'Search by name or number', where:'Documents › Search', press:['Search documents'],
+      fill:['Name, title, document number, type or tag','Look in: all my workspaces or this one','Document type, expiry'],
+      res:{o:'Results', text:'Only files you may see'} },
+    { who:'V', t:'Search the words inside files', where:'Documents › Search',
+      fill:['A word from inside a PDF, Word file or scanned page'],
+      res:{o:'Results', text:'With the matching words'},
+      rules:['Only Public and Internal files are searched inside. Scanned pages are read with OCR.'] },
+    { who:'V', t:'Preview and download', where:'The file', press:['Preview','Download'],
+      res:{o:'Download', text:'Recorded in the audit log'},
+      rules:['60 downloads in 10 minutes, then a pause.','Restricted: no preview or download. Members read it as watermarked page images with their name on them.','Office files preview as PDF.'] },
+    { who:'V', opt:true, t:'Star it and find it again', where:'The file › Star, then My documents', press:['Star'],
+      res:{o:'My documents', text:'Starred, Recently opened'},
+      rules:['My documents also lists: Checked out by you, Shared with you, Waiting for your decision.'] },
+    { who:'V', opt:true, t:'Download several as a ZIP', where:'Documents › Files › tick the files', press:['Download'],
+      res:{o:'ZIP', text:'Up to 50 files, 200 MB'},
+      refuse:['A ZIP can hold at most 50 files. Choose fewer.'] },
+  ],
+  also:['Notifications (the bell) take you straight to the file they are about.','A link to a file you may not open says “not found”.'] },
+
+{ n:7, zone:'month', short:'Review', name:'Review and approval', screen:'Documents › the file › Send for review',
+  goal:'Send a file to named colleagues, one after another or all at once, and keep a sealed record of the outcome.',
+  start:'A file ready for approval', end:'Review {APPROVED}, record sealed',
+  steps:[
+    { who:'C', t:'Send the file for review', where:'The file › Send for review', press:['Send for review'],
+      fill:['Reviewers: 1 to 10 members who can read the file','One after another, or all at once','A note for the reviewers'],
+      res:{o:'Review', t:'IN_REVIEW'},
+      rules:['You cannot name yourself, and no Super Admin is on the list.','One open review per file.','One after another: only the first reviewer is notified now.'] },
+    { who:'V', t:'First reviewer approves', where:'Bell › the file, or My documents › Waiting for your decision', press:['Approve','Confirm'],
+      fill:['Remark (optional for approve)'],
+      res:{o:'Step 1', f:'PENDING', t:'APPROVED'},
+      rules:['The next reviewer is notified only now.','One after another: a reviewer decides only when the step before is approved.'] },
+    { who:'DA', t:'Last reviewer approves', where:'Bell › the file', press:['Approve','Confirm'],
+      res:{o:'Review', f:'IN_REVIEW', t:'APPROVED'},
+      rules:['The approval record is sealed: who decided, when, and on which version.'] },
+    { who:'DA', opt:true, t:'Return for changes, or reject', where:'The file › the review', press:['Return for changes'],
+      fill:['Remark: at least 10 characters'],
+      res:{o:'Review', f:'IN_REVIEW', t:'RETURNED'},
+      rules:['`Reject` also needs a remark of 10 characters.'] },
+    { who:'C', opt:true, t:'Withdraw the review', where:'The file › the review', press:['Withdraw review'],
+      fill:['Reason: at least 5 characters'],
+      res:{o:'Review', f:'IN_REVIEW', t:'WITHDRAWN'} },
+    { who:'X', opt:true, noquiz:true, t:'A new version ends the review', where:'Automatic',
+      res:{o:'Review', f:'IN_REVIEW', t:'OUTDATED'},
+      rules:['Reviewers decided on the old version, so the file is sent again.'] },
+  ],
+  also:['The Dept Admin can give a review step to someone else (`Give the step`), with a reason.','Documents › Reviews lists what waits for you, what you sent and what you decided.'],
+  extra:'review' },
+
+{ n:8, zone:'month', short:'Work together', name:'Comments, related files and sharing', screen:'Documents › the file › Comments, Related files, Share',
+  goal:'Talk about a file next to it, tie it to the files it belongs with, and let one person outside the department see it for a while.',
+  start:'A file others need', end:'Comment answered, share {ACTIVE} or ended',
+  steps:[
+    { who:'C', t:'Comment and mention a colleague', where:'The file › Comments', press:['Add comment'],
+      fill:['Text, up to 2,000 characters','@name: up to 10 people who can open the file'],
+      res:{o:'Mentioned colleague', text:'Notified'},
+      rules:['Only people who can open the file are offered for a mention.'] },
+    { who:'V', t:'Answer the comment', where:'Bell › the file › Comments', press:['Add comment'],
+      res:{o:'Comment', text:'Posted'} },
+    { who:'C', opt:true, t:'Link a related file', where:'The file › Related files', press:['Link a related file','Link'],
+      fill:['Find the other file'],
+      res:{o:'Both files', text:'Show the link'},
+      rules:['People who cannot open the other file see that a link exists, not what it is.'] },
+    { who:'DA', t:'Share the file outside the department', where:'The file › Share outside the department', press:['Share'],
+      fill:['Employee ID or email','For how long: 1 to 90 days','Allow download (not offered for Confidential)','Why it is shared: 5 to 300 characters'],
+      res:{o:'Share', t:'ACTIVE'},
+      rules:['Restricted files are never shared, and a share stops the moment a file becomes Restricted.','Not to a member of the workspace, a Super Admin or yourself.'],
+      block:'Contributor and Viewer: no `Share`.' },
+    { who:'E', t:'Open it under Shared with you', where:'Documents › Shared with you', press:['Preview'],
+      res:{o:'That one file', text:'Readable until the end date'},
+      rules:['Nothing else in the department becomes visible.','`Remove from my list` ends the share from this side.'] },
+  ],
+  also:['The Dept Admin ends a share early from the file.','Compare versions shows what changed between two versions.'] },
+
+{ n:9, zone:'month', short:'Protect & clean up', name:'Classify, hold, delete and restore', screen:'Documents › Files, Recycle bin, Blocked files',
+  goal:'Raise a file to Restricted, freeze it for a case, and clear out what is no longer needed without losing anything by mistake.',
+  start:'A file that needs protecting or removing', end:'File {RESTRICTED} or {DELETED} and recoverable for 30 days',
+  steps:[
+    { who:'DA', t:'Make a file Restricted', where:'The file, or tick files › Change classification', press:['Change classification','Apply'],
+      fill:['New classification: Restricted'],
+      res:{o:'File', f:'INTERNAL', t:'RESTRICTED'},
+      rules:['Anyone who may edit a file’s details can raise its classification. Only the Dept Admin lowers one.','Restricted files are no longer searched inside.'],
+      refuse:['Only the Dept Admin can lower a classification.'] },
+    { who:'DA', t:'Put it under legal hold', where:'The file › Details', press:['Put under legal hold'],
+      fill:['Reason (case, order or inquiry number): at least 10 characters'],
+      res:{o:'File', t:'ON_HOLD'},
+      rules:['Nobody can delete it or add a version until the hold is lifted.','`Lift legal hold` needs a reason of 5 characters.'] },
+    { who:'C', t:'Delete a file', where:'The file, or tick files', press:['Delete'],
+      res:{o:'File', t:'DELETED'},
+      rules:['It goes to the recycle bin for 30 days.','Contributors delete only the files they uploaded.'],
+      block:'Contributor: no `Delete` on someone else’s file.' },
+    { who:'C', opt:true, t:'Restore it from the bin', where:'Documents › Recycle bin', press:['Restore from bin'],
+      res:{o:'File', f:'DELETED', t:'AVAILABLE'} },
+    { who:'X', noquiz:true, t:'Removed for good after 30 days', where:'Automatic',
+      res:{o:'File', f:'DELETED', t:'PURGED'},
+      rules:['The Dept Admin can also delete from the bin for good, at once.'] },
+    { who:'DA', opt:true, t:'Release a blocked file', where:'Documents › Blocked files', press:['Release the file'],
+      fill:['Why it is safe: at least 10 characters'],
+      res:{o:'File', f:'QUARANTINED', t:'AVAILABLE'},
+      rules:['Only when the latest version scans clean.'],
+      refuse:['Say in a few words why this file is safe to release (at least 10 characters).'] },
+  ],
+  also:['Retention rules (DMS administration) say how long each kind of document is kept.','A file under legal hold or a retention rule: only the Dept Admin changes its type or date.'],
+  extra:'classes' },
+
+{ n:10, zone:'month', short:'Audit & reports', name:'Audit and reports', screen:'Audit log, and Documents › Reports',
+  goal:'Show who did what with which file, prove the record was not altered, and give the department its figures.',
+  start:'Anything done in the DMS', end:'Log read, exported and verified {INTACT}',
+  steps:[
+    { who:'AU', t:'Read the audit log', where:'Audit log › Filter the log', press:['Show results'],
+      fill:['Person, action, result, object ID, dates'],
+      res:{o:'Log entries', text:'Newest first'},
+      rules:['Refused attempts are logged too, as “denied”.'],
+      block:'Everyone else: “You are not authorised to see this page”.' },
+    { who:'AU', t:'Export it', where:'Audit log', press:['Export CSV'],
+      res:{o:'CSV', text:'Downloaded'},
+      rules:['A cell that starts like a spreadsheet formula is made harmless.'] },
+    { who:'AU', t:'Check the log was not altered', where:'Audit log › Log integrity', press:['Verify log integrity'],
+      res:{o:'Log', t:'INTACT'},
+      rules:['Every entry is chained to the one before. An edited, removed or reordered entry breaks the chain, and the check names it.'] },
+    { who:'SA', opt:true, t:'Run the integrity check (not read the log)', where:'Audit log', press:['Verify log integrity'],
+      res:{o:'Log', t:'INTACT'},
+      rules:['A Super Admin who is not an Auditor may only run the check.'] },
+    { who:'DA', t:'Read the department’s reports', where:'Documents › Reports',
+      fill:['Period'],
+      res:{o:'Reports', text:'At a glance, activity, reviews, most opened, who uploaded, needs attention'} },
+  ],
+  also:['A sealed archive copy of the log can be made for offsite storage (IT, from the server).','The CISO gets a weekly list of what the most powerful accounts did.'] },
+];
+
+/* ───────────────────────── data: powers matrix ─────────────────────────
+   Codes in role order C V DA PA SA S2 AU E: Y does it · y can also · r sees only · x blocked · - no access */
+const MX = [
+  ['Sign-in','Sign in with password and 2FA','Y Y Y Y Y Y Y Y','Everyone'],
+  ['Sign-in','Change own password','Y Y Y Y Y Y Y Y','At least 10 characters'],
+  ['Portal','Create portal users','- - - - Y y - -','At least 8 characters'],
+  ['Portal','Post a notice','- - - - Y y - -',''],
+  ['Portal','Read manuals, notices, directory, calendar','Y Y Y Y Y Y Y Y',''],
+  ['Setup','Create a project','- - - - Y y - -',''],
+  ['Setup','Add a department','- - - Y y y - -',''],
+  ['Setup','Give the Project Admin or Auditor role','- - - - Y x - -','Waits for a second Super Admin'],
+  ['Setup','Approve a role grant or a setting change','- - - - x Y - -','Never your own request'],
+  ['Setup','Appoint a Dept Admin','- - - Y x x - -',''],
+  ['Setup','Add contributors and viewers','x x Y y - - - -',''],
+  ['Setup','Give yourself a role','x x x x x x x x','Refused for everyone'],
+  ['Folders','Create, rename, move a folder','Y x Y r - - - -',''],
+  ['Folders','Set folder permissions','x x Y r - - - -','Deny beats allow'],
+  ['Files','Upload files','Y x Y r - - - -',''],
+  ['Files','Preview and download','Y Y Y r - - - y','Project Admin only with access on; Employee only if shared'],
+  ['Files','Check out, new version, check in','Y x Y r - - - -',''],
+  ['Files','Release someone else’s check-out','x x Y - - - - -',''],
+  ['Files','Rename, move or delete own file','Y x Y - - - - -',''],
+  ['Files','Rename, move or delete someone else’s file','x x Y - - - - -',''],
+  ['Files','Restore from the recycle bin','y x Y - - - - -',''],
+  ['Files','Delete from the bin for good','x x Y - - - - -',''],
+  ['Protect','Open a Restricted file whole','x x Y x - - - -','Others read watermarked page images'],
+  ['Protect','Raise a classification, up to Restricted','Y x Y - - - - -','Contributors on files they may edit'],
+  ['Protect','Lower a classification','x x Y - - - - -',''],
+  ['Protect','Put or lift a legal hold','x x Y - - - - -',''],
+  ['Protect','Release a blocked (virus) file','x x Y - - - - -',''],
+  ['Protect','Share a file outside the department','x x Y - - - - r','1 to 90 days'],
+  ['Review','Send a file for review','Y y Y - - - - -',''],
+  ['Review','Approve, return or reject a step','y y y - x - - -','Only when named and it is their turn'],
+  ['Review','Give a review step to someone else','x x Y - - - - -',''],
+  ['Work together','Comment and mention','Y Y Y r - - - -',''],
+  ['Work together','Link related files','Y x Y - - - - -',''],
+  ['Oversight','Read documents of the project','- - - y x - x -','Only with access on, reading only'],
+  ['Oversight','Ask for break-glass access','- - - - Y x - -','Reason of 30 characters'],
+  ['Oversight','Approve break-glass access','- - - - x Y - -',''],
+  ['Oversight','Read the audit log and export it','- - - - x - Y -',''],
+  ['Oversight','Check the log was not altered','- - - - y - Y -',''],
+  ['Oversight','Read the department’s reports','x x Y y - - - -',''],
+].map(([mod, a, cells, note]) => {
+  const c = cells.split(' ');
+  return { mod, a, note, cell: Object.fromEntries(ROLE_ORDER.map((k, i) => [k, c[i]])) };
+});
+const MODS = [...new Set(MX.map(r => r.mod))];
+const TIERS = {};
+
+/* ───────────────────────── data: lifecycles ───────────────────────── */
+const LIFE = [
+  { id:'doc', name:'Document', tracks:[
+    { title:'A file', main:[{s:'SCANNING', by:['C'], act:'`Upload`'},{s:'AVAILABLE', by:['X'], act:'Scan clean'},{s:'DELETED', by:['C','DA'], act:'`Delete`'},{s:'PURGED', by:['X'], act:'After 30 days'}],
+      br:[{f:'SCANNING', t:'QUARANTINED', by:['X'], act:'Virus found'},{f:'QUARANTINED', t:'AVAILABLE', by:['DA'], act:'`Release the file`, with a reason', note:'latest version clean'},{f:'DELETED', t:'AVAILABLE', by:['C','DA'], act:'`Restore from bin`'},{f:'DELETED', t:'PURGED', by:['DA'], act:'Delete for good now'}] },
+    { title:'Editing it', main:[{s:'AVAILABLE'},{s:'CHECKED_OUT', by:['C'], act:'`Check out`'},{s:'CHECKED_IN', by:['C'], act:'`New version`, `Check in`'}],
+      br:[{f:'CHECKED_OUT', t:'CHECKED_IN', by:['DA'], act:'`Release check-out`'},{f:'AVAILABLE', t:'ON_HOLD', by:['DA'], act:'`Put under legal hold`', note:'no delete, no new version'}] } ],
+    notes:['Contributors delete, rename and move only their own files.'] },
+  { id:'class', name:'Classification', tracks:[
+    { title:'How open a file is', main:[{s:'PUBLIC'},{s:'INTERNAL', by:['C','DA'], act:'Raise'},{s:'CONFIDENTIAL', by:['C','DA'], act:'Raise'},{s:'RESTRICTED', by:['C','DA'], act:'`Change classification`'}],
+      br:[{f:'RESTRICTED', t:'CONFIDENTIAL', by:['DA'], act:'Lower', note:'only the Dept Admin lowers'}] } ],
+    notes:['Public and Internal are searched inside; Confidential and Restricted are not.','A share never allows download of a Confidential file, and never covers a Restricted one.'] },
+  { id:'review', name:'Review', tracks:[
+    { title:'A review', main:[{s:'IN_REVIEW', by:['C'], act:'`Send for review`'},{s:'APPROVED', by:['V','DA'], act:'Every step `Approve`'}],
+      br:[{f:'IN_REVIEW', t:'RETURNED', by:['DA'], act:'`Return for changes`, remark 10+'},{f:'IN_REVIEW', t:'REJECTED', by:['DA'], act:'`Reject`, remark 10+'},{f:'IN_REVIEW', t:'WITHDRAWN', by:['C'], act:'`Withdraw review`, reason 5+'},{f:'IN_REVIEW', t:'OUTDATED', by:['X'], act:'A new version is uploaded'}] },
+    { title:'One reviewer’s step (one after another)', main:[{s:'WAITING'},{s:'PENDING', by:['X'], act:'The step before is approved'},{s:'APPROVED', by:['V'], act:'`Approve`'}],
+      br:[{f:'PENDING', t:'PENDING', by:['DA'], act:'`Give the step` to someone else'}] } ],
+    notes:['One open review per file. The approval record is sealed.'] },
+  { id:'share', name:'Share', tracks:[
+    { title:'A share outside the department', main:[{s:'ACTIVE', by:['DA'], act:'`Share`, 1 to 90 days'},{s:'EXPIRED', by:['X'], act:'End date reached'}],
+      br:[{f:'ACTIVE', t:'ENDED', by:['DA'], act:'End it early'},{f:'ACTIVE', t:'ENDED', by:['E'], act:'`Remove from my list`'},{f:'ACTIVE', t:'ENDED', by:['DA'], act:'File made Restricted'}] } ] },
+  { id:'grant', name:'Role grant', tracks:[
+    { title:'Project Admin or Auditor, given by a Super Admin', main:[{s:'PENDING', by:['SA'], act:'`Give role`'},{s:'ACTIVE', by:['S2'], act:'`Approve`'}],
+      br:[{f:'PENDING', t:'REJECTED', by:['S2'], act:'`Reject`'},{f:'PENDING', t:'WITHDRAWN', by:['SA'], act:'`Withdraw`'},{f:'ACTIVE', t:'ENDED', by:['SA'], act:'Remove the role'}] },
+    { title:'Dept Admin, Contributor, Viewer', main:[{s:'ACTIVE', by:['PA','DA'], act:'Project Admin appoints the Dept Admin; the Dept Admin adds members'}],
+      br:[{f:'ACTIVE', t:'ENDED', by:['DA'], act:'Remove the member'},{f:'ACTIVE', t:'ENDED', by:['X'], act:'Leaver in the HR export'}] } ] },
+  { id:'bg', name:'Break-glass', tracks:[
+    { title:'Emergency read access', main:[{s:'PENDING', by:['SA'], act:'`Ask for emergency read access`'},{s:'APPROVED', by:['S2'], act:'`Approve`'},{s:'EXPIRED', by:['X'], act:'Window over (2 hours at most)'}],
+      br:[{f:'PENDING', t:'REJECTED', by:['S2'], act:'`Reject`'},{f:'APPROVED', t:'ENDED', by:['SA'], act:'End it early'}] } ],
+    notes:['Reading only, one department, and every file opened is in the audit log.'] },
+  { id:'account', name:'Sign-in', tracks:[
+    { title:'An account signing in', main:[{s:'SIGNED_OUT'},{s:'SIGNED_IN', by:['E'], act:'Password, then code'},{s:'ENDED', by:['X'], act:'15 minutes idle, or sign out'}],
+      br:[{f:'SIGNED_OUT', t:'PAUSED', by:['X'], act:'5 wrong passwords', note:'15 minutes'},{f:'SIGNED_OUT', t:'PAUSED', by:['X'], act:'5 wrong codes'}] } ] },
+];
+
+/* ───────────────────────── data: rules of the game ───────────────────────── */
+const RULES = [
+  { who:['SA','S2'], t:'IT runs the platform, not the files', d:'A Super Admin opens no document. The only way in is break-glass, which a second Super Admin approves.' },
+  { who:['SA','S2'], t:'Big powers take two people', d:'Project Admin and Auditor roles, Project Admin reading, and break-glass all wait for a second Super Admin.' },
+  { icon:'lock', t:'Nobody grants themselves', d:'No DMS role to yourself, no approving your own request, and linked accounts cannot approve for each other.' },
+  { who:['DA'], t:'The Dept Admin owns the department', d:'Members, permissions, Restricted files, legal hold, blocked files and shares. Never locked out by a deny.' },
+  { who:['C'], t:'Contributors touch only their own', d:'They read every file they may see, but delete, rename and move only what they uploaded.' },
+  { icon:'lock', t:'Other departments do not exist', d:'A file or folder you may not open is “not found”, never “forbidden”.' },
+  { who:['DA'], t:'Restricted means page images', d:'Only the Dept Admin opens a Restricted file whole. Others read watermarked pages with their own name on them.' },
+  { icon:'clock', t:'Clocks and limits', d:'15 minutes idle signs you out. 60 downloads in 10 minutes. Deleted files wait 30 days. A share lasts at most 90 days.' },
+  { icon:'check', t:'Reasons are written down', d:'Return or reject: 10 characters. Legal hold: 10. Release a blocked file: 10. Break-glass: 30.' },
+  { who:['AU'], t:'Everything is logged', d:'Every action, refusals included, in a chained log that only the Auditor reads, and whose integrity anyone with the right can check.' },
+];
+
+/* ───────────────────────── data: side quests ───────────────────────── */
+const QZONES = [['portal','Portal'],['files','More with files'],['admin','Administration'],['safety','Safety nets']];
+const QUESTS = [
+{ zone:'portal', short:'Change password', name:'Change your password', screen:'My profile',
+  goal:'Pick a new password; every other session of yours is signed out.',
+  start:'Signed in', end:'New password in use',
+  steps:[
+    { who:'E', t:'Change the password', where:'My profile',
+      fill:['Current password','New password: at least 10 characters','The new password again'],
+      res:{o:'Password', text:'Changed'},
+      rules:['Every other session of yours is signed out.'] },
+    { who:'E', t:'Sign in elsewhere with the new one', where:'Sign-in page', press:['Sign in to ERP','Verify'],
+      res:{o:'Session', t:'SIGNED_IN'} },
+  ], also:[] },
+{ zone:'portal', short:'Manuals & search', name:'Find an answer in the user manuals', screen:'User manuals',
+  goal:'Open the right manual, or search every manual at once.',
+  start:'Signed in', end:'Page found',
+  steps:[
+    { who:'E', t:'Open a manual', where:'Top menu › User manuals', res:{o:'Manual', text:'Opens in the viewer'} },
+    { who:'E', t:'Search every manual by name', where:'User manuals › search', fill:['A word, e.g. leave'], res:{o:'Results', text:'Manuals and pages'} },
+    { who:'E', opt:true, t:'Say whether it helped', where:'The manual', res:{o:'Feedback', text:'Recorded'} },
+  ], also:[] },
+{ zone:'portal', short:'Directory & calendar', name:'Find a colleague and the next holiday', screen:'Employee directory, Holiday calendar',
+  goal:'Look up a colleague’s extension and plan around the holidays.',
+  start:'Signed in', end:'Number and dates found',
+  steps:[
+    { who:'E', t:'Search the directory', where:'Employee directory', fill:['Name, department or designation'], res:{o:'Results', text:'Name, designation, extension'} },
+    { who:'E', t:'Open the holiday calendar', where:'Holiday Calendar', res:{o:'Calendar', text:'This year’s holidays'},
+      rules:['The calendar can be added to Outlook or a phone calendar.'] },
+  ], also:[] },
+{ zone:'portal', short:'Hindi & accessibility', name:'Use the portal in Hindi, larger or in high contrast', screen:'Top bar',
+  goal:'Switch the language and the reading aids, and find them the same next time.',
+  start:'Any page', end:'Page in Hindi, at the size you like',
+  steps:[
+    { who:'E', t:'Switch to Hindi', where:'Top bar › हिन्दी', press:['हिन्दी'], res:{o:'Interface', text:'In Hindi'},
+      rules:['Documents switches too. File names stay as they were written.'] },
+    { who:'E', t:'Make text larger or raise contrast', where:'Top bar › accessibility controls', res:{o:'Setting', text:'Kept for the next visit'} },
+    { who:'E', opt:true, t:'Choose cookies', where:'Cookie banner, or Cookie settings', res:{o:'Choice', text:'Saved'},
+      rules:['The map on Contact Us loads only after you allow it (`Show the map`).'] },
+  ], also:[] },
+{ zone:'portal', short:'Users & notices', name:'Create a portal user and post a notice', screen:'Admin dashboard',
+  goal:'IT gives a new employee an account and tells everyone something.',
+  start:'A new joiner, or news to share', end:'Account {ACTIVE}, notice on the home page',
+  steps:[
+    { who:'SA', t:'Create the user', where:'Admin dashboard › users', fill:['Name, email, employee details','Password: at least 8 characters'], res:{o:'Account', t:'ACTIVE'},
+      rules:['The person sets up 2FA at the first sign-in (Mission 1).'] },
+    { who:'SA', t:'Post a notice', where:'Notices administration', fill:['Title, text, dates'], res:{o:'Notice', text:'On the Notices page'} },
+    { who:'E', t:'Read the notice', where:'Notices', res:{o:'Notice', text:'Read'} },
+  ], also:[] },
+{ zone:'files', short:'Compare versions', name:'See what changed between two versions', screen:'The file › Versions',
+  goal:'Compare an older and a newer version side by side.',
+  start:'A file with two versions', end:'Changes shown',
+  steps:[
+    { who:'C', t:'Compare two versions', where:'The file › Compare versions', press:['Compare versions','Compare'],
+      fill:['Older version','Newer version'], res:{o:'Changes', text:'Added and removed text marked'} },
+  ], also:[] },
+{ zone:'files', short:'Digital signatures', name:'Check a signed PDF', screen:'The file › Details',
+  goal:'See who signed a PDF, which authority issued their certificate, and whether it changed after signing.',
+  start:'A PDF signed with a DSC or eSign', end:'Signature shown as valid, or the change flagged',
+  steps:[
+    { who:'C', t:'Upload the signed PDF', where:'Documents › Files', press:['Upload files','Upload'], res:{o:'File', t:'AVAILABLE'} },
+    { who:'V', t:'Read the signature panel', where:'The file › Details › Signatures', res:{o:'Signature', text:'Signer and certifying authority'},
+      rules:['A PDF changed after it was signed is flagged as such.'] },
+  ], also:[] },
+{ zone:'files', short:'Type, number & expiry', name:'Document type, automatic number and expiry', screen:'The file › Edit details',
+  goal:'Give a file its type, get its number from the department’s series, and be reminded before it expires.',
+  start:'A file such as a contract or bank guarantee', end:'Number given, reminder set',
+  steps:[
+    { who:'C', t:'Choose the document type', where:'The file › Edit details', press:['Edit details','Save'],
+      fill:['Document type, e.g. Contract','Its fields, such as the end date'], res:{o:'Document number', text:'Given from the series'},
+      rules:['A numbered document keeps its type; only the Dept Admin changes it, and the number stays.'],
+      refuse:['This document already has the number …. Only the Dept Admin can change its type; the number stays.'] },
+    { who:'X', noquiz:true, t:'Expiry reminder', where:'Automatic, every day', res:{o:'Reminder', text:'In the bell and on the file'} },
+    { who:'V', opt:true, t:'Find what is expiring', where:'Documents › Search', fill:['Expiry: already expired, or soon'], res:{o:'Results', text:'Expiring files'} },
+  ], also:[] },
+{ zone:'files', short:'Many files at once', name:'Work on several files at once', screen:'Documents › Files',
+  goal:'Tick files to move, reclassify, delete or download them together.',
+  start:'Files in one folder', end:'All done in one go, or told which ones were skipped',
+  steps:[
+    { who:'C', t:'Tick the files and choose an action', where:'Documents › Files', press:['Move','Change classification','Delete'],
+      res:{o:'Each file', text:'Done, or skipped with the reason'},
+      rules:['Files you may not change are skipped, not silently changed.','`Clear selection` unticks everything.'] },
+    { who:'C', t:'Download them as a ZIP', where:'Documents › Files', press:['Download'], res:{o:'ZIP', text:'Up to 50 files, 200 MB'} },
+  ], also:[] },
+{ zone:'admin', short:'Email & scanner', name:'Let email and the scanner file documents', screen:'Documents › Email and scanner',
+  goal:'Give the department an address or a scanner whose documents land in a chosen folder.',
+  start:'Department workspace', end:'Received documents in the folder',
+  steps:[
+    { who:'DA', t:'Add an address or a scanner', where:'Documents › Email and scanner', press:['Add an email address or a scanner'],
+      fill:['Folder','Classification of the files'], res:{o:'Intake', t:'ACTIVE'} },
+    { who:'X', noquiz:true, t:'Mail and scans picked up every minute', where:'Automatic', res:{o:'Files', text:'In the folder, scanned for viruses'} },
+  ], also:[] },
+{ zone:'admin', short:'Storage & retention', name:'Storage pool and retention rules', screen:'DMS administration › Storage pool, Retention rules',
+  goal:'Size the storage the organisation hands out, and say how long each kind of document is kept.',
+  start:'The DMS in use', end:'Pool and rules set',
+  steps:[
+    { who:'SA', t:'Set the organisation pool', where:'DMS administration › Storage pool', press:['Save pool size'], res:{o:'Pool', text:'Saved'},
+      refuse:['The org pool cannot be smaller than what is already given to projects (…).'] },
+    { who:'SA', t:'Add a retention rule', where:'DMS administration › Retention rules', press:['Save rule'], fill:['Document type','Keep for N years'], res:{o:'Rule', t:'ACTIVE'} },
+    { who:'X', noquiz:true, t:'Monthly retention review', where:'Automatic', res:{o:'List', text:'Documents past their period'} },
+  ], also:[] },
+{ zone:'admin', short:'Encryption keys', name:'Check the encryption keys', screen:'DMS administration › Encryption keys',
+  goal:'See which key protects new files, and whether every key works.',
+  start:'Any time', end:'Keys checked',
+  steps:[
+    { who:'SA', t:'Open the keys panel', where:'DMS administration › Encryption keys', res:{o:'Panel', text:'Key that protects new files, files by key'},
+      rules:['A key shown as missing means its files cannot be opened until it is put back.','Changing keys is done by IT on the server, not from this page.'] },
+  ], also:[] },
+{ zone:'safety', short:'Break-glass', name:'Break-glass: emergency read access', screen:'DMS administration › Break-glass access',
+  goal:'In an emergency a Super Admin reads one department’s files for a short window, with a second Super Admin’s approval.',
+  start:'An incident, order or case', end:'Access {EXPIRED}, every file opened logged',
+  steps:[
+    { who:'SA', t:'Ask for emergency read access', where:'DMS administration › Break-glass access', press:['Ask for emergency read access','Send request'],
+      fill:['Department','Reason: at least 30 characters, with the case, incident or order number'],
+      res:{o:'Request', t:'PENDING'},
+      refuse:['Write the reason in full (at least 30 characters): the case, incident or order number, and what you need to see.','Your admin account is less than 7 days old. A longer-standing Super Admin must make this request.'] },
+    { who:'S2', t:'Approve the request', where:'DMS administration › Break-glass access', press:['Approve'],
+      res:{o:'Request', f:'PENDING', t:'APPROVED'},
+      refuse:['A second Super Admin must decide. You cannot approve your own request.'] },
+    { who:'SA', t:'Read what is needed', where:'Documents', res:{o:'Access', text:'Reading only, for at most 2 hours'} },
+    { who:'X', noquiz:true, t:'The window closes', where:'Automatic', res:{o:'Access', f:'APPROVED', t:'EXPIRED'} },
+  ], also:[] },
+{ zone:'safety', short:'Project Admin reading', name:'Let the Project Admin read documents', screen:'DMS administration › Overview',
+  goal:'Turn on reading for a project’s Project Admins, with a second Super Admin.',
+  start:'A project whose Project Admin needs to read', end:'Setting {ON}: reading only',
+  steps:[
+    { who:'SA', t:'Turn on “Project Admin access to documents”', where:'DMS administration › the project', press:['Save'],
+      res:{o:'Setting', t:'PENDING'},
+      rules:['Saved. Letting Project Admins read documents takes effect when a second Super Admin approves it.'] },
+    { who:'S2', t:'Approve it', where:'DMS administration › Overview › Waiting for a second Super Admin', press:['Approve'],
+      res:{o:'Setting', f:'PENDING', t:'ON'} },
+    { who:'PA', t:'Read the project’s files', where:'Documents', res:{o:'Access', text:'Reading only, every department of the project'},
+      rules:['No upload, no delete, no change of any kind.'] },
+  ], also:[] },
+{ zone:'safety', short:'Leavers & movers', name:'Leavers and movers from the HR export', screen:'Server job (erp_sync)',
+  goal:'People who leave lose access; people who move lose their old department.',
+  start:'An HR export with leavers and movers', end:'Access matches HR',
+  steps:[
+    { who:'X', noquiz:true, t:'Apply the HR export', where:'Automatic', res:{o:'Roles', text:'Leavers removed, movers out of the old department'},
+      rules:['An employee in the file but not in the portal is skipped and reported.'] },
+    { who:'DA', t:'Re-add a mover where needed', where:'Documents › Members', press:['Add a member'], res:{o:'Member', t:'ACTIVE'} },
+  ], also:[] },
+];
+
+// The DMS administration page's tabs, in its order, and the missions or side quests that play each.
+const OTHERS = [
+  ['Create project', ['m2']],
+  ['Add department', ['m2']],
+  ['Roles and people', ['m3']],
+  ['Retention rules', ['q11']],
+  ['Storage pool', ['q11']],
+  ['Break-glass access', ['q13']],
+  ['Encryption keys', ['q12']],
+  ['Audit log', ['m10']],
+];
+
+/* ───────────────────────── data: the complete cycle ───────────────────────── */
+const CPHASES = [['setup','Once per project'],['month','Every day'],['wrong','When something goes wrong']];
+const CYCLE = [
+{ phase:'setup', t:'Sign in', ends:'Signed in with 2FA', see:['m1','q1'],
+  path:[
+    ['E','Turn on 2FA','First sign-in: password, then scan the QR code and type the code. 2FA is {ON}.'],
+    ['E','Keep the backup codes','The backup codes are shown once. Save them away from the phone.'],
+  ],
+  edges:[
+    { if:'Five wrong passwords', then:'The account pauses for 15 minutes. The message is the same as for a wrong password.' },
+    { if:'Five wrong codes', then:'Sign-in pauses, and the password is asked again after each wrong code.', refuse:'The code was not accepted. Sign in again and enter the current code from your app, or an unused backup code.' },
+    { if:'The phone is lost', then:'`Lost your phone? Use a backup code`, then ask IT to reset 2FA.' },
+    { if:'The password is forgotten', then:'`Forgot password?` sends a link valid for 30 minutes, and answers the same for any email.' },
+    { if:'Nobody touches the page for 15 minutes', then:'Signed out. Documents says “Your session ended”.' },
+  ] },
+{ phase:'setup', t:'Create the project and departments', ends:'Project and departments {ACTIVE}', see:['m2'],
+  path:[
+    ['SA','Create the project','`New project`: code, name, storage. The project is {ACTIVE}.'],
+    ['SA','Give the Project Admin role','`Give role`: it waits, {PENDING}, for a second Super Admin.'],
+    ['S2','Approve the grant','A second Super Admin approves. The role is {ACTIVE}.'],
+    ['PA','Add the departments','`Add department`: each gets the five standard folders.'],
+  ],
+  edges:[
+    { if:'The project code is taken', then:'Refused.', refuse:'Project code TEST01 is already used.' },
+    { if:'The same Super Admin tries to approve', then:'Refused: a second Super Admin decides.' },
+    { if:'A Super Admin gives themselves a role', then:'Refused.', refuse:'You cannot give yourself a DMS role. Another Super Admin has to do it.' },
+    { if:'Not enough storage is left', then:'Refused, with the space still free.', refuse:'Not enough space left in this project (… free).' },
+  ] },
+{ phase:'setup', t:'Appoint people and shape folders', ends:'Members in place, folders set', see:['m3','m4'],
+  path:[
+    ['PA','Appoint the Dept Admin','`Give role` › Dept Admin: active at once.'],
+    ['DA','Add members','`Add a member`: contributors and viewers by employee ID or email.'],
+    ['DA','Set folder permissions','`Folder permissions`: deny or allow, or stop inheritance.'],
+  ],
+  edges:[
+    { if:'A Super Admin tries to appoint a Dept Admin', then:'Refused: only a Project Admin of the project can.', refuse:'Only a Project Admin of this project can appoint a Dept Admin.' },
+    { if:'The employee ID or email matches nobody, or two people', then:'Refused.', refuse:'No single employee matches that employee ID or email.' },
+    { if:'A member is denied a folder', then:'It disappears for them, all the way down. The Dept Admin still sees it.' },
+  ] },
+{ phase:'month', t:'Upload and change files', ends:'File {AVAILABLE} at its newest version', see:['m5'],
+  path:[
+    ['C','Upload','`Upload files`, with a classification. The file is scanned.'],
+    ['C','Check out and add a version','`Check out`, `New version`, `Check in`.'],
+  ],
+  edges:[
+    { if:'The type is not allowed or the file is over 500 MB', then:'Refused before upload.' },
+    { if:'The name is already in the folder', then:'Refused.', refuse:'A file named … is already in this folder. Upload it as a new version or rename it first.' },
+    { if:'A virus is found', then:'The file is {QUARANTINED} in Blocked files; only the Dept Admin can release it.' },
+    { if:'Someone else has it checked out', then:'No new version.', refuse:'This file is checked out by someone else.' },
+    { if:'The department is out of storage', then:'Refused.', refuse:'Not enough storage left in this department…' },
+  ] },
+{ phase:'month', t:'Find and read', ends:'File opened as its classification allows', see:['m6'],
+  path:[
+    ['V','Search','`Search documents`: name, number, type, tag or a word inside.'],
+    ['V','Preview or download','`Preview`, `Download`: every opening is logged.'],
+  ],
+  edges:[
+    { if:'The file is Restricted', then:'No preview or download: watermarked page images with the reader’s name.' },
+    { if:'More than 60 downloads in 10 minutes', then:'Downloads pause for a while.' },
+    { if:'The file is Confidential or Restricted', then:'Search does not look inside it.' },
+    { if:'A link to another department’s file', then:'“Not found”.' },
+  ] },
+{ phase:'month', t:'Review', ends:'Review {APPROVED}, record sealed', see:['m7'],
+  path:[
+    ['C','Send for review','1 to 10 reviewers, one after another or all at once.'],
+    ['V','Approve','Each reviewer in turn: `Approve`.'],
+    ['DA','Final approval','The last approval seals the record.'],
+  ],
+  edges:[
+    { if:'A reviewer acts before their turn', then:'Refused.' },
+    { if:'Return for changes or reject', then:'A remark of 10 characters is required.' },
+    { if:'A new version is uploaded', then:'The review becomes {OUTDATED}.' },
+    { if:'A second review is sent on the same file', then:'Refused: one open review per file.' },
+  ] },
+{ phase:'month', t:'Share, protect, clean up', ends:'File shared, held or in the bin', see:['m8','m9'],
+  path:[
+    ['DA','Share outside the department','`Share`: one person, 1 to 90 days, with a reason.'],
+    ['DA','Classify and hold','`Change classification` › Restricted; `Put under legal hold`.'],
+    ['C','Delete what is not needed','`Delete`: 30 days in the recycle bin.'],
+  ],
+  edges:[
+    { if:'Sharing a Restricted file', then:'Not possible; making a shared file Restricted ends the share.' },
+    { if:'Deleting a file under legal hold', then:'Refused until the hold is lifted.' },
+    { if:'A contributor deletes someone else’s file', then:'Not offered.' },
+    { if:'Restored within 30 days', then:'Back in its folder, as it was.' },
+  ] },
+{ phase:'wrong', t:'Emergencies and oversight', ends:'Everything accounted for in the log', see:['q13','m10'],
+  path:[
+    ['SA','Ask for break-glass','Reason of 30 characters, one department.'],
+    ['S2','Approve break-glass','Reading only, 2 hours at most.'],
+    ['AU','Check the log','`Verify log integrity`; `Export CSV`.'],
+  ],
+  edges:[
+    { if:'The admin account is under 7 days old', then:'It can neither ask for nor approve break-glass.' },
+    { if:'An entry in the log was altered', then:'The integrity check names it.' },
+    { if:'Someone without the Auditor role opens the log', then:'“You are not authorised to see this page.” A Super Admin may only run the check.' },
+  ] },
+];
+
+/* ───────────────────────── helpers ───────────────────────── */
+const KEY = 'sjvn-erp-playbook-v1';
+const P = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { v = {}; } return Object.assign({ done:{}, best:0, theme:'', lastM:0 }, v); })();
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) { /* storage blocked: progress lives for this visit only */ } };
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const REDUCE = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)').matches : false;
+
+const ICON = {
+  lock:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+  login:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5H13v11H9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M2 8h8M7 4.8 10.2 8 7 11.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  check:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.2 8.4 3 3 6.6-6.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  play:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>',
+  clock:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 4.6V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  auto:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12.2 1.6v3.2H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  sun:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  moon:'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z" fill="currentColor"/></svg>',
+};
+const KIND = {};
+'APPROVED ACTIVE AVAILABLE CHECKED_IN ON SIGNED_IN INTACT RELEASED'.split(' ').forEach((k) => { KIND[k] = 'good'; });
+'REJECTED QUARANTINED WITHDRAWN OUTDATED PURGED PAUSED ENDED EXPIRED RESTRICTED'.split(' ').forEach((k) => { KIND[k] = 'bad'; });
+'PENDING IN_REVIEW WAITING RETURNED CHECKED_OUT ON_HOLD DELETED SCANNING CONFIDENTIAL'.split(' ').forEach((k) => { KIND[k] = 'wait'; });
+'OFF SIGNED_OUT PUBLIC INTERNAL'.split(' ').forEach((k) => { KIND[k] = 'start'; });
+
+const st = (s, big) => `<span class="st ${KIND[s] || ''}${big ? ' big' : ''}">${esc(String(s).replace(/_/g, ' '))}</span>`;
+const fmt = (s) => esc(s)
+  .replace(/`([^`]+)`/g, '<span class="ui">$1</span>')
+  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  .replace(/\{([A-Z][A-Z0-9_]*)\}/g, (m, t) => st(t));
+const rb = (k, size = '') => `<span class="rb ${size}" style="--c:var(--c-${R[k].c})" role="img" aria-label="${esc(R[k].name)}" title="${esc(R[k].name)}">${k === 'X' ? ICON.auto : R[k].b}</span>`;
+const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
+const crore = (n) => `₹${(n / 1e7).toFixed(2)} Cr`;
+const shuffle = (a) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+
+// Missions and side quests play on one engine: each has an id ("m3", "q7") and
+// its own list. A mission's progress stays under its number, as it always was.
+MISSIONS.forEach((m) => { m.id = 'm' + m.n; m.kind = 'Mission'; m.list = MISSIONS; });
+QUESTS.forEach((q, i) => { q.n = i + 1; q.id = 'q' + q.n; q.kind = 'Quest'; q.list = QUESTS; });
+const BOOK = Object.fromEntries([...MISSIONS, ...QUESTS].map((m) => [m.id, m]));
+// The full cycle plays on the same engine: one run through every stage's path,
+// from the Full cycle page (its home), each step keeping its stage.
+const RUN = { id:'run', kind:'Cycle', n:1, home:'cycle', name:'The full cycle', short:'Full cycle', screen:'', also:[],
+  steps:CYCLE.flatMap((c, ci) => c.path.map(([who, t, how]) => ({ who, t, how, stage:ci }))) };
+RUN.list = [RUN];
+BOOK.run = RUN;
+const doneKey = (m) => (m.kind === 'Mission' ? m.n : m.id);
+const isDone = (m) => !!P.done[doneKey(m)];
+const zoneName = (m) => (m.kind === 'Mission' ? (m.zone === 'setup' ? 'One-time setup' : 'Every day') : 'Side quest · ' + QZONES.find(([z]) => z === m.zone)[1]);
+const playersOf = (m) => [...new Set(m.steps.map((s) => s.who))];
+// Who is logged in when step i starts: the last person to act. An automatic step
+// needs nobody, so whoever was logged in before it still is.
+const humanBefore = (m, i) => { for (let k = i - 1; k >= 0; k--) if (m.steps[k].who !== 'X') return m.steps[k].who; return null; };
+const loginsIn = (m) => m.steps.filter((s, i) => s.who !== 'X' && humanBefore(m, i) !== s.who).length;
+const loginHint = (k) => k === 'X' ? 'No log-in: the platform does this on its own.'
+  : `Sign in as ${R[k].demo}: email, password, then the code from the authenticator app.`;
+// The screens a step names, as the portal's own menu addresses them
+// (frontend/src/components/Layout.jsx). The portal copy links each step to its
+// screen and to the feedback form; the offline copy has no portal to open.
+const ON_PORTAL = false;
+const SCREENS = { SJVN:{} };
+const PORTAL_OF = {};
+// Pages the Compliance Desk opens as its own tabs.
+const WITHIN = { '/reia/contract-compliance':'/reia/compliance', '/reia/cerc-compliance':'/reia/compliance', '/reia/form-iv':'/reia/compliance' };
+const EVERYWHERE = /^(The bell|Top bar|The banner in the top bar)/;
+// The first screen a place names, read left to right ("Month-Close Board ›
+// Reconciliation" is the board), sharpened by a later one at the same address
+// ("Master Data › Holidays & Working Calendar" is the holidays tab). "The LPS
+// bill" and the like are bills, on Billing & Invoicing. Something in the top
+// bar is on every screen, so it has no link: { none:true }.
+function placeLink(place) {
+  const parts = String(place || '').split(/ › |, then |, and /).map((p) => p.trim());
+  if (EVERYWHERE.test(parts[0])) return { none:true };
+  const side = parts.includes('Seller Portal') ? 'S' : parts.includes('Buyer Portal') ? 'B' : 'SJVN';
+  const map = SCREENS[side];
+  let hit = null;
+  for (const part of parts) {
+    let name = [part, ...part.split(' / ')].find((n) => map[n]);
+    if (!name && side === 'SJVN' && !hit && /^(The|Each)\b.*\bbill$/.test(part)) name = 'Billing & Invoicing';
+    if (!name && part === 'Every REIA screen') name = 'REIA Dashboard';
+    const firm = hit && hit.name !== PORTAL_OF[side];
+    if (!name) { if (firm) break; continue; }
+    const url = map[name];
+    if (!firm || url.startsWith(hit.url + '?') || url.startsWith(hit.url + '/') || WITHIN[url] === hit.url) hit = { side, name, url };
+    else break;
+  }
+  return hit;
+}
+/** Where step s of m is on the portal: its own place, else the mission's screen, else the company's portal. */
+function stepLink(m, s) {
+  if (s.who === 'X') return null;
+  const side = 'SJVN';
+  const own = placeLink(s.where);
+  if (own && own.none) return null;
+  if (own && (own.side === side || own.url === '/login')) return own;
+  const main = placeLink(m.screen);
+  if (main && !main.none && main.side === side) return main;
+  return side === 'SJVN' ? null : { side, name:PORTAL_OF[side], url:SCREENS[side][PORTAL_OF[side]] };
+}
+// A full-cycle step is numbered within its stage: FC6.3 is stage 6, step 3.
+const stepId = (m, i) => (m.kind === 'Cycle'
+  ? `FC${m.steps[i].stage + 1}.${i - m.steps.findIndex((x) => x.stage === m.steps[i].stage) + 1}`
+  : `${m.kind === 'Quest' ? 'Q' : 'M'}${m.n}.${i + 1}`);
+function feedbackUrl(m, s, i) {
+  const from = `SJVN ERP Playbook ${stepId(m, i)} · ${m.short} · ${s.t}`.slice(0, 200);
+  return '/feedback?from=' + encodeURIComponent(from);
+}
+// Who logs in for step i, as the drawer and the printed copy say it.
+function loginLine(m, i) {
+  const s = m.steps[i]; const before = humanBefore(m, i);
+  return s.who === 'X' ? loginHint('X') : before === s.who ? 'Same log-in as the step before.' : `${before ? `Log out of ${R[before].short}. ` : ''}${loginHint(s.who)}`;
+}
+// "My steps": the role a tester picked, kept with their progress.
+const isMine = (s) => !!P.me && (s.who === P.me || (s.alt || []).includes(P.me));
+function sessions(filter) {
+  const out = [];
+  MISSIONS.forEach((m) => {
+    if (filter !== 'all' && m.zone !== filter) return;
+    m.steps.forEach((s, i) => {
+      const last = out[out.length - 1];
+      if (last && last.who === s.who) last.items.push({ m, s, i });
+      else out.push({ who:s.who, items:[{ m, s, i }] });
+    });
+  });
+  return out;
+}
+const TOTAL_STEPS = MISSIONS.reduce((a, m) => a + m.steps.length, 0);
+const LOGINS = sessions('all').filter((s) => s.who !== 'X').length;
+const QUEST_STEPS = QUESTS.reduce((a, q) => a + q.steps.length, 0);
+const MAXXP = (TOTAL_STEPS + QUEST_STEPS + RUN.steps.length) * 10 + 100;
+const RANKS = [[0,'Newcomer'],[0.2,'Member'],[0.45,'Power user'],[0.7,'Admin-ready'],[1,'ERP Pro']];
+const xpNow = () => [...MISSIONS, ...QUESTS, RUN].reduce((a, m) => a + (isDone(m) ? m.steps.length * 10 : 0), 0) + (P.best || 0) * 10;
+const rankOf = (x) => { let r = RANKS[0][1]; RANKS.forEach(([t, n]) => { if (x / MAXXP >= t - 1e-9) r = n; }); return r; };
+
+/* ───────────────────────── shell ───────────────────────── */
+const TABS = [['map','Map'],['cycle','Full cycle'],['find','Find a step'],['missions','Missions'],['players','Players'],['powers','Powers'],['lifecycles','Lifecycles'],['relay','Log-in relay'],['money','Who can open it'],['quests','Side quests'],['quiz','Quiz']];
+const app = $('#app'); const drawer = $('#drawer'); const scrim = $('#scrim'); const hud = $('#hud'); const sw = $('#switch');
+let current = 'map';
+
+function paintXP() {
+  const x = xpNow();
+  $('#xp').innerHTML = `<b>${esc(rankOf(x))}</b><span class="xp-bar"><i style="width:${Math.min(100, x / MAXXP * 100).toFixed(1)}%"></i></span><span class="xp-n">${x} / ${MAXXP} XP</span>`;
+}
+function paintTheme() {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  $('#theme').innerHTML = dark ? ICON.sun : ICON.moon;
+  $('#theme').setAttribute('aria-label', dark ? 'Switch to light' : 'Switch to dark');
+}
+function paintTabs() {
+  const sec = /^m\d+$/.test(current) ? 'missions' : /^q\d+$/.test(current) ? 'quests' : current;
+  $('#tabs').innerHTML = TABS.map(([id, label]) => `<button class="tab" type="button" data-go="${id}"${id === sec ? ' aria-current="page"' : ''}>${label}</button>`).join('');
+}
+
+function go(token, push = true) {
+  if (token === 'run') token = 'cycle';
+  if (token === 'missions') token = 'm' + (P.lastM || (MISSIONS.find((m) => !isDone(m)) || MISSIONS[0]).n);
+  const views = { map:viewMap, cycle:viewCycle, find:viewFind, players:viewPlayers, powers:viewPowers, lifecycles:viewLife, relay:viewRelay, money:viewMoney, quests:viewSide, quiz:viewQuiz };
+  const playable = /^[mq]\d+$/.test(token);
+  if (!playable && !views[token]) token = 'map';
+  if (playable && !BOOK[token]) token = token[0] === 'q' ? 'quests' : 'm1';
+  exitPlay();
+  closeDrawer(true);
+  current = token;
+  const book = BOOK[token];
+  app.innerHTML = book ? viewMission(token) : views[token]();
+  if (book && book.kind === 'Mission') { P.lastM = book.n; save(); }
+  after(token);
+  paintTabs(); paintXP();
+  window.scrollTo(0, 0);
+  if (push) { try { history.pushState(null, '', '#' + token); } catch (e) { /* framed: keep state in the page */ } }
+}
+function after(token) {
+  if (token === 'powers') paintPowers();
+  if (token === 'money') paintMoney();
+  if (token === 'find') paintFind();
+  if (/^[mq]\d+$/.test(token)) fitLanes();
+}
+// Side-by-side lanes need about 200px a role; narrower, the cards stack and keep their lane as a stagger.
+function fitLanes() {
+  const w = $('.lanes-wrap'); if (!w) return;
+  w.classList.toggle('stack', w.clientWidth < Number(w.dataset.cols) * 200 + 10);
+}
+window.addEventListener('resize', fitLanes);
+
+/* ───────────────────────── view: map ───────────────────────── */
+const POS = { 1:[140,150], 2:[360,150], 3:[580,150], 4:[800,150], 5:[800,330], 6:[540,330], 7:[280,330], 8:[280,540], 9:[540,540], 10:[800,540] };
+function mapSvg() {
+  const chev = (x, y, r) => `<path class="chev" d="M-5 -7 L4 0 L-5 7" transform="translate(${x} ${y}) rotate(${r})"/>`;
+  const badge = (k, x, y) => `<g class="bdg" style="--c:var(--c-${R[k].c})"><circle cx="${x}" cy="${y}" r="10"/><text x="${x}" y="${y + 3.6}" text-anchor="middle">${k === 'X' ? '↻' : R[k].b}</text></g>`;
+  let s = `<svg viewBox="20 24 990 640" role="group" aria-label="Line map: setup stations 1 to 4 lead into a daily loop of stations 5 to 10">`;
+  s += `<path class="ln-setup" d="M 52 150 H 800 V 330"/>`;
+  s += `<path class="ln-loop" d="M 196 330 H 884 A 56 56 0 0 1 940 386 V 484 A 56 56 0 0 1 884 540 H 196 A 56 56 0 0 1 140 484 V 386 A 56 56 0 0 1 196 330 Z"/>`;
+  s += `<path class="ln-term" d="M 52 132 V 168"/>`;
+  s += [chev(250,150,0), chev(470,150,0), chev(690,150,0), chev(800,240,90), chev(670,330,180), chev(410,330,180), chev(140,435,90), chev(410,540,0), chev(670,540,0), chev(940,435,-90)].join('');
+  s += `<text class="m-note" x="60" y="196">ONE-TIME SETUP · PER PROJECT</text>`;
+  s += `<text class="m-water" x="540" y="476" text-anchor="middle">EVERY DAY</text>`;
+  s += `<text class="m-note" transform="translate(976 435) rotate(-90)" text-anchor="middle">NEXT FILE</text>`;
+  MISSIONS.forEach((m) => {
+    const [x, y] = POS[m.n];
+    const above = m.n <= 4;
+    const pl = playersOf(m);
+    const bw = 23; const bx0 = x - ((pl.length - 1) * bw) / 2;
+    const yb = above ? y - 40 : y + 44; const yn = above ? y - 64 : y + 78; const ym = above ? y - 88 : y + 100;
+    const done = !!P.done[m.n];
+    s += `<a class="stn${done ? ' done' : ''}" href="#m${m.n}" data-go="m${m.n}" aria-label="Mission ${m.n}: ${esc(m.name)}${done ? ', done' : ''}">`;
+    if (m.n === 5) s += `<circle class="stn-x" cx="${x}" cy="${y}" r="32"/>`;
+    s += `<circle class="stn-c" cx="${x}" cy="${y}" r="22"/><text class="stn-n" x="${x}" y="${y + 6.5}" text-anchor="middle">${done ? '✓' : m.n}</text>`;
+    s += `<text class="stn-name" x="${x}" y="${yn}" text-anchor="middle">${esc(m.short)}</text>`;
+    s += `<text class="stn-meta" x="${x}" y="${ym}" text-anchor="middle">${m.steps.length} steps · ${loginsIn(m)} log-ins</text>`;
+    s += pl.map((k, i) => badge(k, bx0 + i * bw, yb)).join('');
+    s += `</a>`;
+  });
+  return s + `</svg>`;
+}
+function mapList() {
+  const item = (m) => `<a class="ll-i ${m.zone}${P.done[m.n] ? ' done' : ''}" href="#m${m.n}" data-go="m${m.n}"><span class="ll-n">${P.done[m.n] ? '✓' : m.n}</span><span class="ll-t"><b>${esc(m.short)}</b><small>${m.steps.length} steps · ${loginsIn(m)} log-ins</small></span><span class="ll-b">${playersOf(m).map((k) => rb(k, 'xs')).join('')}</span></a>`;
+  return `<div class="ll"><p class="ll-h">One-time setup · per project</p>${MISSIONS.filter((m) => m.zone === 'setup').map(item).join('')}<p class="ll-h">Every day · then back to Upload</p>${MISSIONS.filter((m) => m.zone === 'month').map(item).join('')}</div>`;
+}
+function viewMap() {
+  const stats = [[MISSIONS.length,'missions'],[TOTAL_STEPS,'steps'],[ROLE_ORDER.length,'players'],[LOGINS,'log-ins, full run']];
+  const x = xpNow(); const doneN = MISSIONS.filter(isDone).length; const next = MISSIONS.find((m) => !isDone(m));
+  const questsN = QUESTS.filter(isDone).length;
+  return `
+  <section class="intro">
+    <div>
+      <p class="eyebrow">SJVN · ERP portal · Document Management System</p>
+      <h1>How work moves in the portal, from first sign-in to a sealed audit log</h1>
+      <p class="lede">Every employee signs in with 2FA. Each project’s departments keep their documents in their own workspace, which nobody outside can see. Four stations set a project up once. Six repeat every day. Open a station to play it step by step: who signs in, which screen, which button, what changes.</p>
+      <div class="me">
+        <div><small>Your rank</small><b>${esc(rankOf(x))}</b></div>
+        <span class="me-bar" aria-hidden="true"><i style="width:${Math.min(100, x / MAXXP * 100).toFixed(1)}%"></i></span>
+        <div class="me-n"><b>${doneN}</b> of ${MISSIONS.length} missions done · <b>${questsN}</b> of ${QUESTS.length} side quests · best quiz <b>${P.best || 0}</b>/10 · ${x} XP</div>
+        <button class="btn primary" type="button" data-go="m${next ? next.n : 1}">${ICON.play} ${next ? `Next: ${esc(next.short)}` : 'Replay mission 1'}</button>
+      </div>
+      <p class="cy-cta"><button class="btn" type="button" data-play="run">${ICON.play} Play the whole cycle in one go</button> <button class="lnk" type="button" data-go="cycle">or read it on one page, every exception included →</button></p>
+    </div>
+    <div class="stats">${stats.map(([n, l]) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`).join('')}</div>
+  </section>
+  <section class="mapbox" aria-label="Line map">
+    <div class="map-top"><h2>The line map</h2>
+      <div class="legend"><span class="lgd"><i class="s"></i>Setup, once per project</span><span class="lgd"><i></i>Daily loop</span><span class="lgd">${rb('C','xs')}Who acts at the station</span><span class="lgd"><i class="d"></i>Mission marked done</span></div>
+    </div>
+    <div class="map-svg">${mapSvg()}</div>
+    ${mapList()}
+  </section>
+  <section class="blk">
+    <div class="blk-h"><h2>The players</h2><button class="lnk" type="button" data-go="players">Every power, role by role →</button></div>
+    <div class="roster">${ROLE_ORDER.map((k) => `<button class="rcard" type="button" data-player="${k}" style="--c:var(--c-${R[k].c})">${rb(k,'lg')}<span><b>${esc(R[k].name)}</b><small>${esc(R[k].cls)} · ${esc(R[k].level)}</small></span></button>`).join('')}</div>
+  </section>
+  <section class="blk">
+    <div class="blk-h"><h2>Rules of the game</h2><p>The platform enforces each of these. Nobody can skip them.</p></div>
+    <div class="rules">${RULES.map((r) => `<div class="rule"><div class="rw">${r.who ? r.who.map((k) => rb(k,'sm')).join('') : ICON[r.icon]}</div><b>${esc(r.t)}</b><p>${fmt(r.d)}</p></div>`).join('')}</div>
+  </section>`;
+}
+
+/* ───────────────────────── view: mission ───────────────────────── */
+function resHtml(r) {
+  if (!r) return '';
+  return `<span>${esc(r.o)}:</span> ${r.text ? `<strong>${esc(r.text)}</strong>` : `${r.f ? st(r.f) + '<span class="arw">→</span>' : ''}${st(r.t)}`}`;
+}
+// from: who is logged in before the hand-off (null: nobody yet).
+function handLabel(from, to) {
+  if (to === 'X') return { cls:'auto', html:`${ICON.auto} Automatic` };
+  return { cls:'', html:`${rb(to,'xs')} ${!from ? 'Log in as' : from === to ? 'Back to' : 'Log out, log in as'} ${esc(R[to].short)}` };
+}
+function stepCard(m, s, i) {
+  return `<button class="step${s.opt ? ' opt' : ''}" type="button" data-step="${m.id}:${i}" style="--c:var(--c-${R[s.who].c})">
+    <span class="sc-top">${rb(s.who,'sm')}<span class="sc-who">${esc(R[s.who].short)}</span><span class="sc-no">${m.kind === 'Quest' ? 'Q' : ''}${m.n}.${i + 1}</span>${s.opt ? '<span class="tag">If needed</span>' : ''}${s.alt ? `<span class="tag">or ${s.alt.map((k) => esc(R[k].short)).join(', ')}</span>` : ''}${s.block ? `<span class="sc-lock" title="Blocked for the wrong role: open for details">${ICON.lock}</span>` : ''}<span class="sc-go" aria-hidden="true">›</span></span>
+    <span class="sc-t">${fmt(s.t)}</span>
+    ${s.press ? `<span class="sc-press">${s.press.map((p) => `<span class="ui">${esc(p)}</span>`).join('<span class="sep">›</span>')}</span>` : ''}
+    ${s.res ? `<span class="sc-res">${resHtml(s.res)}</span>` : ''}
+    ${s.block ? `<span class="sc-block">${ICON.lock}<span>${fmt(s.block)}</span></span>` : ''}
+  </button>`;
+}
+function missionExtra(m) {
+  const tbl = (head, rows) => `<div class="tbl-wrap" style="border:0"><table class="tier"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x, i) => `<td>${i ? (x === 1 ? ICON.check : x === 0 ? '<span class="no">–</span>' : esc(x)) : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  if (m.extra === 'signin') return `<section class="panel blk"><h3>${ICON.clock} The sign-in limits</h3><div class="calc">
+    <div><span>Wrong passwords<small>the same message as a wrong password, so nobody learns who has an account</small></span><span class="v">5 → 15 min pause</span></div>
+    <div><span>Wrong 2FA codes<small>the password is asked again after each one</small></span><span class="v">5 → pause</span></div>
+    <div><span>Failures from one network address</span><span class="v">40 in 15 min</span></div>
+    <div><span>Password reset link</span><span class="v">30 min, once</span></div>
+    <div><span>Idle sign-out</span><span class="v">15 min</span></div>
+    <div><span>New password (change)<small>signs out your other sessions</small></span><span class="v">10+ characters</span></div></div></section>`;
+  if (m.extra === 'roles') return `<section class="panel blk"><h3>What each workspace role starts with</h3>${tbl(['Right','Viewer','Contributor','Dept Admin'], [
+    ['See, preview, download',1,1,1],['Upload, new version, create folders',0,1,1],['Rename, move, delete',0,'own files',1],['Restore from the bin',0,0,1],['Manage folder permissions',0,0,1],['Open Restricted files whole',0,0,1],['Share outside the department',0,0,1]])}
+    <p class="lede" style="font-size:15px">Folder permissions only narrow or widen these inside one folder. Deny beats allow. A Dept Admin is never locked out.</p></section>`;
+  if (m.extra === 'limits') return `<section class="panel blk"><h3>Upload limits</h3><div class="calc">
+    <div><span>Largest file<small>sent in pieces, resumes after a dropped connection</small></span><span class="v">500 MB</span></div>
+    <div><span>File types</span><span class="v">${TYPES.join(', ')}</span></div>
+    <div><span>Downloads<small>then a pause</small></span><span class="v">60 in 10 min</span></div>
+    <div><span>ZIP download</span><span class="v">50 files, 200 MB</span></div>
+    <div><span>Recycle bin</span><span class="v">30 days</span></div></div></section>`;
+  if (m.extra === 'review') return `<section class="panel blk"><h3>Two ways to review</h3><div class="xgrid">
+    <div><p class="eyebrow">One after another</p><div class="flow">${['C','V','DA'].map((k) => `<span class="fchip">${rb(k,'xs')} ${esc(R[k].short)}</span>`).join('<span class="farr">→</span>')}</div><ul style="margin-top:10px"><li>Each reviewer is notified when the step before is approved.</li></ul></div>
+    <div><p class="eyebrow">All at once</p><div class="flow"><span class="fchip">${rb('C','xs')} Contributor</span><span class="farr">→</span><span class="fchip">${rb('V','xs')}${rb('DA','xs')} everyone together</span></div><ul style="margin-top:10px"><li>Approved when every reviewer approves.</li></ul></div></div>
+    <p class="lede" style="font-size:15px">1 to 10 reviewers. Return or reject needs a 10-character remark; withdraw, a 5-character reason. A new version makes the review outdated.</p></section>`;
+  if (m.extra === 'classes') return `<section class="panel blk"><h3>The four classifications</h3>${tbl(['','Public','Internal','Confidential','Restricted'], [
+    ['Preview and download for members',1,1,1,'Dept Admin only'],['Others in the department','','','','watermarked pages'],['Searched inside',1,1,0,0],['Can be shared outside',1,1,'no download',0]])}</section>`;
+  return '';
+}
+function viewMission(id) {
+  const m = BOOK[id]; const n = m.n; const L = m.list;
+  const word = m.kind === 'Quest' ? 'quest' : 'mission';
+  const cols = playersOf(m);
+  const colOf = (k) => cols.indexOf(k) + 1;
+  let row = 2; const cells = [];
+  m.steps.forEach((s, i) => {
+    const prev = m.steps[i - 1];
+    if (prev && prev.who !== s.who) {
+      const a = colOf(prev.who); const b = colOf(s.who);
+      const lo = Math.min(a, b); const hi = Math.max(a, b);
+      const h = handLabel(humanBefore(m, i), s.who);
+      cells.push(`<div class="hand ${b > a ? 'fwd' : 'back'}" style="--a:${lo};--b:${hi + 1};--k:${hi - lo + 1};--l0:${lo - 1};--h0:${hi - 1};--row:${row}"><span class="ln"></span><span class="pill ${h.cls}" title="${esc(loginHint(s.who))}">${h.html}</span></div>`);
+      row++;
+    }
+    cells.push(`<div class="cell${isMine(s) ? ' me' : ''}" style="--col:${colOf(s.who)};--i:${colOf(s.who) - 1};--row:${row}">${stepCard(m, s, i)}</div>`);
+    row++;
+  });
+  const heads = cols.map((k, i) => `<div class="lhead" style="--col:${i + 1}">${rb(k,'lg')}<b>${esc(R[k].short)}</b><small>${esc(R[k].side === 'Company' ? 'company log-in' : R[k].side === 'System' ? 'no log-in' : 'SJVN log-in')}</small></div>`).join('');
+  const rails = cols.map((k, i) => `<span class="rail" style="--col:${i + 1};--i:${i};--end:${row};--c:var(--c-${R[k].c})"></span>`).join('');
+  const blocks = m.steps.filter((s) => s.block);
+  const done = isDone(m);
+  const mine = P.me && m.steps.some(isMine);
+  const main = ON_PORTAL ? placeLink(m.screen) : null;
+  return `
+  <nav class="mnav" aria-label="${m.kind === 'Quest' ? 'Side quests' : 'Missions'}">
+    ${m.kind === 'Quest' ? '<button class="lnk" type="button" data-go="quests">← All side quests</button>' : '<button class="lnk" type="button" data-go="cycle">Full cycle</button>'}
+    ${L.map((x) => `<button class="chip${isDone(x) ? ' done' : ''}" type="button" data-go="${x.id}"${x.n === n ? ' aria-current="true"' : ''} title="${esc(x.name)}">${x.n}</button>`).join('')}
+    <span class="sp"></span>
+    ${n > 1 ? `<button class="lnk" type="button" data-go="${L[n - 2].id}">← ${esc(L[n - 2].short)}</button>` : ''}
+    ${n < L.length ? `<button class="lnk" type="button" data-go="${L[n].id}">${esc(L[n].short)} →</button>` : ''}
+  </nav>
+  <section class="mhead">
+    <div>
+      <p class="eyebrow">${esc(zoneName(m))} · ${m.kind} ${n} of ${L.length}</p>
+      <h1>${esc(m.name)}</h1>
+      <p class="lede">${fmt(m.goal)}</p>
+      <div class="mstats">
+        <span class="mstat"><b>${m.steps.length}</b>steps</span>
+        <span class="mstat"><b>${loginsIn(m)}</b>log-ins</span>
+        <span class="mstat"><b>${blocks.length}</b>wrong-role blocks</span>
+        <span class="mplayers">${cols.map((k) => rb(k,'md')).join('')}</span>
+      </div>
+      <div class="mact">
+        <button class="btn primary" type="button" data-play="${m.id}">${ICON.play} Play this ${word}</button>
+        <button class="btn${done ? ' ok' : ''}" type="button" data-done="${m.id}" aria-pressed="${done}">${ICON.check} ${done ? 'Done' : 'Mark as done'}</button>
+        <button class="btn" type="button" data-print>Print or save as PDF</button>
+      </div>
+    </div>
+    <dl class="mmeta">
+      <div><dt>Starts when</dt><dd>${fmt(m.start)}</dd></div>
+      <div><dt>Ends with</dt><dd>${fmt(m.end)}</dd></div>
+      <div><dt>Main screen</dt><dd>${esc(m.screen)}${main && !main.none ? `<br><a class="golink" href="${esc(main.url)}" target="_blank" rel="noopener">Open it ↗</a>` : ''}</dd></div>
+    </dl>
+  </section>
+  ${P.me ? `<p class="me-bar-m">${rb(P.me,'sm')}${mine ? `Your steps as ${esc(R[P.me].short)} are lit; the rest are faded.` : `${esc(R[P.me].short)} has no step in this ${word}.`} <button class="lnk" type="button" data-me="">Show everyone’s</button></p>` : ''}
+  <div class="lanes-wrap" data-cols="${cols.length}"><p class="lane-key">Lanes, left to right: ${cols.map((k) => `<span>${rb(k,'xs')}${esc(R[k].short)}</span>`).join('')}</p><div class="lanes${mine ? ' mine' : ''}" style="--cols:${cols.length};--nn:${Math.max(1, cols.length - 1)}">${rails}${heads}${cells.join('')}</div></div>
+  <section class="mfoot">
+    ${blocks.length ? `<div class="panel"><h3>${ICON.lock} What the platform blocks here</h3><ul class="blist">${blocks.map((s) => `<li>${rb(s.who,'sm')}<span>${fmt(s.block)}</span></li>`).join('')}</ul></div>` : ''}
+    <div class="panel"><h3>Also in this area</h3><ul class="alist">${m.also.map((a) => `<li>${fmt(a)}</li>`).join('')}</ul></div>
+  </section>
+  ${missionExtra(m)}
+  ${printSteps(m)}`;
+}
+// What the printed copy says of each step: everything the drawer says, in order.
+function printSteps(m) {
+  const row = (h, v) => (v ? `<dt>${h}</dt><dd>${v}</dd>` : '');
+  const list = (a, f = fmt) => (a && a.length ? `<ul>${a.map((x) => `<li>${f(x)}</li>`).join('')}</ul>` : '');
+  const ui = (a) => (a ? a.map((p) => `<span class="ui">${esc(p)}</span>`).join(' › ') : '');
+  return `<section class="print-only"><h2 style="margin:18px 0 6px">Step by step</h2>
+    ${m.steps.map((s, i) => `<div class="pr-step"><h3>${stepId(m, i)} · ${esc(R[s.who].name)}${s.alt ? ` (or ${s.alt.map((k) => esc(R[k].short)).join(', ')})` : ''}${s.opt ? ' · if needed' : ''}: ${fmt(s.t)}</h3><dl>
+      ${row('Log-in', esc(loginLine(m, i)))}${row('Where', esc(s.where || ''))}${row('Press', ui(s.press))}${row('Fill in', list(s.fill))}
+      ${s.lists ? Object.entries(s.lists).map(([h, items]) => row(esc(h), list(items, esc))).join('') : ''}
+      ${row('Result', s.res ? resHtml(s.res) : '')}${row('Applies', list(s.rules))}${row('If it refuses', list(s.refuse, (x) => `“${esc(x)}”`))}${row('Blocked', s.block ? fmt(s.block) : '')}
+    </dl></div>`).join('')}
+    <p class="pr-foot">SJVN ERP Playbook · ${m.kind === 'Quest' ? 'Side quest' : 'Mission'} ${m.n}: ${esc(m.name)} · printed ${new Date().toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' })}. Every label is as the platform shows it.</p></section>`;
+}
+function tierTable(k) {
+  return `<div class="tbl-wrap" style="border:0"><table class="tier"><thead><tr><th>What</th><th>L1<br>Maker</th><th>L2<br>Checker</th><th>L3<br>Approver</th><th>Company<br>Admin</th></tr></thead><tbody>
+    ${TIERS[k].map(([w, ...v]) => `<tr><td>${esc(w)}</td>${v.map((x) => `<td>${x ? ICON.check : '<span class="no">–</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ───────────────────────── drawer ───────────────────────── */
+let lastFocus = null;
+function lastWord(m) {
+  if (m.kind === 'Cycle') return 'The full cycle is done. Tomorrow starts again at Upload.';
+  if (m.kind === 'Quest') return m.n < QUESTS.length ? `Quest complete. Next side quest: ${esc(QUESTS[m.n].name)}.` : 'That was the last side quest. The board shows which are still open.';
+  return m.n < MISSIONS.length ? `Mission complete. Next mission: ${esc(MISSIONS[m.n].name)}.` : 'The log is sealed. The next file starts again at Upload.';
+}
+function openDrawer(id, i) {
+  const m = BOOK[id]; if (!m) return; const s = m.steps[i]; if (!s) return; const n = m.n;
+  const next = m.steps[i + 1];
+  const login = loginLine(m, i);
+  const link = ON_PORTAL ? stepLink(m, s) : null;
+  const lists = s.lists ? Object.entries(s.lists).map(([h, items]) => `<div class="dsec"><h4>${esc(h)}</h4><ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('') : '';
+  drawer.innerHTML = `
+    <div class="d-top">${rb(s.who,'lg')}<div><small>${m.kind === 'Cycle' ? `Full cycle · stage ${s.stage + 1} of ${CYCLE.length} · step ${i + 1} of ${m.steps.length}` : `${m.kind === 'Quest' ? 'Side quest' : 'Mission'} ${n} · step ${i + 1} of ${m.steps.length}`}${s.opt ? ' · if needed' : ''}</small><b>${esc(R[s.who].name)}${s.alt ? ` <span style="font-weight:400;color:var(--muted)">or ${s.alt.map((k) => esc(R[k].name)).join(', ')}</span>` : ''}</b></div><button class="dclose" type="button" data-close aria-label="Close">✕</button></div>
+    <h2>${fmt(s.t)}</h2>
+    <div class="dsec"><h4>Log-in</h4><div class="dlog">${s.who === 'X' ? ICON.auto : ICON.login}<span>${esc(login)}</span></div></div>
+    ${s.where || link ? `<div class="dsec"><h4>Where</h4>${s.where ? `<p>${esc(s.where)}</p>` : ''}${link ? `<a class="golink" href="${esc(link.url)}" target="_blank" rel="noopener">${link.name === PORTAL_OF[s.who] ? `Open the ${esc(link.name)}` : 'Open this screen'} ↗ <small>${esc(link.url)}</small></a><p class="hint">Opens in a new tab, as whoever is signed in there: ${R[s.who].side === 'SJVN' ? `sign in as the ${esc(R[s.who].short)} first` : `sign in with the ${esc(R[s.who].short.toLowerCase())} company’s log-in first`}.</p>` : ''}</div>` : ''}
+    ${s.how ? `<div class="dsec"><h4>What happens</h4><p>${fmt(s.how)}</p></div>` : ''}
+    ${s.press ? `<div class="dsec"><h4>Press</h4><div class="row">${s.press.map((p) => `<span class="ui">${esc(p)}</span>`).join('<span class="sep">›</span>')}</div></div>` : ''}
+    ${s.fill ? `<div class="dsec"><h4>Fill in</h4><ul>${s.fill.map((x) => `<li>${fmt(x)}</li>`).join('')}</ul></div>` : ''}
+    ${lists}
+    ${s.res ? `<div class="dsec"><h4>Result</h4><div class="row">${resHtml(s.res)}</div></div>` : ''}
+    ${s.rules ? `<div class="dsec"><h4>What the platform applies</h4><ul>${s.rules.map((x) => `<li>${fmt(x)}</li>`).join('')}</ul></div>` : ''}
+    ${s.refuse ? `<div class="dsec"><h4>If it refuses, you see</h4>${s.refuse.map((x) => `<p class="quote">“${esc(x)}”</p>`).join('')}</div>` : ''}
+    ${s.block ? `<div class="dsec"><h4>Blocked for the wrong role</h4><div class="row" style="color:var(--bad)">${ICON.lock}<span>${fmt(s.block)}</span></div></div>` : ''}
+    ${m.kind === 'Cycle' ? cycleDrawer(CYCLE[s.stage]) : ''}
+    <div class="dsec"><h4>Next</h4><p>${next ? `${next.who !== s.who ? (next.who === 'X' ? 'The platform takes over: ' : `Hand over to ${esc(R[next.who].name)}: `) : 'Same person: '}${fmt(next.t)}` : lastWord(m)}</p></div>
+    <div class="dsec"><h4>Something wrong with this step?</h4><div class="sid"><code>${stepId(m, i)}</code>${ON_PORTAL ? `<a class="golink" style="margin:0" href="${esc(feedbackUrl(m, s, i))}" target="_blank" rel="noopener">Report a problem ↗</a>` : '<span class="hint" style="margin:0">Quote this step’s number when you report it.</span>'}</div>${ON_PORTAL ? '<p class="hint">The feedback form opens with this step filled in as the page it is about.</p>' : ''}</div>
+    <div class="dnav"><button class="btn" type="button" data-open="${id}:${i - 1}"${i === 0 ? ' disabled' : ''}>← Previous step</button><button class="btn" type="button" data-open="${id}:${i + 1}"${!next ? ' disabled' : ''}>Next step →</button></div>`;
+  if (!drawer.classList.contains('open')) lastFocus = document.activeElement;
+  drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false;
+  drawer.scrollTop = 0;
+  const c = $('[data-close]', drawer); if (c) c.focus({ preventScroll:true });
+}
+// A full-cycle step's drawer: its stage's exceptions, and where to play the stage.
+function cycleDrawer(c) {
+  return `<div class="dsec"><h4>If it goes differently at this stage (${c.edges.length})</h4><ul class="cy-dl">${c.edges.map((e) => `<li><b>${fmt(e.if)}</b> ${fmt(e.then)}${e.refuse ? `<p class="quote">“${esc(e.refuse)}”</p>` : ''}</li>`).join('')}</ul></div>
+    <div class="dsec"><h4>Play this stage step by step</h4><div class="cy-dsee">${c.see.map((id) => `<button class="lnk" type="button" data-go="${id}">${esc(seeName(id))} →</button>`).join('')}</div></div>`;
+}
+function closeDrawer(silent) {
+  if (!drawer.classList.contains('open')) return;
+  drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); scrim.hidden = true;
+  if (!silent && lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll:true });
+}
+
+/* ───────────────────────── play mode ───────────────────────── */
+let play = null; let swTimer = null; let swNext = null;
+function startPlay(id) {
+  if (!BOOK[id]) return;
+  closeDrawer(true);
+  play = { id, i:0 };
+  document.body.classList.add('playing');
+  showStep();
+}
+function showStep() {
+  if (!play) return;
+  const m = BOOK[play.id]; const s = m.steps[play.i];
+  $$('[data-step]').forEach((el) => el.classList.toggle('cur', el.dataset.step === `${play.id}:${play.i}`));
+  const el = $(`[data-step="${play.id}:${play.i}"]`);
+  if (el) el.scrollIntoView({ block:'center', inline:'center', behavior: REDUCE ? 'auto' : 'smooth' });
+  hud.hidden = false;
+  // The full cycle's 57 steps would be hairlines: its bar counts stages.
+  const cyc = m.kind === 'Cycle';
+  const dots = cyc ? CYCLE.map((c, k) => (k === s.stage ? 'on' : k < s.stage ? 'past' : '')) : m.steps.map((x, k) => (k === play.i ? 'on' : k < play.i ? 'past' : ''));
+  hud.innerHTML = `<div class="hud-dots">${dots.map((c) => `<span class="${c}"></span>`).join('')}</div>
+    <div class="hud-row">${rb(s.who,'md')}<div class="hud-txt"><small>${cyc ? `Stage ${s.stage + 1} of ${CYCLE.length}: ${esc(CYCLE[s.stage].t)} · ` : ''}Step ${play.i + 1} of ${m.steps.length} · ${esc(R[s.who].name)}${s.opt ? ' · if needed' : ''}</small><b>${fmt(s.t)}</b></div>
+    <div class="hud-btns"><button class="hb" type="button" data-hud="prev"${play.i === 0 ? ' disabled' : ''} aria-label="Previous step">←</button>${hudLink(m, s)}<button class="hb" type="button" data-hud="info">Details</button><button class="hb primary" type="button" data-hud="next">${play.i === m.steps.length - 1 ? 'Finish' : 'Next →'}</button><button class="hb" type="button" data-hud="exit" aria-label="Stop playing">✕</button></div></div>`;
+}
+function hudLink(m, s) {
+  const l = ON_PORTAL ? stepLink(m, s) : null;
+  return l ? `<a class="hb go" href="${esc(l.url)}" target="_blank" rel="noopener" title="Open ${esc(l.name)} in a new tab">Open screen ↗</a>` : '';
+}
+function stepPlay(d) {
+  if (!play) return;
+  const m = BOOK[play.id]; const j = play.i + d;
+  if (j < 0) return;
+  if (j >= m.steps.length) { finishPlay(); return; }
+  const from = humanBefore(m, j); const to = m.steps[j].who;
+  play.i = j;
+  if (d > 0 && from !== to && to !== 'X') showSwitch(from, to); else showStep();
+}
+function showSwitch(from, to) {
+  clearTimeout(swTimer);
+  sw.innerHTML = `<div class="sw-box" role="dialog" aria-label="Switch player"><p class="eyebrow">${from ? 'Switch player' : 'First log-in'}</p><h3>${from ? 'Log out, then log in' : 'Log in'} as ${esc(R[to].name)}</h3>
+    <div class="sw-row">${from ? `<div class="sw-who sw-from">${rb(from,'xl')}${esc(R[from].short)}</div><div class="sw-arrow">→</div>` : ''}<div class="sw-who">${rb(to,'xl')}${esc(R[to].short)}</div></div>
+    <p class="sw-hint">${esc(loginHint(to))}</p><div class="sw-btns"><button class="btn primary" type="button" data-sw="go">Continue</button></div></div>`;
+  sw.hidden = false;
+  swNext = () => { sw.hidden = true; swNext = null; showStep(); };
+  const b = $('[data-sw="go"]', sw); if (b) b.focus({ preventScroll:true });
+  swTimer = setTimeout(() => { if (swNext) swNext(); }, 2200);
+}
+function finishPlay() {
+  const m = BOOK[play.id]; const n = m.n; const done = isDone(m); const more = n < m.list.length;
+  const what = m.kind === 'Quest' ? 'Side quest' : m.kind === 'Cycle' ? 'Full cycle' : 'Mission';
+  const gain = done ? 0 : m.steps.length * 10;
+  clearTimeout(swTimer);
+  sw.innerHTML = `<div class="sw-box" role="dialog" aria-label="${what} complete"><p class="eyebrow">${what}${m.kind === 'Cycle' ? '' : ` ${n}`} complete</p><h3>${esc(m.name)}</h3>
+    <div class="sw-row"><div class="sw-who">${playersOf(m).map((k) => rb(k,'md')).join('')}</div></div>
+    <p class="sw-hint">${m.steps.length} steps, ${loginsIn(m)} log-ins.${gain ? ` Marking it done adds ${gain} XP.` : ' Already marked done.'}</p>
+    <div class="sw-btns">${done ? '' : `<button class="btn primary" type="button" data-sw="done">${ICON.check} Mark done${more ? ' and go to the next' : ''}</button>`}${done && more ? `<button class="btn primary" type="button" data-sw="next">Next ${m.kind === 'Quest' ? 'quest' : 'mission'} →</button>` : ''}<button class="btn" type="button" data-sw="stay">Stay here</button></div></div>`;
+  sw.hidden = false;
+  swNext = null;
+  const b = $('.sw-btns .btn', sw); if (b) b.focus({ preventScroll:true });
+}
+function exitPlay() {
+  play = null; clearTimeout(swTimer); swNext = null;
+  sw.hidden = true; hud.hidden = true;
+  document.body.classList.remove('playing');
+  $$('[data-step].cur').forEach((el) => el.classList.remove('cur'));
+}
+
+/* ───────────────────────── view: players ───────────────────────── */
+function playerCard(k) {
+  const r = R[k];
+  if (k === 'X') {
+    return `<article class="pc" id="p-X" style="--c:var(--c-sys)"><header>${rb('X','xl')}<div><p class="pc-cls">${esc(r.cls)}</p><h3>${esc(r.name)}</h3></div></header><p class="pc-line">${esc(r.line)}</p><ul class="pc-can">${AUTO_JOBS.map((j) => `<li>${ICON.auto}<span>${esc(j)}</span></li>`).join('')}</ul></article>`;
+  }
+  const can = MX.filter((row) => row.cell[k] === 'Y' || row.cell[k] === 'y');
+  const cant = MX.filter((row) => row.cell[k] === 'x');
+  const ms = MISSIONS.filter((m) => m.steps.some((s) => s.who === k || (s.alt || []).includes(k)));
+  const steps = MISSIONS.reduce((a, m) => a + m.steps.filter((s) => s.who === k).length, 0);
+  const qs = QUESTS.filter((q) => q.steps.some((s) => s.who === k || (s.alt || []).includes(k)));
+  return `<article class="pc" id="p-${k}" style="--c:var(--c-${r.c})">
+    <header>${rb(k,'xl')}<div><p class="pc-cls">${esc(r.cls)}</p><h3>${esc(r.name)}</h3><p class="pc-lvl">${esc(r.level)}</p></div></header>
+    <p class="pc-line">${esc(r.line)}</p>
+    <div class="pc-stats"><div><b>${ms.length}</b><span>missions</span></div><div><b>${steps}</b><span>steps</span></div><div><b>${can.length}</b><span>powers</span></div><div><b>${cant.length}</b><span>blocked</span></div></div>
+    ${ms.length ? `<div class="pc-ms">${ms.map((m) => `<button class="chip" type="button" data-go="m${m.n}"><span class="chip-n">${m.n}</span>${esc(m.short)}</button>`).join('')}</div>` : ''}
+    ${qs.length ? `<details><summary>Side quests (${qs.length})</summary><div class="pc-ms">${qs.map((q) => `<button class="chip" type="button" data-go="${q.id}"><span class="chip-n">Q${q.n}</span>${esc(q.short)}</button>`).join('')}</div></details>` : ''}
+    <details open><summary>Can do (${can.length})</summary><ul class="pc-can">${can.map((row) => `<li>${ICON.check}<span>${fmt(row.a)}${row.cell[k] === 'y' ? ' <em>(shared)</em>' : ''}<span class="mod">${esc(row.mod)}</span></span></li>`).join('')}</ul></details>
+    ${cant.length ? `<details><summary>Blocked by the platform (${cant.length})</summary><ul class="pc-cant">${cant.map((row) => `<li>${ICON.lock}<span>${fmt(row.a)}<span class="mod">${esc(row.mod)}</span></span></li>`).join('')}</ul></details>` : ''}
+    ${k === 'S' || k === 'B' ? `<details><summary>Inside the company: Levels 1–3</summary>${tierTable(k)}</details>` : ''}
+    <p class="pc-login">${ICON.login}<span>${esc(loginHint(k))}</span></p>
+  </article>`;
+}
+function viewPlayers() {
+  return `<section><p class="eyebrow">Players</p><h1>Who holds which power</h1>
+    <p class="lede">${ROLE_ORDER.length} roles act in the portal and its Documents. Each card lists what the role can do and what the platform refuses it, taken from the same rules the platform applies.</p></section>
+    <h2 class="side-h">Inside a department</h2><div class="pgrid">${['C','V','DA'].map(playerCard).join('')}</div>
+    <h2 class="side-h">Above the departments</h2><div class="pgrid">${['PA','SA','S2','AU'].map(playerCard).join('')}</div>
+    <h2 class="side-h">Every employee</h2><div class="pgrid">${playerCard('E')}</div>
+    <h2 class="side-h">No log-in</h2><div class="pgrid">${playerCard('X')}</div>`;
+}
+
+/* ───────────────────────── view: powers ───────────────────────── */
+const PW = { mod:'All', hl:'', q:'' };
+const CELL = { Y:'Does it', y:'Can also', r:'Sees only', x:'Blocked', '-':'No access' };
+function viewPowers() {
+  return `<section><p class="eyebrow">Powers</p><h1>Who can press what</h1>
+    <p class="lede">Every action in the portal and Documents against every role. Pick an area, search an action, or click a role to light up its column.</p></section>
+    <div class="tools">
+      ${['All', ...MODS].map((x) => `<button class="chip" type="button" data-mod="${esc(x)}" aria-pressed="${PW.mod === x}">${esc(x)}</button>`).join('')}
+      <input class="search" id="pw-q" type="search" placeholder="Search an action, e.g. share, hold, Restricted" value="${esc(PW.q)}" aria-label="Search actions">
+    </div>
+    <div class="pw-legend">
+      <span><span class="cd" style="--c:var(--c-maker)">${ICON.check}</span>Does it</span>
+      <span><span class="cd hollow" style="--c:var(--c-maker)">${ICON.check}</span>Can also</span>
+      <span><span class="cs"></span>Sees only</span>
+      <span><span class="cx">${ICON.lock}</span>Blocked by the platform</span>
+      <span><span class="cn">–</span>Not on their screens</span>
+    </div>
+    <div class="tbl-wrap"><table class="pw" id="pwt"></table></div>`;
+}
+function paintPowers() {
+  const t = $('#pwt'); if (!t) return;
+  const q = PW.q.trim().toLowerCase();
+  const rows = MX.filter((r) => (PW.mod === 'All' || r.mod === PW.mod) && (!q || (r.a + ' ' + r.note + ' ' + r.mod).toLowerCase().includes(q)));
+  const head = `<thead><tr><th scope="col" style="text-align:left;padding-left:14px">Action</th>${ROLE_ORDER.map((k) => `<th scope="col"><button type="button" data-hl="${k}" aria-pressed="${PW.hl === k}">${rb(k,'sm')}<span>${esc(R[k].short)}</span></button></th>`).join('')}</tr></thead>`;
+  if (!rows.length) { t.innerHTML = head + `<tbody><tr><td colspan="${ROLE_ORDER.length + 1}" class="empty">No action matches “${esc(PW.q)}”. Try a shorter word.</td></tr></tbody>`; return; }
+  let body = ''; let mod = '';
+  rows.forEach((r) => {
+    if (r.mod !== mod) { mod = r.mod; body += `<tr class="grp"><th colspan="${ROLE_ORDER.length + 1}" scope="rowgroup">${esc(mod)}</th></tr>`; }
+    body += `<tr><th scope="row">${fmt(r.a)}${r.note ? `<small>${fmt(r.note)}</small>` : ''}</th>${ROLE_ORDER.map((k) => {
+      const v = r.cell[k];
+      const g = v === 'Y' ? `<span class="cd" style="--c:var(--c-${R[k].c})">${ICON.check}</span>`
+        : v === 'y' ? `<span class="cd hollow" style="--c:var(--c-${R[k].c})">${ICON.check}</span>`
+        : v === 'r' ? '<span class="cs"></span>' : v === 'x' ? `<span class="cx">${ICON.lock}</span>` : '<span class="cn">–</span>';
+      return `<td class="${PW.hl === k ? 'hl' : ''}" style="--c:var(--c-${R[k].c})" title="${esc(R[k].name)}: ${CELL[v]}"><span class="vh">${CELL[v]}</span><span aria-hidden="true">${g}</span></td>`;
+    }).join('')}</tr>`;
+  });
+  t.innerHTML = head + `<tbody>${body}</tbody>`;
+}
+
+/* ───────────────────────── view: lifecycles ───────────────────────── */
+let LC = 'doc';
+function viewLife() {
+  const L = LIFE.find((x) => x.id === LC) || LIFE[0];
+  const track = (tr) => `<div class="lc-card"><h3>${esc(tr.title)}</h3><div class="trk">${tr.main.map((nd, i) => `${i || nd.by ? `<span class="edge"><span class="who">${(nd.by || []).map((k) => rb(k,'xs')).join('')}</span><span class="arr"></span><span class="lbl">${fmt(nd.act || '')}</span></span>` : ''}${st(nd.s, true)}`).join('')}</div>
+    ${tr.br && tr.br.length ? `<ul class="branches">${tr.br.map((b) => `<li>${/^[A-Z_]+$/.test(b.f) ? st(b.f) : `<span class="br-note">${esc(b.f)}</span>`}<span class="br-act"><span class="arw">→</span>${b.by.map((k) => rb(k,'xs')).join('')}${fmt(b.act)}<span class="arw">→</span></span>${st(b.t)}${b.note ? `<span class="br-note">${esc(b.note)}</span>` : ''}</li>`).join('')}</ul>` : ''}</div>`;
+  return `<section><p class="eyebrow">Lifecycles</p><h1>Every status, and who moves it</h1>
+    <p class="lede">Each record moves through fixed statuses. The main path runs left to right; side exits are listed under it. The badge on each arrow is the role that makes that move.</p></section>
+    <div class="lc-tabs">${LIFE.map((x) => `<button class="chip" type="button" data-lc="${x.id}" aria-pressed="${x.id === L.id}">${esc(x.name)}</button>`).join('')}</div>
+    ${L.tracks.map(track).join('')}
+    ${L.notes ? `<ul class="lc-notes">${L.notes.map((x) => `<li>${fmt(x)}</li>`).join('')}</ul>` : ''}`;
+}
+
+/* ───────────────────────── view: log-in relay ───────────────────────── */
+let RF = 'all';
+function viewRelay() {
+  const ss = sessions(RF);
+  const logins = ss.filter((s) => s.who !== 'X').length;
+  const max = Math.max(...MISSIONS.map(loginsIn));
+  let count = 0;
+  return `<section class="relay-top">
+      <div><p class="eyebrow">Log-in relay</p><h1>When to log out, and who logs in next</h1>
+      <p class="lede">One complete run, from the first sign-in to a sealed audit log, as a relay of log-ins. Each block is one sitting: log in, do the actions listed, log out, hand the baton on. Click an action for its details.</p>
+      <div class="tools">${[['all','Full run'],['setup','Setup only'],['month','One day']].map(([id, l]) => `<button class="chip" type="button" data-rf="${id}" aria-pressed="${RF === id}">${l}</button>`).join('')}<span class="mstat"><b>${logins}</b>log-ins</span></div></div>
+      <div class="bars-mini" aria-label="Log-ins per mission">${MISSIONS.map((m) => `<div class="bm"><span>${m.n} · ${esc(m.short)}</span><i style="width:${(loginsIn(m) / max * 100).toFixed(0)}%"></i><b>${loginsIn(m)}</b></div>`).join('')}</div>
+    </section>
+    <ol class="relay">${ss.map((s, idx) => `<li class="rl" style="--c:var(--c-${R[s.who].c})">${rb(s.who,'lg')}<div class="rl-h"><small>${s.who === 'X' ? 'Automatic' : `Log-in ${++count}`}</small><b>${esc(R[s.who].name)}</b><span>${esc(loginHint(s.who))}</span></div>
+      <ol class="rl-acts">${s.items.map((it) => `<li><button type="button" data-open="${it.m.id}:${it.i}"><span class="mtag">${it.m.n}.${it.i + 1}</span><span>${fmt(it.s.t)}${it.s.opt ? ' <em>(if needed)</em>' : ''}</span></button></li>`).join('')}</ol>
+      ${idx < ss.length - 1 && s.who !== 'X' ? `<div class="rl-out">Log out</div>` : '<div class="rl-out" style="visibility:hidden">·</div>'}</li>`).join('')}</ol>`;
+}
+
+/* ───────────────────────── view: who can open it ─────────────────────────
+   The rules of dms/lib/authz.php (dms_folder_perms, dms_doc_perms), shares.php and viewpages.php, worked through. */
+const DEMO = { who:'C', cls:'internal', own:'yes', deny:false, held:false, status:'available', pa:false, bg:false, share:'none' };
+const MV = Object.assign({}, DEMO);
+const WHO = [['C','Contributor'],['V','Viewer'],['DA','Dept Admin'],['PA','Project Admin'],['SA','Super Admin'],['AU','Auditor'],['E','Employee of another department']];
+function moneyCalc(v) {
+  const ws = v.who === 'C' ? 'contributor' : v.who === 'V' ? 'viewer' : v.who === 'DA' ? 'dept_admin' : null;
+  let read = false, write = false, why = '';
+  if (ws) { read = true; write = ws !== 'viewer'; why = `${R[v.who].name} of this department.`; }
+  else if (v.who === 'PA') { read = v.pa; why = v.pa ? 'Project Admin, with “Project Admin access to documents” on: reading only.' : 'A Project Admin reads no documents unless “Project Admin access to documents” is on.'; }
+  else if (v.who === 'SA') { read = v.bg; why = v.bg ? 'Super Admin under an approved break-glass: reading only, for the window.' : 'A Super Admin opens no document without approved break-glass.'; }
+  else if (v.who === 'AU') { why = 'The Auditor reads the audit log, not the documents.'; }
+  if (read && v.deny && ws !== 'dept_admin') { read = false; write = false; why = 'A deny on this folder or one above it removes it; deny beats allow.'; }
+  let shared = false;
+  if (!read && v.who === 'E') {
+    if (v.share === 'none') why = 'Not a member of this department, and the file is not shared with them.';
+    else if (v.cls === 'restricted') why = 'Restricted files are never shared; a share ends when a file becomes Restricted.';
+    else { read = true; shared = true; why = 'The Dept Admin shared this one file with them.'; }
+  }
+  const out = { see:read, preview:false, download:false, pages:false, edit:false, del:false, perms:false, why, notes:[] };
+  if (!read) return out;
+  out.preview = true;
+  out.download = !shared || (v.share === 'download' && v.cls !== 'confidential');
+  if (shared && v.share === 'download' && v.cls === 'confidential') out.notes.push('A share never allows download of a Confidential file.');
+  out.edit = write;
+  out.del = write && (ws === 'dept_admin' || v.own === 'yes');
+  out.perms = ws === 'dept_admin';
+  if (ws === 'contributor' && v.own === 'no') out.notes.push('A contributor renames, moves and deletes only the files they uploaded.');
+  if (v.cls === 'restricted' && ws !== 'dept_admin') { out.preview = false; out.download = false; out.pages = v.status === 'available'; out.notes.push('Restricted: only the Dept Admin opens it whole. Others read watermarked page images with their own name on them.'); }
+  if (v.status !== 'available') { out.preview = false; out.download = false; out.pages = false; out.notes.push(v.status === 'quarantined' ? 'Blocked by the virus scan: nobody opens it until the Dept Admin releases it.' : 'Still being scanned: it opens once the scan is clean.'); }
+  if (v.status === 'quarantined' && ws !== 'dept_admin') out.edit = false;
+  if (v.held) { out.del = false; out.edit = false; out.notes.push('Under legal hold: nobody deletes it or adds a version until the hold is lifted.'); }
+  return out;
+}
+function viewMoney() {
+  const sel = (id, label, opts) => `<div class="inp"><label for="mv-${id}"><span>${label}</span></label><select class="search" style="max-width:none;width:100%" id="mv-${id}">${opts.map(([v, l]) => `<option value="${v}"${String(MV[id]) === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+  const ck = (id, label) => `<div class="inp ck"><label for="mv-${id}"><input type="checkbox" id="mv-${id}"${MV[id] ? ' checked' : ''}> ${label}</label></div>`;
+  return `<section><p class="eyebrow">Who can open it</p><h1>Can this person open this file?</h1>
+    <p class="lede">Pick a person and a file. The answer follows the same rules the DMS applies: the role in the department, folder denies, classification, shares, legal hold and the virus scan.</p></section>
+    <div class="money">
+      <div class="inputs">
+        ${sel('who','Who', WHO)}
+        ${sel('cls','Classification', [['public','Public'],['internal','Internal'],['confidential','Confidential'],['restricted','Restricted']])}
+        ${sel('own','Uploaded by them', [['yes','Yes'],['no','No, by someone else']])}
+        ${sel('status','State of the file', [['available','Available'],['scanning','Being scanned'],['quarantined','Blocked (virus)']])}
+        ${sel('share','Shared with them (outside the department)', [['none','No'],['view','Yes, to read'],['download','Yes, with download']])}
+        ${ck('deny','A folder permission denies them')}
+        ${ck('held','The file is under legal hold')}
+        ${ck('pa','“Project Admin access to documents” is on')}
+        ${ck('bg','Break-glass approved for this department')}
+        <button class="btn" type="button" data-reset>Start again</button>
+      </div>
+      <div class="bars" id="mv-out"></div>
+    </div>`;
+}
+function paintMoney() {
+  const out = $('#mv-out'); if (!out) return;
+  const v = moneyCalc(MV);
+  const row = (ok, label) => `<div><span>${label}</span><span class="v" style="color:var(--${ok ? 'good' : 'bad'})">${ok ? ICON.check + ' Yes' : ICON.lock + ' No'}</span></div>`;
+  out.innerHTML = `<div class="blk-h" style="margin:0"><h2>${v.see ? 'Sees it' : 'Not found'}</h2>${rb(MV.who,'lg')}</div>
+    <p>${fmt(v.why)}</p>
+    <div class="calc">
+      ${row(v.see, 'Sees it in the list and in search')}
+      ${row(v.preview, 'Previews it')}
+      ${row(v.download, 'Downloads it')}
+      ${v.pages ? row(true, 'Reads it as watermarked page images') : ''}
+      ${row(v.edit, 'Adds a new version')}
+      ${row(v.del, 'Renames, moves, deletes it')}
+      ${row(v.perms, 'Changes folder permissions, shares it, puts it on hold')}
+    </div>
+    ${v.notes.length ? `<ul class="lc-notes">${v.notes.map((x) => `<li>${fmt(x)}</li>`).join('')}</ul>` : ''}
+    ${v.see ? '' : '<p class="sq-goal">Someone who may not see a file is told it does not exist: never “forbidden”, so its name and existence stay private.</p>'}`;
+}
+
+/* ───────────────────────── view: side quests ───────────────────────── */
+// The baton for a card: who acts, in turn, with each log-in once.
+function relayOf(m) {
+  const out = [];
+  m.steps.forEach((s) => { if (!out.length || out[out.length - 1] !== s.who) out.push(s.who); });
+  return out;
+}
+function viewSide() {
+  const doneN = QUESTS.filter(isDone).length;
+  const card = (q) => {
+    const done = isDone(q);
+    return `<article class="sqc${done ? ' done' : ''}">
+      <div class="sq-top"><span class="sq-n" aria-hidden="true">${done ? '✓' : q.n}</span><span class="sq-meta">${q.steps.length} steps · ${loginsIn(q)} log-ins${done ? ' · done' : ''}</span></div>
+      <h3><a href="#${q.id}" data-go="${q.id}">${esc(q.name)}</a></h3>
+      <p class="where">${esc(q.screen)}</p>
+      <p class="sq-goal">${fmt(q.goal)}</p>
+      <div class="flow" aria-label="Who acts, in turn">${relayOf(q).map((k) => rb(k,'sm')).join('<span class="farr">→</span>')}</div>
+      <div class="sq-act"><button class="btn primary" type="button" data-play="${q.id}">${ICON.play} Play</button><button class="btn" type="button" data-go="${q.id}">Open the lanes</button></div>
+    </article>`;
+  };
+  const others = OTHERS.map(([label, ids]) => `<li class="om-row"><b>${esc(label)}</b><span>${ids.map((id) => `<button class="chip${isDone(BOOK[id]) ? ' done' : ''}" type="button" data-play="${id}">${ICON.play} ${esc(BOOK[id].short)}</button>`).join('')}</span></li>`).join('');
+  return `<section><p class="eyebrow">Side quests</p><h1>Everything else in the portal</h1>
+    <p class="lede">The screens beyond the ten missions, each played the same way: lanes for each player, the button to press, where to log out and who logs in next. ${doneN} of ${QUESTS.length} done.</p></section>
+    <h2 class="side-h">DMS administration, tab by tab</h2>
+    <p class="sq-goal">The tabs of DMS administration, in the page’s order, and what plays each. Press one to play it.</p>
+    <ul class="om">${others}</ul>
+    ${QZONES.map(([z, label]) => `<h2 class="side-h">${esc(label)}</h2><div class="sq">${QUESTS.filter((q) => q.zone === z).map(card).join('')}</div>`).join('')}`;
+}
+
+/* ───────────────────────── view: find a step ───────────────────────── */
+// One search over every step of every mission and side quest, and "my steps":
+// a role picked here lights that role's steps in every lane view too.
+if (P.me && !ROLE_ORDER.includes(P.me)) P.me = '';
+const FD = { q:'' };
+let FIND_INDEX = null;
+const plain = (x) => String(x ?? '').replace(/`|\*\*/g, '').replace(/\{([A-Z][A-Z0-9_]*)\}/g, (m, t) => t.replace(/_/g, ' '));
+function findIndex() {
+  if (FIND_INDEX) return FIND_INDEX;
+  FIND_INDEX = [];
+  [...MISSIONS, ...QUESTS].forEach((m) => m.steps.forEach((s, i) => {
+    const lists = s.lists ? Object.entries(s.lists).flat(2) : [];
+    const res = s.res ? [s.res.o, s.res.text, s.res.f, s.res.t].filter(Boolean).map((x) => String(x).replace(/_/g, ' ')) : [];
+    FIND_INDEX.push({ m, s, i,
+      title:plain(s.t).toLowerCase(), press:(s.press || []).join(' ').toLowerCase(),
+      hay:[s.t, s.where, ...(s.press || []), ...(s.fill || []), ...(s.rules || []), ...(s.refuse || []), s.block, ...lists, ...res, m.name, m.short, m.screen, R[s.who].name, ...(s.alt || []).map((k) => R[k].name)].map(plain).join(' \u0001 ').toLowerCase() });
+  }));
+  return FIND_INDEX;
+}
+// Words a question carries that no step does, in English and Hindi as testers type them.
+const STOP = new Set('a an the is are of to in on for do does how where what who which when can i my me we it this that and or kahan kaha kahaan hai hain kaise kaisa kya ka ki ke ko mein me se par karna karte karein karo hota hoti kab kaun konsa'.split(' '));
+const words = (q) => { const all = q.toLowerCase().split(/[\s,?!.]+/).filter(Boolean); const w = all.filter((x) => !STOP.has(x)); return w.length ? w : all; };
+const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const mark = (text, ws) => { let h = esc(plain(text)); if (!ws.length) return h; return h.replace(new RegExp(`(^|[^a-z0-9])(${ws.map((w) => reEsc(esc(w))).join('|')})`, 'gi'), '$1<mark>$2</mark>'); };
+function viewFind() {
+  return `<section><p class="eyebrow">Find a step</p><h1>Where is it, and who does it?</h1>
+    <p class="lede">Search every mission and side quest at once: a button, a screen, a status, a word from a message. Pick your role to see your own steps here, and to light them up in every mission.</p></section>
+    <div class="tools"><input class="search" id="fd-q" type="search" placeholder="e.g. Check out, legal hold, Restricted" value="${esc(FD.q)}" aria-label="Search every step" autocomplete="off"></div>
+    <div class="fd-roles" role="group" aria-label="My role">${['', ...ROLE_ORDER].map((k) => `<button class="chip" type="button" data-me="${k}" aria-pressed="${(P.me || '') === k}">${k ? `${rb(k,'xs')}${esc(R[k].short)}` : 'Everyone'}</button>`).join('')}</div>
+    <div id="fd-out" aria-live="polite"></div>`;
+}
+function paintFind() {
+  const out = $('#fd-out'); if (!out) return;
+  $$('[data-me]', app).forEach((b) => b.setAttribute('aria-pressed', String((P.me || '') === b.dataset.me)));
+  const q = FD.q.trim(); const ws = q ? words(q) : [];
+  // From the start of a word: "lock" finds LOCKED, not "blocked".
+  const res = ws.map((w) => new RegExp(`(^|[^a-z0-9])${reEsc(w)}`));
+  let hits = findIndex().filter((x) => !P.me || isMine(x.s));
+  if (ws.length) {
+    hits = hits.filter((x) => res.every((re) => re.test(x.hay)))
+      .map((x) => ({ x, score:res.reduce((a, re) => a + (re.test(x.title) ? 3 : 0) + (re.test(x.press) ? 2 : 0) + 1, 0) }))
+      .sort((a, b) => b.score - a.score).map((h) => h.x);
+  }
+  if (!ws.length && !P.me) { out.innerHTML = `<p class="empty">Type what you are looking for, or pick your role to list your steps.</p>`; return; }
+  const item = (x) => `<li><button class="fd-item" type="button" data-find="${x.m.id}:${x.i}">${rb(x.s.who,'md')}<small>${stepId(x.m, x.i)} · ${esc(x.m.kind === 'Quest' ? 'Side quest' : 'Mission')} ${x.m.n}: ${esc(x.m.short)}${x.s.alt ? ` · or ${x.s.alt.map((k) => esc(R[k].short)).join(', ')}` : ''}</small><b>${mark(x.s.t, ws)}</b><span class="fd-where">${x.s.where ? mark(x.s.where, ws) : ''}${x.s.press ? ` · ${x.s.press.map((p) => `<span class="ui">${mark(p, ws)}</span>`).join(' ')}` : ''}</span></button></li>`;
+  const powers = ws.length ? MX.filter((r) => res.every((re) => re.test(plain(r.a + ' ' + (r.note || '') + ' ' + r.mod).toLowerCase()))).slice(0, 6) : [];
+  let html = `<p class="fd-sum">${hits.length} step${hits.length === 1 ? '' : 's'}${P.me ? ` for ${esc(R[P.me].short)}` : ''}${ws.length ? ` matching “${esc(q)}”` : ''}</p>`;
+  if (!hits.length) html += `<p class="empty">No step matches${P.me ? ` for ${esc(R[P.me].short)}` : ''}. Try one word, or pick Everyone.</p>`;
+  else if (ws.length) html += `<ol class="fd-list">${hits.slice(0, 60).map(item).join('')}</ol>${hits.length > 60 ? '<p class="fd-sum" style="margin-top:10px">Showing the best 60. Add a word to narrow it.</p>' : ''}`;
+  else {
+    // My steps, mission by mission, in the order a month runs.
+    const books = [...new Set(hits.map((x) => x.m))];
+    html += books.map((m) => `<h2 class="fd-group">${esc(m.kind === 'Quest' ? 'Side quest' : 'Mission')} ${m.n} · ${esc(m.name)}</h2><ol class="fd-list">${hits.filter((x) => x.m === m).map(item).join('')}</ol>`).join('');
+  }
+  if (powers.length) html += `<h2 class="fd-group">In the powers matrix</h2><ul class="fd-list">${powers.map((r) => `<li><button class="fd-item" type="button" data-pwq="${esc(plain(r.a))}"><span></span><small>Powers · ${esc(r.mod)}</small><b>${mark(r.a, ws)}</b></button></li>`).join('')}</ul>`;
+  out.innerHTML = html;
+}
+
+/* ───────────────────────── view: the full cycle ───────────────────────── */
+// Every stage on one page: the normal path, then every exception. The filter
+// narrows the exceptions; a stage whose title matches keeps all of its own.
+const CY = { q:'' };
+const CY_STEPS = CYCLE.reduce((a, c) => a + c.path.length, 0);
+const CY_EDGES = CYCLE.reduce((a, c) => a + c.edges.length, 0);
+const phaseName = (p) => CPHASES.find(([k]) => k === p)[1];
+const seeName = (id) => `${BOOK[id].kind === 'Quest' ? 'Side quest' : 'Mission'} ${BOOK[id].n} · ${BOOK[id].short}`;
+const edgeHay = (e) => plain([e.if, e.then, e.refuse].join(' ')).toLowerCase();
+function viewCycle() {
+  const stats = [[CYCLE.length,'stages'],[CY_STEPS,'steps'],[CY_EDGES,'exceptions'],[ROLE_ORDER.length,'players']];
+  return `<section class="intro">
+    <div><p class="eyebrow">Full cycle · one page</p><h1>The whole cycle, with every exception</h1>
+    <p class="lede">From the first sign-in to the audit log, in the order the work happens. Each stage gives the normal path, who acts and what it ends in, then every way it can go differently and what the platform does then, with the message it shows when it refuses. Play any stage step by step from its links.</p></div>
+    <div class="stats">${stats.map(([n, l]) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`).join('')}</div>
+  </section>
+  <nav class="cy-nav" aria-label="Stages">${CPHASES.map(([p, name]) => `<div class="cy-ph"><small>${esc(name)}</small><div>${CYCLE.map((c, i) => c.phase === p ? `<button class="chip" type="button" data-cy="${i + 1}">${i + 1} · ${esc(c.t)}</button>` : '').join('')}</div></div>`).join('')}</nav>
+  <div class="mact cy-act"><button class="btn primary" type="button" data-play="run">${ICON.play} Play the full cycle</button><span class="cy-act-n">${RUN.steps.length} steps, ${loginsIn(RUN)} log-ins, start to end${isDone(RUN) ? ' · played ✓' : ''}</span></div>
+  <div class="tools cy-tools"><input class="search" id="cy-q" type="search" placeholder="Filter the exceptions, e.g. virus, hold, 2FA" value="${esc(CY.q)}" aria-label="Filter the exceptions" autocomplete="off"><button class="btn" type="button" data-print>Print or save as PDF</button></div>
+  ${P.me ? `<p class="me-bar-m">${rb(P.me,'sm')}Your steps as ${esc(R[P.me].short)} are lit. <button class="lnk" type="button" data-me="">Show everyone’s</button></p>` : ''}
+  <div id="cy-out" aria-live="polite">${cycleStages()}</div>`;
+}
+function cycleStages() {
+  const q = CY.q.trim(); const ws = q ? words(q) : [];
+  const res = ws.map((w) => new RegExp(`(^|[^a-z0-9])${reEsc(w)}`));
+  const hit = (hay) => res.every((re) => re.test(hay));
+  let shown = 0; let edges = 0; let gi = 0;
+  const html = CYCLE.map((c, i) => {
+    const first = gi; gi += c.path.length;
+    const all = ws.length && hit(plain(c.t + ' ' + phaseName(c.phase)).toLowerCase());
+    const es = !ws.length || all ? c.edges : c.edges.filter((e) => hit(edgeHay(e)));
+    if (ws.length && !es.length) return '';
+    shown++; edges += es.length;
+    const who = [...new Set(c.path.map(([k]) => k))];
+    return `<section class="cy-st" id="cy-${i + 1}">
+      <header class="cy-h"><span class="cy-n">${i + 1}</span><div class="cy-hd"><p class="eyebrow">${esc(phaseName(c.phase))}</p><h2>${esc(c.t)}</h2>
+        <p class="cy-meta"><span class="cy-who">${who.map((k) => rb(k,'sm')).join('')}</span><span>Ends: ${fmt(c.ends)}</span></p></div>
+        <div class="cy-see"><small>Play it</small>${c.see.map((id) => `<button class="lnk" type="button" data-go="${id}">${esc(seeName(id))} →</button>`).join('')}</div></header>
+      <div class="cy-cols">
+        <div><h3>The normal path</h3><ol class="cy-path${P.me ? ' mine' : ''}">${c.path.map(([k, t, how], j) => `<li class="${k === P.me ? 'me' : ''}"><button class="cy-step" type="button" data-step="run:${first + j}">${rb(k,'sm')}<span><b>${fmt(t)}</b><small>${esc(R[k].short)} · ${stepId(RUN, first + j)}</small>${fmt(how)}</span></button></li>`).join('')}</ol></div>
+        <div><h3>If it goes differently <span class="cy-c">${es.length}${es.length < c.edges.length ? ` of ${c.edges.length}` : ''}</span></h3>
+          <ul class="cy-edges">${es.map((e) => `<li><b>${fmt(e.if)}</b><p>${fmt(e.then)}</p>${e.refuse ? `<p class="quote">“${esc(e.refuse)}”</p>` : ''}</li>`).join('')}</ul></div>
+      </div></section>`;
+  }).join('');
+  if (!ws.length) return html;
+  return `<p class="fd-sum">${edges} exception${edges === 1 ? '' : 's'} in ${shown} stage${shown === 1 ? '' : 's'} matching “${esc(q)}”</p>` + (shown ? html : `<p class="empty">No exception matches. Try one word.</p>`);
+}
+
+/* ───────────────────────── view: quiz ───────────────────────── */
+// Roles that could also fairly answer a step's question, kept out of its options.
+// 'skip' leaves the step out (both companies do it the same way).
+const QX = { '1:0':'skip', '1:1':'skip', '1:2':'skip', '1:3':'skip', '1:4':'skip', '3:2':'skip', '6:3':'skip', '6:4':'skip', '7:1':'skip', '7:2':'skip', '7:3':'skip', '8:0':'skip', '8:1':'skip', 'q1:0':'skip', 'q1:1':'skip', 'q2:0':'skip', 'q2:1':'skip', 'q2:2':'skip', 'q3:0':'skip', 'q3:1':'skip', 'q4:0':'skip', 'q4:1':'skip', 'q4:2':'skip', 'q5:2':'skip', 'q6:0':'skip', 'q7:1':'skip', 'q8:2':'skip', '5:0':['DA'], '5:2':['DA'], '5:3':['DA'], '5:4':['DA'], '8:2':['DA'], '9:2':['DA'], '9:3':['DA'], 'q7:0':['DA'], 'q8:0':['DA'], 'q9:0':['DA'], 'q9:1':['DA'], '6:0':['C','DA'], '6:1':['C','DA'], '6:2':['C','DA'], '2:3':['SA'], '4:3':['V'], '10:4':['PA'], '7:0':['V','DA'], '9:0':['C'], 'q13:2':['PA'] };
+const POOL = (() => {
+  const pool = [];
+  MISSIONS.forEach((m) => m.steps.forEach((s, i) => {
+    const qx = QX[`${m.n}:${i}`];
+    if (s.who === 'X' || s.noquiz || qx === 'skip') return;
+    pool.push({ q:`Whose move: “${s.t}”?`, press:s.press || null, ctx:`Mission ${m.n} · ${m.short}`, ans:s.who, not:[s.who, ...(s.alt || []), ...(qx || []), ...(s.who === 'SA' ? ['S2'] : s.who === 'S2' ? ['SA'] : [])], why:(s.rules && s.rules[0]) || s.block || '' });
+  }));
+  QUESTS.forEach((m) => m.steps.forEach((s, i) => {
+    const qx = QX[`${m.id}:${i}`];
+    if (s.who === 'X' || s.noquiz || qx === 'skip') return;
+    pool.push({ q:`Whose move: “${s.t}”?`, press:s.press || null, ctx:`Side quest ${m.n} · ${m.short}`, ans:s.who, not:[s.who, ...(s.alt || []), ...(qx || []), ...(s.who === 'SA' ? ['S2'] : s.who === 'S2' ? ['SA'] : [])], why:(s.rules && s.rules[0]) || s.block || '' });
+  }));
+  MX.forEach((r) => {
+    const ys = ROLE_ORDER.filter((k) => r.cell[k] === 'Y'); const yy = ROLE_ORDER.filter((k) => r.cell[k] === 'y');
+    const a = r.a.replace(/`/g, '');
+    if (ys.length === 1 && !yy.length) pool.push({ q:`Who can ${a.charAt(0).toLowerCase()}${a.slice(1)}?`, press:null, ctx:`Powers · ${r.mod}`, ans:ys[0], not:[ys[0]], why:r.note || '' });
+  });
+  return pool;
+})();
+let QZ = null;
+function newRound() {
+  const qs = shuffle(POOL).slice(0, 10).map((p) => {
+    const others = shuffle(ROLE_ORDER.filter((k) => !p.not.includes(k))).slice(0, 3);
+    return Object.assign({}, p, { opts:shuffle([p.ans, ...others]) });
+  });
+  QZ = { qs, i:0, score:0, picked:null, res:[] };
+}
+function viewQuiz() {
+  if (!QZ) return `<section><p class="eyebrow">Quiz</p><h1>Who does it?</h1><p class="lede">Ten questions drawn from the missions, the side quests and the powers matrix. Pick the role that does each action. Your best score adds to your XP.</p></section>
+    <div class="quiz qend"><div class="big">${P.best || 0}<span style="font-size:24px;color:var(--muted)"> / 10</span></div><p>Your best so far</p><button class="btn primary" type="button" data-quiz="start">${ICON.play} Start a round</button></div>`;
+  const q = QZ.qs[QZ.i];
+  if (!q) {
+    const s = QZ.score;
+    const msg = s === 10 ? 'Perfect. You know the portal.' : s >= 8 ? 'Strong. A couple to revisit.' : s >= 5 ? 'Getting there. Play the missions you missed.' : 'Worth a walk through the missions first.';
+    return `<section><p class="eyebrow">Quiz</p><h1>Round complete</h1></section><div class="quiz qend"><div class="big">${s}<span style="font-size:24px;color:var(--muted)"> / 10</span></div><p>${msg}${s >= (P.best || 0) ? ' New best.' : ` Your best is ${P.best}.`}</p><button class="btn primary" type="button" data-quiz="start">Play again</button></div>`;
+  }
+  const answered = QZ.picked !== null;
+  return `<section><p class="eyebrow">Quiz</p><h1>Who does it?</h1></section>
+    <div class="quiz">
+      <div class="qprog">${QZ.qs.map((x, k) => `<span class="${k < QZ.i ? (QZ.res[k] ? 'ok' : 'no') : k === QZ.i ? 'on' : ''}"></span>`).join('')}</div>
+      <div class="qtop"><span>Question ${QZ.i + 1} of ${QZ.qs.length}</span><span>Score ${QZ.score}</span></div>
+      <p class="qq">${esc(q.q)}</p>
+      ${q.press ? `<p class="qhint">Presses ${q.press.map((p) => `<span class="ui">${esc(p)}</span>`).join('<span class="sep">›</span>')}</p>` : ''}
+      <div class="qopts">${q.opts.map((k) => `<button class="qo${answered && k === q.ans ? ' right' : ''}${answered && k === QZ.picked && k !== q.ans ? ' wrong' : ''}" type="button" data-pick="${k}" style="--c:var(--c-${R[k].c})"${answered ? ' disabled' : ''}>${rb(k,'md')}${esc(R[k].name)}</button>`).join('')}</div>
+      ${answered ? `<div class="qfb ${QZ.picked === q.ans ? 'ok' : 'no'}"><b>${QZ.picked === q.ans ? 'Right.' : `It’s the ${esc(R[q.ans].name)}.`}</b><span>${esc(q.ctx)}</span>${q.why ? `<span>${fmt(q.why)}</span>` : ''}<div><button class="btn primary" type="button" data-quiz="next">${QZ.i === QZ.qs.length - 1 ? 'See the score' : 'Next question →'}</button></div></div>` : ''}
+    </div>`;
+}
+
+/* ───────────────────────── print ───────────────────────── */
+// On the portal and from disk the button prints. The hosted link runs the page in
+// a sandboxed frame where the browser ignores window.print(), so there it hands the
+// viewer this page as a file laid out for paper, which opens its own print dialog:
+// "Save as PDF" from there.
+const FRAMED = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+const DOWNLOADS = FRAMED && window.claude && typeof window.claude.use === 'function' ? window.claude.use('downloads').catch(() => null) : Promise.resolve(null);
+let noteTimer = null;
+function note(text) {
+  let el = $('#note');
+  if (!el) { el = document.createElement('p'); el.id = 'note'; el.className = 'note'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.textContent = text; el.hidden = false;
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => { el.hidden = true; }, 9000);
+}
+function printDoc(title) {
+  const css = $$('style').map((x) => x.textContent).join('\n');
+  // The print rules again, unconditionally, so the file on screen looks like the paper.
+  const paper = [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules]; } catch (e) { return []; } })
+    .filter((r) => r.media && /\bprint\b/.test(r.media.mediaText)).map((r) => [...r.cssRules].map((x) => x.cssText).join('\n')).join('\n');
+  const fonts = $('link[rel="stylesheet"]');
+  const S = 'scr' + 'ipt'; // a closing tag spelled out would end this page's own script
+  return `<!doctype html><html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>${fonts ? fonts.outerHTML : ''}<style>${css}\n${paper}
+@media screen{main{max-width:980px;margin:0 auto;padding:18px 16px 40px}}
+.pr-bar{margin:0;padding:10px 16px;background:#162F6A;color:#fff;font:15px var(--font-body);text-align:center}
+@media print{.pr-bar{display:none}}</style></head>
+<body><p class="pr-bar">Your browser’s print dialog opens on its own. Choose “Save as PDF” there, or press Ctrl+P (⌘P on a Mac).</p>
+<main>${app.innerHTML}</main>
+<${S}>addEventListener('load', function () { setTimeout(function () { window.print(); }, 600); });</${S}></body></html>`;
+}
+function printPage() {
+  closeDrawer(true); exitPlay();
+  if (!FRAMED) { window.print(); return; }
+  const title = `SJVN ERP Playbook - ${txt0($('h1'))}`;
+  DOWNLOADS.then((dl) => {
+    if (!dl) { note('This view cannot print. Open the Playbook on the portal, or its offline copy, and print from there.'); return; }
+    dl.save({ filename:`${title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()}.html`, data:printDoc(title) }).then(
+      () => note('Saved. Open the file: its print dialog opens by itself, and “Save as PDF” is there.'),
+      (e) => { if (!e || e.code !== 'declined') note(e && e.code === 'rate_limited' ? 'A save is already waiting for your answer.' : 'The file could not be saved here. Open the Playbook on the portal, or its offline copy, to print.'); });
+  });
+}
+const txt0 = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : 'page');
+
+/* ───────────────────────── events ───────────────────────── */
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  const goEl = t.closest('[data-go]');
+  if (goEl) { e.preventDefault(); go(goEl.dataset.go); return; }
+  const findEl = t.closest('[data-find]');
+  if (findEl) { const [id, k] = findEl.dataset.find.split(':'); go(id); openDrawer(id, Number(k)); return; }
+  const pwq = t.closest('[data-pwq]');
+  if (pwq) { PW.q = pwq.dataset.pwq; PW.mod = 'All'; go('powers'); return; }
+  const meEl = t.closest('[data-me]');
+  if (meEl) { P.me = meEl.dataset.me; save(); if (current === 'find') paintFind(); else go(current, false); return; }
+  const cyEl = t.closest('[data-cy]');
+  if (cyEl) { const el = $('#cy-' + cyEl.dataset.cy); if (el) el.scrollIntoView({ block:'start' }); return; }
+  if (t.closest('[data-print]')) { printPage(); return; }
+  const stepEl = t.closest('[data-step]');
+  if (stepEl) { const [id, k] = stepEl.dataset.step.split(':'); const i = Number(k); if (play && play.id === id) { play.i = i; showStep(); } openDrawer(id, i); return; }
+  const openEl = t.closest('[data-open]');
+  if (openEl) { if (openEl.disabled) return; const [id, k] = openEl.dataset.open.split(':'); openDrawer(id, Number(k)); return; }
+  if (t.closest('[data-close]') || t === scrim) { closeDrawer(); return; }
+  const playEl = t.closest('[data-play]');
+  if (playEl) { const id = playEl.dataset.play; const home = (BOOK[id] && BOOK[id].home) || id; if (current !== home) go(home); startPlay(id); return; }
+  const doneEl = t.closest('[data-done]');
+  if (doneEl) { const m = BOOK[doneEl.dataset.done]; const k = doneKey(m); P.done[k] = !P.done[k]; save(); go(m.id, false); return; }
+  const hb = t.closest('[data-hud]');
+  if (hb) { const a = hb.dataset.hud; if (a === 'next') stepPlay(1); else if (a === 'prev') stepPlay(-1); else if (a === 'exit') exitPlay(); else if (a === 'info' && play) openDrawer(play.id, play.i); return; }
+  const swb = t.closest('[data-sw]');
+  if (swb) {
+    const a = swb.dataset.sw;
+    if (a === 'go' && swNext) { swNext(); return; }
+    if (a === 'done' && play) { const m = BOOK[play.id]; P.done[doneKey(m)] = true; save(); const nx = m.list[m.n]; go(nx ? nx.id : m.home || (m.kind === 'Quest' ? 'quests' : 'map')); return; }
+    if (a === 'next' && play) { const nx = BOOK[play.id].list[BOOK[play.id].n]; if (nx) go(nx.id); return; }
+    if (a === 'stay') { exitPlay(); return; }
+    return;
+  }
+  if (t === sw && swNext) { swNext(); return; }
+  const pl = t.closest('[data-player]');
+  if (pl) { const k = pl.dataset.player; go('players'); const card = $('#p-' + k); if (card) { card.scrollIntoView({ block:'start' }); card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 1600); } return; }
+  const md = t.closest('[data-mod]');
+  if (md) { PW.mod = md.dataset.mod; $$('[data-mod]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mod === PW.mod))); paintPowers(); return; }
+  const hl = t.closest('[data-hl]');
+  if (hl) { PW.hl = PW.hl === hl.dataset.hl ? '' : hl.dataset.hl; paintPowers(); return; }
+  const lc = t.closest('[data-lc]');
+  if (lc) { LC = lc.dataset.lc; app.innerHTML = viewLife(); return; }
+  const rf = t.closest('[data-rf]');
+  if (rf) { RF = rf.dataset.rf; app.innerHTML = viewRelay(); return; }
+  if (t.closest('[data-reset]')) { Object.assign(MV, DEMO); app.innerHTML = viewMoney(); paintMoney(); return; }
+  const qz = t.closest('[data-quiz]');
+  if (qz) {
+    if (qz.dataset.quiz === 'start') newRound();
+    else if (qz.dataset.quiz === 'next') { QZ.i++; QZ.picked = null; if (QZ.i >= QZ.qs.length && QZ.score > (P.best || 0)) { P.best = QZ.score; save(); paintXP(); } }
+    app.innerHTML = viewQuiz(); return;
+  }
+  const pick = t.closest('[data-pick]');
+  if (pick && QZ && QZ.picked === null) { const q = QZ.qs[QZ.i]; QZ.picked = pick.dataset.pick; const ok = QZ.picked === q.ans; QZ.res[QZ.i] = ok; if (ok) QZ.score++; app.innerHTML = viewQuiz(); return; }
+  if (t.closest('#theme')) {
+    const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    P.theme = dark ? 'light' : 'dark'; document.documentElement.dataset.theme = P.theme; save(); paintTheme();
+  }
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.id === 'pw-q') { PW.q = t.value; paintPowers(); return; }
+  if (t.id === 'fd-q') { FD.q = t.value; paintFind(); return; }
+  if (t.id === 'cy-q') { CY.q = t.value; $('#cy-out').innerHTML = cycleStages(); if (play) showStep(); return; }
+  if (t.id && t.id.startsWith('mv-')) { const k = t.id.slice(3); MV[k] = t.type === 'checkbox' ? t.checked : t.value; paintMoney(); }
+});
+document.addEventListener('change', (e) => { const t = e.target; if (t.id && t.id.startsWith('mv-')) { MV[t.id.slice(3)] = t.type === 'checkbox' ? t.checked : t.value; paintMoney(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches && e.target.matches('input, textarea, select')) return;
+  if (!sw.hidden) { if (swNext && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight' || e.key === 'Escape')) { e.preventDefault(); swNext(); } else if (e.key === 'Escape') exitPlay(); return; }
+  if (e.key === 'Escape') { if (drawer.classList.contains('open')) closeDrawer(); else if (play) exitPlay(); return; }
+  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); if (current !== 'find') go('find'); const f = $('#fd-q'); if (f) f.focus(); return; }
+  if (play && !drawer.classList.contains('open')) {
+    if (e.key === 'ArrowRight') { e.preventDefault(); stepPlay(1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); stepPlay(-1); }
+  }
+});
+window.addEventListener('popstate', () => go(location.hash.slice(1) || 'map', false));
+
+if (P.theme === 'light' || P.theme === 'dark') document.documentElement.dataset.theme = P.theme;
+paintTheme();
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paintTheme); } catch (e) { /* older browsers: the icon catches up on the next toggle */ }
+go(location.hash.slice(1) || 'map', false);
+})();
+</script>
