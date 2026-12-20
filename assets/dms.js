@@ -901,14 +901,16 @@
     var native = PREVIEWABLE.indexOf(ext(d.name)) !== -1;
     if (!native && !d.previewable) { flash('This file type has no preview. Download it instead.', true); return; }
     var body = clear($('dms-preview-body'));
-    $('dms-preview-h').textContent = 'Preview: ' + d.name;
+    /* at.version: an older version from the Versions table ({ id, no }); without it the newest version opens */
+    var pq = at && at.version ? { id: d.id, version_id: at.version.id } : { id: d.id };
+    $('dms-preview-h').textContent = 'Preview: ' + d.name + (at && at.version ? ' (version ' + at.version.no + ')' : '');
     if (native) {
       /* from a search hit: open at the page the words are on (the browser's PDF viewer reads #page; #search marks the
          words where the page has a text layer: a scanned page has none, so the found text is shown above instead) */
       var frag = at && at.page ? '#page=' + at.page + (at.word ? '&search=' + encodeURIComponent(at.word) : '') : '';
       if (at && at.page) body.appendChild(el('p', { class: 'dms-notice dms-found' }, el('b', { text: 'Found on page ' + at.page + ':' }), ' ',
         el('span', { 'data-no-i18n': '', lang: 'en', text: at.snippet || '' })));
-      body.appendChild(el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: url('preview', { id: d.id }) + frag, referrerpolicy: 'same-origin' }));
+      body.appendChild(el('iframe', { class: 'dms-preview-frame', title: 'Preview of ' + d.name, src: url('preview', pq) + frag, referrerpolicy: 'same-origin' }));
       body.appendChild(el('p', { class: 'form__note', text: 'Opening a preview is recorded in the audit log.' }));
       openDialog($('dms-preview'));
       return;
@@ -918,7 +920,7 @@
     var wait = el('p', { class: 'form__note', role: 'status', text: 'Preparing the preview. The first time can take a few seconds…' });
     body.appendChild(wait);
     openDialog($('dms-preview'));
-    fetch(url('preview', { id: d.id }), { credentials: 'same-origin' }).then(function (res) {
+    fetch(url('preview', pq), { credentials: 'same-origin' }).then(function (res) {
       if (res.status === 401) { sessionEnded(); throw { sessionEnded: true }; }
       if (!res.ok) return res.json().catch(function () { return {}; }).then(function (j) { throw new ApiError(j.error || defaultError(res.status), res.status, j); });
       return res.blob();
@@ -1179,7 +1181,7 @@
     if (cmpOk.length >= 2 && has(p, 'PREVIEW') && COMPARE_EXT.indexOf(ext(doc.name)) !== -1) {
       vs.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm dms-cmp-open', text: 'Compare versions', onclick: function () { compareDialog(doc, cmpOk); } }));
     }
-    var tbl = el('table', { class: 'tbl dms-tbl dms-tbl--compact' },
+    var tbl = el('table', { class: 'tbl dms-tbl dms-tbl--compact dms-ver-tbl' },
       el('caption', { class: 'sr-only', text: 'Versions of ' + doc.name + ', newest first' }),
       el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Version' }), el('th', { scope: 'col', text: 'Uploaded' }),
         el('th', { scope: 'col', text: 'By' }), el('th', { scope: 'col', text: 'Size' }), el('th', { scope: 'col', text: 'Scan' }),
@@ -1189,6 +1191,9 @@
       var okScan = v.scan_status === 'clean' || v.scan_status === 'not_scanned';
       var cell = el('div', { class: 'row-actions' });
       var fname = doc.name.replace(/(\.[^.]+)$/, '_v' + v.version_no + '$1');
+      if (i > 0 && okScan && has(p, 'PREVIEW') && doc.previewable) cell.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm',
+        onclick: function () { preview(doc, { version: { id: v.id, no: v.version_no } }); } },
+        el('span', { 'aria-hidden': 'true', text: 'Preview' }), el('span', { class: 'sr-only', text: 'Preview version ' + v.version_no })));
       if (okScan && has(p, 'DOWNLOAD')) cell.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm', onclick: function () { download(doc.id, i === 0 ? doc.name : fname, v.id); } },
         el('span', { 'aria-hidden': 'true', text: 'Download' }), el('span', { class: 'sr-only', text: 'Download version ' + v.version_no })));
       if (i > 0 && okScan && has(p, 'NEW_VERSION')) cell.appendChild(el('button', { type: 'button', class: 'btn btn--secondary btn--sm',

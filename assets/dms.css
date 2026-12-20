@@ -629,3 +629,9 @@
 .page-dms .dms-cam__page .row-actions { flex-wrap: wrap; gap: 4px; }
 @media (prefers-reduced-motion: reduce) { .page-dms .dms-cam__img { transition: none; } }
 .page-dms .dms-cam__clean { margin: 4px 0 12px; }
+
+/* Versions table in the file drawer: up to three buttons (Preview, Download, Restore) wrap under each other
+   instead of pushing the table wider than the drawer, so Restore is reachable without scrolling sideways */
+.page-dms .dms-ver-tbl .row-actions { flex-wrap: wrap; gap: 4px; }
+.page-dms .dms-ver-tbl th:first-child, .page-dms .dms-ver-tbl td:first-child { padding-left: 12px; }
+.page-dms .dms-ver-tbl th:last-child, .page-dms .dms-ver-tbl td:last-child { padding-right: 12px; }
