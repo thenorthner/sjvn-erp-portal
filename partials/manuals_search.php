@@ -31,7 +31,7 @@ function manuals_is_toc(string $raw): bool
 /** The searched words, lower case, at most 8. */
 function manuals_tokens(string $q): array
 {
-    $w = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $w = preg_split('/[^\p{L}\p{M}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY) ?: [];
     return array_slice(array_values(array_unique($w)), 0, 8);
 }
 
@@ -111,7 +111,7 @@ function manuals_text_search(mysqli $c, string $q, array $libAll, array $fileOk,
                 foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
                     $low = mb_strtolower($r['body']);
                     $n = 0;
-                    foreach ($ft as $w) { if (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($w, '/') . '/u', $low)) $n++; }
+                    foreach ($ft as $w) { if (preg_match('/(?<![\p{L}\p{M}\p{N}])' . preg_quote($w, '/') . '/u', $low)) $n++; }
                     if ($n >= $need) { $r['score'] = (float) $r['score'] * $n / count($ft); $rows[] = $r; }
                 }
             }

@@ -7,6 +7,9 @@ if (!defined('DMS')) { http_response_code(404); exit; }
 
 const DMS_CSV_SETUP_COLUMNS = ['project_code', 'project_name', 'project_quota_gb', 'department', 'department_quota_gb'];
 const DMS_CSV_SETUP_MAX_ROWS = 2000;
+/* optional column: the kind of a new project (dms/config.php folder_templates: standard, hydro, solar, wind,
+   transmission), which decides the folders and checklists its departments start with */
+const DMS_CSV_SETUP_KIND = 'project_kind';
 
 /**
  * @return array ok=false + error (file-level problem), or ok=true + rows [{row, result, project, department, message}]
@@ -26,7 +29,11 @@ function dms_csv_setup(array $admin, string $raw, bool $dry, string $via = 'CSV 
     if (count($lines) > DMS_CSV_SETUP_MAX_ROWS) return ['ok' => false, 'error' => 'At most ' . DMS_CSV_SETUP_MAX_ROWS . ' rows per file.'];
     $col = array_flip($head);
 
-    $gb = static fn(string $v): ?int => preg_match('/^\d+(\.\d+)?$/', trim($v)) ? (int) round((float) $v * 1024 * 1024 * 1024) : null;
+    global $DMS_CFG;
+    $kinds = $DMS_CFG['folder_templates'] ?? [];
+    $kindCol = isset($col[DMS_CSV_SETUP_KIND]) && dms_folder_template_column();
+    $gb = static fn(string $v): ?int => preg_match('/^\d+(\.\d+)?$/', trim($v)) ? dms_gb_bytes($v) : null;
+    if (!$dry && !dms_quota_lock()) return ['ok' => false, 'error' => 'Another quota change is being saved. Try again in a minute.'];
     $projects = [];
     $orgFree = dms_org_quota() - dms_org_allocated();
     $counts = ['projects' => 0, 'created' => 0, 'exists' => 0, 'refused' => 0];
@@ -47,9 +54,11 @@ function dms_csv_setup(array $admin, string $raw, bool $dry, string $via = 'CSV 
         $deptRaw = mb_substr($get('department'), 0, 100);
         $dept = dms_clean_name($get('department'), 100);
         $dq = $gb($get('department_quota_gb'));
+        $kind = $kindCol ? strtolower($get(DMS_CSV_SETUP_KIND)) : '';
+        if ($kind !== '' && !isset($kinds[$kind])) { $add($n, 'refused', $code, $deptRaw, 'project_kind must be one of: ' . implode(', ', array_keys($kinds)) . ' (or empty for standard).'); continue; }
         if (!preg_match('/^[A-Z0-9][A-Z0-9-]{1,29}$/', $code)) { $add($n, 'refused', $code, $deptRaw, 'Project code must be 2 to 30 letters, digits or dashes.'); continue; }
         if ($dept === null) { $add($n, 'refused', $code, $deptRaw, 'Department name is empty or has characters that are not allowed.'); continue; }
-        if ($dq === null || $dq <= 0) { $add($n, 'refused', $code, $dept, 'department_quota_gb must be a number above 0.'); continue; }
+        if ($dq === null || $dq <= 0) { $add($n, 'refused', $code, $dept, 'department_quota_gb must be a number above 0 (at most ' . DMS_QUOTA_MAX_GB . ').'); continue; }
 
         if (!isset($projects[$code])) {
             $st = $conn->prepare('SELECT id, name, quota_bytes, status FROM dms_projects WHERE code = ?');
@@ -67,11 +76,17 @@ function dms_csv_setup(array $admin, string $raw, bool $dry, string $via = 'CSV 
                     $st = $conn->prepare('INSERT INTO dms_projects (id, code, name, quota_bytes, created_by) VALUES (?,?,?,?,?)');
                     $st->bind_param('sssii', $pid, $code, $pname, $pq, $admin['id']);
                     $st->execute();
-                    dms_audit('create_project', 'project', $pid, null, 'success', "$code quota=$pq ($via)", PHP_SAPI === 'cli' ? $admin['id'] : null);
+                    if ($kind !== '') {
+                        $st = $conn->prepare('UPDATE dms_projects SET folder_template = ? WHERE id = ?');
+                        $st->bind_param('ss', $kind, $pid);
+                        $st->execute();
+                    }
+                    dms_audit('create_project', 'project', $pid, null, 'success', "$code quota=$pq" . ($kind !== '' ? " template=$kind" : '') . " ($via)", PHP_SAPI === 'cli' ? $admin['id'] : null);
                 }
                 $orgFree -= $pq;
                 $projects[$code] = ['id' => $pid, 'quota' => $pq, 'allocated' => 0, 'status' => 'active', 'new' => true, 'planned' => []];
-                $add($n, 'project', $code, '', ($dry ? 'Would create project ' : 'Created project ') . "$code ($pname), " . dms_bytes($pq) . '.');
+                $add($n, 'project', $code, '', ($dry ? 'Would create project ' : 'Created project ') . "$code ($pname), " . dms_bytes($pq)
+                     . ($kind !== '' ? ', ' . $kinds[$kind]['label'] : '') . '.');
                 $counts['projects']++;
             }
         }
@@ -105,5 +120,6 @@ function dms_csv_setup(array $admin, string $raw, bool $dry, string $via = 'CSV 
         if ($dry) $counts['created']++;
         unset($p);
     }
+    if (!$dry) dms_quota_unlock();
     return ['ok' => true, 'rows' => $rows, 'counts' => $counts];
 }

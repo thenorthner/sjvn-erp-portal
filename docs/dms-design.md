@@ -78,7 +78,7 @@ Source files referred to (paths are relative to the project root):
 | A4 | [ASSUMPTION] Classification levels are Public, Internal (default), Confidential, Restricted, mapped from the organisation's existing information classification policy. Only the Dept Admin may lower a classification. |
 | A5 | [ASSUMPTION] There are at least **two** Super Admins at all times, both of whom have held the role for 7+ days and whose accounts were **not** created or promoted by the same administrator (account lineage rule, 11.1). Otherwise break-glass cannot be approved and Project Admins / auditors cannot be appointed (by design). |
 | A6 | [ASSUMPTION] A recycle bin retention of 30 days (`DMS_RECYCLE_DAYS`) is acceptable. `dms/cli/purge.php` enforces it once it is scheduled (11.3). |
-| A7 | [ASSUMPTION] Idle timeout of 15 minutes (`DMS_IDLE_TIMEOUT_MIN`) is acceptable to users. |
+| A7 | [ASSUMPTION] Idle timeout of 15 minutes (`DMS_IDLE_TIMEOUT_MIN`) is acceptable to users. The other portal pages have the same limit (`PORTAL_IDLE_TIMEOUT_MIN`, default as the DMS; `partials/session.php`); work in the DMS counts for the portal, not the other way round. Requests a page sends by itself (`summary`, `text_status`) do not extend either clock. On every signed-in page `assets/session-timeout.js` tells `session_ping.php` (`active=1`, at most once a minute) when a key, the pointer or scrolling was used, asks "Are you still there?" two minutes before the limit, and after a sign-out leaves the page and what was typed on it in place. |
 | A8 | [ASSUMPTION] Download rate limit of 60 previews + downloads per 10 minutes per user (`DMS_DOWNLOAD_LIMIT`, `DMS_DOWNLOAD_WINDOW_S`) will not block normal work. |
 | A9 | [ASSUMPTION] Document sizes and volumes fit a single MariaDB server and a local or SAN file system (a 1 TiB default org pool). No sizing exercise has been done. |
 
@@ -477,7 +477,7 @@ This file has **no content action**: it never returns document names, except the
 | `bg_decide` | POST | Super Admin, **not** the requester | Only `pending` requests. **Approval** additionally needs: approver and requester not linked by account lineage in either direction or through a shared creator / role-changer (`dms_bg_approver_refusal`); the approver **and** the requester to have held the admin role for 7+ days: `COALESCE(users.role_changed_at, users.created_at) ≤ NOW() - 7 days` (if neither is set, approval is refused); otherwise `403` with a message that says why and whom to ask, and audit `BREAK_GLASS_APPROVE_REFUSED`. Approve sets `expires_at = NOW() + 2 h`; requester and the workspace's Dept Admins notified with the reason; audited `BREAK_GLASS_APPROVED` / `_REJECTED` |
 | `bg_end` | POST | Super Admin | Ends an active window now; audited `BREAK_GLASS_ENDED` with the request id and its workspace id (so project Auditors see it) |
 | `audit` | GET | Auditor | Filters: `user` (employee id, email or name), `act`, `result`, `workspace_id`, `object_id`, `from`/`to` (YYYY-MM-DD, whole **IST** calendar days, converted to UTC bounds on the server), `page` (100 rows). `ts` in each row is ISO-8601 UTC with `Z` (the page shows it in IST, F5). Returns `rows`, `page`, `total`, `pages`, `actions` (distinct actions within the Auditor's own scope) and `org_wide`. Project auditors limited to their projects' workspaces. Reading is itself audited (`audit_read`) |
-| `audit_export` | GET | Auditor | Same filters, up to 50 000 rows as CSV; time column `ts_utc` (UTC, microseconds); cells starting with `= + - @ tab CR` are prefixed with `'` (CSV injection); audited `audit_export` |
+| `audit_export` | GET | Auditor | Same filters, every matching row as CSV (read and sent 5,000 at a time; if it stops part-way the last line says `EXPORT INCOMPLETE`); time column `ts_utc` (UTC, microseconds); cells starting with `= + - @ tab CR` are prefixed with `'` (CSV injection); audited `audit_export` |
 | `audit_verify` | GET | Auditor or Super Admin | Recomputes the whole chain: `{ok, checked, broken_at, head}`; audited |
 
 ### 6.3 Review and approval API: `dms_review_api.php?action=…`
@@ -514,7 +514,7 @@ Every refusal is audited with result `denied`. The printable **approval record**
 
 ### 6.4 Document types, automatic numbers and expiry
 
-Code in `dms/lib/doctypes.php`; tables in `sql/015_dms_doc_types.sql`.
+Code in `dms/lib/doctypes.php`; tables in `sql/015_dms_doc_types.sql`. `sql/026_dms_doc_types_plant.sql` adds the plant types MDCC (material dispatch clearance) and ACPT (acceptance letter); plant areas such as the CHP are folders, not types.
 
 | Item | Rule |
 |---|---|
@@ -527,6 +527,36 @@ Code in `dms/lib/doctypes.php`; tables in `sql/015_dms_doc_types.sql`.
 | Filters | `search` takes `type=<code>` and `expiring=30|90|expired`, alone or with words. The same permission filter as every other search result applies. The folder list and search results carry `days_left`, and the UI shows a chip from 30 days before the expiry date |
 | Reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]`, daily. It notifies the owner and the workspace's Dept Admins (`kind = 'expiry'`) at 30 days, at 7 days and on or after the date. Each step is sent once per expiry date (`dms_expiry_notices`), and a changed date starts again. A first run that finds a document already inside a later step sends only that step. Files in the recycle bin are skipped. Each reminder is audited (`expiry_reminder`) |
 
+
+
+### 6.4a Search inside files: OCR and its progress
+
+Code in `dms/lib/textract.php` (reading), `dms/cli/textindex.php` (the run, every 10 minutes from cron), `dms/lib/searchtext.php` (the state shown); table `dms_ocr_progress` in `sql/027_dms_ocr_progress.sql`.
+
+| Item | Rule |
+|---|---|
+| What is read | Public and Internal files only. Confidential and Restricted files are never put in plain text, and raising a file's classification removes its text at once |
+| PDF | Read page by page: the text layer where a page has one, OCR (pdftoppm at 200 dpi + tesseract, English) for every page with under 40 characters, up to 2,000 pages, scanned pages rendered 20 at a time. A typed cover page does not stop the scanned pages after it. OCR stops after one hour per file (`-partial`); up to 2,000,000 characters are kept per file |
+| Images | JPG and PNG are read with OCR |
+| State in the details | `not_indexed`, `unsupported`, `waiting`, `reading` (scanned pages read / to read), `ready` (with `ocr`, `partial`), `no_text`, `failed`. Shown under "Search inside the file" with a bar that fills page by page; the panel asks `text_status` every 3 s while reading and every 10 s while waiting. `text_status` needs VIEW, gives the state and page counts only (never text) and is not audited (opening the details already was) |
+| Progress rows | One row per version while it is read, written after each scanned page and removed when the file is done. A run clears rows left by a stopped run; a row not updated for 15 minutes is shown as waiting |
+### 6.4b Findability: finding plant files and seeing what is missing
+
+Code in `dms/lib/findability.php`, `dms/lib/repo.php` (`dms_search`, `dms_create_workspace`), `dms/config.php` (`folder_templates`) and `assets/dms.js`; tables and columns in `sql/028_dms_findability.sql`. Everything answers only from what the person may already open: each result goes through `dms_doc_perms`, and words from inside a file are shown only to people who may preview or download it.
+
+| Feature | How it works | Who |
+|---|---|---|
+| **Search the type's fields** | `dms_documents.fields_text` is a generated column holding the values of `type_fields` (MDCC number, supplier, PO reference…) as plain words, and it is part of the full-text index `ft_doc_meta`. A result shows up to four filled fields. | Anyone with view rights |
+| **Year and field filters** | Year matches the document date (or the upload date when there is none). "Field contains" works once a type is chosen; the field key must be one of that type's fields, so it is safe inside the JSON path. Both are written to the audit row of the search. | Anyone with view rights |
+| **Open at the page** | The text index keeps a form feed between PDF pages, so a word found inside a file gives its page ("Page 2: …"). "Open at page N" opens the browser's PDF viewer at `#page=N` and asks it to mark the words. A scanned page has no text layer for the viewer to mark, so the found text is shown above the preview instead. Files indexed before this change get page numbers after `php dms/cli/textindex.php --rebuild`. | Those who may preview |
+| **Saved searches** | `dms_saved_searches` keeps the words and filters under a name, at most 30 per person; the same name replaces the old one. Shown as chips under the search form. | Each person, their own only |
+| **Fill the type form from the text** | "Fill from the file's text" in the type form reads the current version's searchable text: the value after a cue such as "MDCC No:", "Supplier:", "P.O. No." or the field's own label, dates in the usual Indian forms. It fills only empty fields and marks them; nothing is saved until the person presses Save. Confidential and Restricted files are never read, so they get no suggestions. | Those who may edit details |
+| **Folder checklist** | The Dept Admin ticks the document types a folder should hold (`dms_folder_requirements`). Everyone who opens the folder sees each type as present (with how many) or missing, counting files in the folder and the folders below that the viewer may see. On the top folder the Dept Admin also sees every folder with gaps. Setting it is audited (`checklist_set`). | Set: Dept Admin; seen: everyone with view rights |
+| **Folder templates by kind of plant** | A project has a kind (`dms_projects.folder_template`): standard office, hydro power plant, solar, wind or transmission line. A new department of the project starts with that kind's folders (for hydro: Contracts and LoAs, MDCC, Acceptance letters, Drawings, Bank guarantees, Inspection and test reports, Statutory clearances, Correspondence, MoMs), each with its checklist already set. Changing the kind affects departments added afterwards only. | Super Admin (project form) |
+| **Related files by reference** | Under "Related files", files that carry one of this file's references (a field ending in `_ref` or `_no`, or the document number) in their number, fields, name, title or text are offered with the reason ("PO reference: …"), up to eight. One click links them; a linked file is no longer offered. | Seen: view rights; link: edit details |
+| **Scan with the phone camera** | In the upload dialog, "Scan paper with the phone camera" takes page photos (`capture=environment`), lets the person turn, reorder or remove pages, optionally cleans them to look like a scan (grey, levels stretched), and builds one A4 PDF in the browser (JPEG pages, no library). The PDF then goes up like any file and is read by OCR in the next text-index run. Nothing leaves the phone until Upload is pressed. | Those who may upload |
+
+Tests: `regress_bulk.php` section F (F0–F32).
 
 ### 6.5 My documents
 
@@ -595,6 +625,7 @@ Decision D5 stands for roles and ACLs. This is a separate, narrow grant on **one
 | With whom | One active employee, found by employee ID or email. Not a member of that workspace (members get folder permissions instead), not an IT Super Admin, not oneself, and not an account linked to the Dept Admin's by account lineage (as for role grants, F2). |
 | What it gives | VIEW and PREVIEW on that file only, plus DOWNLOAD if chosen. Never for Confidential files: view only. Never anything that changes the file, and never its folder: the folder, the other files and search stay closed. `dms_doc_perms` asks `dms_share_bits` only when the person has **no** rights through the workspace; the usual rules apply on top (scanning, quarantine, recycle bin, download rate limit). |
 | Restricted | Restricted files cannot be shared. If a shared file becomes Restricted, every share stops working while it stays Restricted. |
+| Removal | When someone's role in the file's department is taken away (member removal, role revoke, HR transfer or separation, promotion to Super Admin), their shares on that department's files end too, whenever they were made (`dms_shares_end_for`); each is audited as `unshare` |
 | Time and reason | 1 to 90 days, and a reason (5–300 characters). The person sees the reason and the end date. At most 25 active shares per file; one active share per person. |
 | Ending | At the end date; or earlier by the Dept Admin (the person is told) or by the person ("Remove from my list"). Ended shares keep their row and stay listed for the Dept Admin. |
 | Where the person finds it | "Shared with you" in My documents, or on the page itself for someone with no workspace. Opening it shows a notice with who shared it, until when and why. |
@@ -860,12 +891,12 @@ How to run (developer machine, MariaDB running, schema applied, master key prese
 
 ```
 php -l dms_api.php dms_admin_api.php dms/bootstrap.php dms/lib/*.php     # syntax
-php dms/tests/run.php            # all 45 tests (45 needs Chrome and Node 20+)
+php dms/tests/run.php            # all 50 tests (45 needs Chrome and Node 20+)
 php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always built)
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **45 / 45 tests pass, 1,020 checks, 0 failed** (LibreOffice 26.8, Chrome and Node 20 installed; without LibreOffice test 26 checks only the switched-off behaviour, without Chrome test 45 checks only the HTTP headers). The runner connects as `root` without a password to database `sjvn` (developer machine only; test 43 checks the least-privilege account the server uses, R5).
+Current result (25.12.2026): **50 / 50 tests pass, 1,114 checks, 0 failed** (without LibreOffice; with Chrome and Node 20 installed; without LibreOffice test 26 checks only the switched-off behaviour, without Chrome test 45 checks only the HTTP headers). The runner connects as `root` without a password to database `sjvn` (developer machine only; test 43 checks the least-privilege account the server uses, R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -918,6 +949,11 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 43 | DB account: `db_user.php` makes the account with a random password in a 0600 file (never printed); the DMS works through it; it cannot change the audit log, create, alter or drop anything, or read other databases; `--refresh` adds new tables; a real web server refuses `root` or an empty password (15 checks) | R5 |
 | 44 | Gaps from this list: the breadcrumb shows "…" (no name, no id) for a folder above that one cannot see; a quarantined file is frozen for all but the Dept Admin and stays quarantined on a new version; the audit CSV neutralises formulas; `erp_sync.php` dry run changes nothing, a leaver loses every role, a mover the old department, an unknown employee is reported (exit 1) | 4, 6.15, F5 |
 | 45 | In a real browser (headless Chrome driven by `dms/tests/ui_smoke.mjs`, Node's own WebSocket, against `php -S`): file list, selection bar and Clear, details panel (type form, versions, review panel, star), My documents, search with the type and expiry filters, the signature check, Hindi page and panel, nothing wider than a 375 px phone, Approvals for a Super Admin, audit verify for an Auditor, no JavaScript error and no PHP warning. Over HTTP: download headers (attachment, UTF-8 name, octet-stream, nosniff, no-store, sandbox), preview headers (inline, locked CSP, same-origin framing), 401 without a session. Skipped with a note when Chrome is missing (`DMS_TEST_CHROME`) | 9, 6.1 |
+| 46 | Removal closes shares | Shared while an outsider, then a member: member removal, role revoke and HR separation each close the file (404) and end the share; audited |
+| 47 | Idle sign-out | `summary` and `text_status` leave the idle clock alone, ordinary requests restart it, nothing revives a session past the limit; audited once (`session_ping.php`: `regress_portal.php`; the "Are you still there?" question: test 45) |
+| 48 | Same moment | Break-glass approve and reject sent together: one decision, one audit row; a misspelt decision 422; six departments at once never exceed the project quota; odd quotas 422, huge page numbers answered; no role for a deactivated account |
+| 49 | Search, dates, names | Hindi words with vowel signs inside files; a number inside a longer one next to a whole match; impossible dates 422 and the old date kept; invisible characters dropped from names |
+| 50 | Audit export | Every row once, newest first; the audit row records the number |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 
@@ -926,7 +962,7 @@ Standalone regression suites (each builds and removes its own fixture; run them 
 | `php dms/tests/regress_api.php` | Super Admin content-role lockout and grant notifications; promoted admin keeps no workspace role; role ACL entries and `set_inherit` Dept Admin only, `acl_remove` scope; sha256 and `duplicate_of` need DOWNLOAD; audit API UTC `Z` times, IST day filters, CSV `ts_utc`; purge through `dms_purge_folder` / `dms_purge_document`; restore-vs-purge race with a real `FOR UPDATE` lock (R1–R8); lineage on grants and break-glass, refusal texts (V1–V4, V1b2, V2b2, V2c2); moves cannot lift a deny | 106 passed, 0 failed |
 | `php dms/tests/regress_repo.php` | 11 purge re-checks under lock (API and `purge.php`); 12 `rescan.php` latest-version lock; 13 reservation rows, `dms_quota_reap`, `purge.php --reconcile [--apply]`; 14 `setup.php` key migration, refusal without `--new-key`, atomic 0600 key, 0700 key folder | 39 passed, 0 failed |
 | `php dms/tests/regress_ooxml.php` | `dms_check_ooxml` on hand-built zips: duplicate entries, EOCD / layout tricks, XLM macro sheets, external relationships, entity / DTD refusal, real inflated size and ratio caps (no database rows) | 69 / 69 passed |
-| `php dms/tests/regress_bulk.php` | Organisation scale: chunked resumable upload, the bulk import CLI, CSV workspace setup and the full-text search | 132 passed, 0 failed |
+| `php dms/tests/regress_bulk.php` | Organisation scale: chunked resumable upload, the bulk import CLI, CSV workspace setup and the full-text search (a 14-page scan and a typed page followed by scans are read to the last page; the search-text state and its progress; findability: type fields, year and field filters, the page of a hit, saved searches, fields from text, folder checklist, related files by reference, folder templates; a hit in a 400-page text found without loading the whole text; a Viewer's file found behind 320 matches they may not see; at scale: per-person limits, one ZIP at a time, year filter as date ranges, parallel OCR workers and claims, the OCR queue in the overview, health.php, purge of orphan uploads, a project kind in the setup CSV) | 190 passed, 0 failed |
 | `php dms/tests/regress_portal.php` | `load.php` admin-only; OTP limit, 15-minute lock, password re-entry, no replay, same rules in first-time setup; POST + CSRF sign-out; `update.php` `role_changed_by`, role cleanup on promotion (deny entries kept), last-admin guard; `delete.php` POST, CSRF, demoted admin refused, self-delete refused, last-admin guard; `save_user.php` `created_by`; array-valued POST fields | 64 passed, 0 failed |
 
 The review fixture re-adds the user `rev` to Finance before tests 21–22, because test 12 removes that member (before 12.12.2026 tests 21–22 passed only when run on their own).
@@ -992,6 +1028,8 @@ Built (CLI only, each refuses a web request and takes a `GET_LOCK` so only one c
 | Key check | `php dms/cli/keys.php status` | Daily | Shows the active key and how many files each key wraps, and wraps and unwraps a test key with the active key. Exit 1 if the active key does not work (cron mails on failure), so a Vault outage is seen before uploads fail (6.14) |
 | Weekly review | `php dms/cli/weekly_review.php --quiet [--csv=FILE]` | Weekly (Monday 08:00 IST) | Mails the CISO (`DMS_CISO_EMAIL`) every approved break-glass window with what was opened in it, and every account and role action by a Super Admin (6.17) |
 | Expiry reminders | `php dms/cli/expiry_reminders.php [--dry-run] [--quiet] [--workspace=UUID]` | Daily (06:30 IST) | Notifies owners and Dept Admins at 30 days, 7 days and on expiry of contracts, bank guarantees and certificates, once per step per date (6.4) |
+| Text index (search inside files) | `php dms/cli/textindex.php --quiet` (as many runs at once as `DMS_TEXT_WORKERS`) | Every 5 min | Reads the text of new Public and Internal files, OCR for scans, newest first; each run takes a free worker slot and claims each file with its own lock (6.4a; `docs/dms-operations.md` 3) |
+| Health | `php dms/cli/health.php [--json]` | Every 5 min | Database, a key wrap and unwrap, Vault sealed or not, antivirus on a clean file, disk use, OCR queue, abandoned uploads. Exit 0 OK, 1 warning, 2 critical (for Nagios or Zabbix, or cron mail) |
 | ClamAV signatures | `freshclam` | Hourly | — |
 
 Example crontab for the PHP-FPM user (replace `/srv/sjvn` with the install folder and the HR feed path with the real one; cron mails any output to the operator, and `--quiet` keeps `verify_audit.php` silent unless the chain is broken):
@@ -1004,6 +1042,8 @@ Example crontab for the PHP-FPM user (replace `/srv/sjvn` with the install folde
 0 23 * * *   cd /srv/sjvn && php dms/cli/erp_sync.php /srv/hr-feed/hr_export.csv
 30 6 * * *   cd /srv/sjvn && php dms/cli/expiry_reminders.php --quiet
 * * * * *    cd /srv/sjvn && php dms/cli/intake.php --quiet
+*/5 * * * *  cd /srv/sjvn && for i in 1 2 3 4; do php dms/cli/textindex.php --quiet & done; wait
+*/5 * * * *  cd /srv/sjvn && php dms/cli/health.php > /tmp/dms-health.txt || cat /tmp/dms-health.txt
 0 8 * * 1    cd /srv/sjvn && php dms/cli/weekly_review.php --quiet
 ```
 
@@ -1033,6 +1073,6 @@ Effort is for one experienced PHP developer unless stated; estimates are rough (
 |---|---|---|
 | **1 (built)** | Schema, workspace isolation, roles, folder ACLs with deny/inheritance, upload validation (incl. OOXML hardening), DMS2 chunked envelope encryption, ClamAV hook, quotas, versions, check-out, recycle bin, search on metadata, break-glass (two-person, 7-day approver), HMAC-chained audit with verify, head anchoring and CSV export, admin APIs, UI pages, hardened portal session/CSRF and audited user administration, CLI jobs (purge, rescan, verify_audit, erp_sync stub), the first test suite. Round 2: Super Admin content-role lockout and account lineage rule, Dept-Admin-only permission-structure actions, sha256 behind DOWNLOAD, IST audit display, parser-based OOXML checks, lock-checked purge / restore / rescan, quota reservation rows with reaper and reconciliation, safe key setup, OTP lockout and replay protection, POST sign-out, admin-only user directory, last-admin guards, four regression suites | done |
 | **1, round 3 (built, 12.12.2026)** | Review and approval with sealed records; document types, automatic numbers and expiry reminders; My documents; Office previews; several files at once; comments and @mentions; related files; sharing one file outside the department; comparing versions; reports; email and scanner intake; watermarked page images for Restricted files; full-text search with OCR; retention rules and legal hold; file keys that name their key, rotation and Vault / HSM (6.14); blocked-file review (6.15); audit anchors outside the database (6.16); weekly CISO review (6.17); two-person approval of Super Admin grants and Project Admin reading (6.18); signing key id, audit alg 3 (6.19); PDF signature check (6.20); least-privilege DB account (R5); real client address behind a trusted proxy; folder list counted on viewable files (R8); 45 tests, 1,000+ checks, with a headless-browser run (10) | done |
-| **1.1 (before go-live)** | Apply `sql/` up to 025 and make the DB account with `cli/db_user.php` (R5); `DMS_DSC_CA_FILE` with the CCA India roots; delete `demo_login.php` and `config.local.php`; production web server with TLS (no `php -S`); ClamAV installed + EICAR test; cron entries (verify_audit, weekly_review, textindex, purge, retention, expiry reminders) and syslog forwarding to SIEM; `session.cookie_secure=1` behind the proxy (`SJVN_TRUSTED_PROXIES`); two independent Super Admins and the lineage go-live check (11.1), then `DMS_TWO_PERSON` on; `created_by` for accounts that existed before round 2 reviewed; key folder backed up with two custodians; restore drill; screen reader and keyboard pass | 2–3 weeks |
+| **1.1 (before go-live)** | Apply `sql/` up to 029 and make the DB account with `cli/db_user.php` (R5); `DMS_DSC_CA_FILE` with the CCA India roots; delete `demo_login.php` and `config.local.php`; production web server with TLS (no `php -S`); ClamAV installed + EICAR test; cron entries (verify_audit, weekly_review, textindex, purge, retention, expiry reminders) and syslog forwarding to SIEM; `session.cookie_secure=1` behind the proxy (`SJVN_TRUSTED_PROXIES`); two independent Super Admins and the lineage go-live check (11.1), then `DMS_TWO_PERSON` on; `created_by` for accounts that existed before round 2 reviewed; key folder backed up with two custodians; restore drill; screen reader and keyboard pass | 2–3 weeks |
 | **2** | HSM procurement and switching the active key to Vault (`keys.php use --key=v:…`, code built); dynamic watermark (name, employee id, time) on previews and downloads of Confidential files; a real HRMS/ERP feed for `erp_sync.php` and accounts only from HRMS; certificate revocation (CRL / OCSP through the proxy) for the PDF signature check | 6–8 weeks + HSM procurement |
 | **3** | NIC eOffice integration (link a DMS document to an e-File); eSign signing from the DMS; content disarm and reconstruction for Office/PDF; DLP integration; mobile-friendly read-only view; browser runs on Firefox and Safari | 3–5 months, 2 developers |

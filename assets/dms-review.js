@@ -75,6 +75,7 @@
   }
   function refreshCount() { api('summary').then(function (r) { setCount(r.waiting, r.overdue); }).catch(function () {}); }
   refreshCount();
+  // not counted as use of the DMS (partials/session.php): an open page nobody touches is still signed out
   setInterval(function () { if (!document.hidden) refreshCount(); }, 120000);
 
   /* ── chips on the file rows ─────────────────────────────────────── */
@@ -273,6 +274,8 @@
     e.preventDefault();
     var err = $('dms-rv-start-err');
     if (!pick.chosen.length) { showErr(err, 'Add at least one reviewer.'); $('dms-rv-find').focus(); return; }
+    // a date that does not exist (31/02) reads as empty: the review would start without a due date
+    if ($('dms-rv-due').validity.badInput) { showErr(err, 'This date does not exist. Correct it or leave it empty.'); $('dms-rv-due').focus(); return; }
     var due = $('dms-rv-due').value;
     if (due && due < todayLocal()) { showErr(err, 'The due date cannot be in the past.'); $('dms-rv-due').focus(); return; }
     var btn = $('dms-rv-start-ok');

@@ -155,7 +155,8 @@ include 'partials/format.php';
             </div>
             <div class="field">
               <label for="cu-phone">Phone number <abbr class="req" title="required">*</abbr></label>
-              <input id="cu-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" required>
+              <input id="cu-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" aria-describedby="cu-phone-hint" required>
+              <span class="form__note" id="cu-phone-hint">10 to 15 digits, for example +91 98765 43210.</span>
             </div>
             <div class="field">
               <label for="cu-email">Email <abbr class="req" title="required">*</abbr></label>
@@ -163,7 +164,8 @@ include 'partials/format.php';
             </div>
             <div class="field">
               <label for="cu-pass">Password <abbr class="req" title="required">*</abbr></label>
-              <input id="cu-pass" name="password" type="password" autocomplete="new-password" required>
+              <input id="cu-pass" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" aria-describedby="cu-pass-hint" required>
+              <span class="form__note" id="cu-pass-hint">At least 10 characters. Avoid common words, number runs such as 12345 and the email name.</span>
             </div>
             <div class="field">
               <label for="cu-dept">Department <abbr class="req" title="required">*</abbr></label>
@@ -393,9 +395,9 @@ document.addEventListener("DOMContentLoaded", () => {
         .then(res => res.text())
         .then(msg => {
           const ok = /updated successfully/i.test(msg);
-          if(ok) countsStale = true;
           flash(msg.trim(), ok);
-          viewUsers(true);
+          if(ok){ countsStale = true; viewUsers(true); }   // refused: the form stays, with what was typed
+          else focusHead();
         })
         .catch(() => flash("Not sent: the connection failed. Your changes are still here; try again.", false));
     });

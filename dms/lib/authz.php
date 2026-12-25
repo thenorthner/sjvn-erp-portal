@@ -305,11 +305,12 @@ function dms_grant_refusal(array $u, int $targetId, string $role = ''): ?string
 {
     global $conn;
     if ($targetId === $u['id']) return 'You cannot give yourself access. Another administrator has to do it.';
-    $st = $conn->prepare('SELECT role FROM users WHERE id = ?');
+    $st = $conn->prepare('SELECT role, status FROM users WHERE id = ?');
     $st->bind_param('i', $targetId);
     $st->execute();
     $r = $st->get_result()->fetch_assoc();
     if (!$r) return 'Choose a person.';
+    if ($r['status'] !== 'active') return 'This account is deactivated. Reactivate it before giving it access.';
     if ($r['role'] === 'admin' && $role !== 'auditor') return 'IT Super Admins cannot hold a department role. They open content only through break-glass.';
     $super = !empty($u['is_super']);
     if ($super && dms_admin_too_new($u['id'])) {

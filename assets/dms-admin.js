@@ -248,6 +248,11 @@
         kpi('Given to projects', fmtBytes(a), `${pct(a, q)}% of the pool`),
         kpi('Used by documents', fmtBytes(totals.used), `${pct(totals.used, q)}% of the pool`),
         kpi('Projects', String(ps.length), `${totals.ws} ${totals.ws === 1 ? 'department' : 'departments'}`));
+      // the text index's queue: a long one means more workers are needed (docs/dms-operations.md)
+      if (d.text_backlog) {
+        const tb = d.text_backlog;
+        kpis.append(kpi('Waiting for search text', String(num(tb.waiting)), num(tb.reading) ? `${num(tb.reading)} being read now` : 'Files whose words are not searchable yet'));
+      }
       pool.append(
         el('div', { class: 'dms-pool__row' }, el('b', { text: 'Pool given to projects' }), bar(a, q)),
         el('div', { class: 'dms-pool__row' }, el('b', { text: 'Pool used by documents' }), bar(totals.used, q)));
@@ -463,6 +468,24 @@
     const q = $('pf-quota');
     const hint = $('pf-quota-hint');
     const org = state.data.org || { quota: 0, allocated: 0 };
+    const tsel = $('pf-template'), tpls = state.data.folder_templates || {};
+    tsel.textContent = '';
+    Object.keys(tpls).forEach(k => {
+      const o = document.createElement('option');
+      o.value = k;
+      o.textContent = tpls[k].label;
+      tsel.appendChild(o);
+    });
+    tsel.value = (p && p.folder_template) || 'standard';
+    tsel.dataset.initial = tsel.value;
+    const thint = $('pf-template-hint');
+    const showTpl = () => {
+      const t = tpls[tsel.value];
+      thint.textContent = (t ? 'Folders: ' + t.folders.join(', ') + '. ' : '') + (p ? 'A change applies to departments added from now on.' : 'Each folder gets a checklist of the documents it should hold.');
+    };
+    tsel.onchange = showTpl;
+    showTpl();
+    tsel.closest('.field').hidden = !Object.keys(tpls).length;
     if (p) {
       $('pf-name').value = p.name;
       q.value = toGb(p.quota_bytes);
@@ -485,7 +508,7 @@
     const q = $('pf-quota');
     if (mode === 'create') {
       const code = $('pf-code').value.trim().toUpperCase();
-      await api('create_project', { code, name: $('pf-name').value.trim(), quota_gb: num(q.value) });
+      await api('create_project', { code, name: $('pf-name').value.trim(), quota_gb: num(q.value), folder_template: $('pf-template').value });
       await done(`Project ${code} created. Now add its departments.`);
       return;
     }
@@ -506,6 +529,7 @@
     }
     const body = { id: p.id, name: $('pf-name').value.trim(), project_admin_reads_content: reads, status };
     if (q.value !== q.dataset.initial) body.quota_gb = num(q.value);
+    if ($('pf-template').value !== $('pf-template').dataset.initial) body.folder_template = $('pf-template').value;
     const res = await api('update_project', body);
     await done(res && res.pending ? res.note : `Project ${p.code} saved.`);
   });

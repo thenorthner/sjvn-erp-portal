@@ -98,10 +98,10 @@ function libStatusText(int $byName, int $inside, string $q): string
 }
 $libMark = function (string $text, string $q) use ($h): string {
     $words = array_filter(manuals_tokens($q), static fn($t) => mb_strlen($t) >= 2);
-    if (preg_match('/[^\p{L}\p{N}\s]/u', $q)) $words[] = mb_strtolower($q);   // a T-code such as "F-90": mark it whole
+    if (preg_match('/[^\p{L}\p{M}\p{N}\s]/u', $q)) $words[] = mb_strtolower($q);   // a T-code such as "F-90": mark it whole
     if (!$words) return $h($text);
     usort($words, static fn($a, $b) => mb_strlen($b) <=> mb_strlen($a));
-    $re = '/(?<![\p{L}\p{N}])(' . implode('|', array_map(static fn($w) => preg_quote($w, '/'), $words)) . ')/iu';
+    $re = '/(?<![\p{L}\p{M}\p{N}])(' . implode('|', array_map(static fn($w) => preg_quote($w, '/'), $words)) . ')/iu';
     $out = ''; $at = 0;
     if (preg_match_all($re, $text, $m, PREG_OFFSET_CAPTURE)) {
         foreach ($m[1] as [$word, $pos]) { $out .= $h(substr($text, $at, $pos - $at)) . '<mark>' . $h($word) . '</mark>'; $at = $pos + strlen($word); }
@@ -471,8 +471,8 @@ const modIcon = { exemployees:"id-card", ess:"user-round", finance:"landmark", h
     return "No manual matches";
   }
   function paintSearch(q, named, names, res) {
-    const tokens = q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2);
-    if (/[^\p{L}\p{N}\s]/u.test(q)) tokens.push(q.toLowerCase());   // a T-code such as "F-90": mark it whole
+    const tokens = q.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter((t) => t.length >= 2);
+    if (/[^\p{L}\p{M}\p{N}\s]/u.test(q)) tokens.push(q.toLowerCase());   // a T-code such as "F-90": mark it whole
     const seen = new Set(named.flatMap((d) => [d.key, d.path]));
     const rows = (res || []).map((x) => ({ x, d: docOf(x.key) }))
       .filter(({ d }) => d && fileOk[d.key] && !seen.has(d.key) && !seen.has(d.path));

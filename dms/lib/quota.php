@@ -217,6 +217,23 @@ function dms_quota_thresholds(string $wsId, int $beforeUsed): void
     }
 }
 
+/**
+ * One change of quotas at a time. "What is still free?" and the write that uses it are separate statements, so two
+ * departments added at the same moment could both be given the last free space. A named lock, not a transaction,
+ * because dms_create_workspace() runs its own. Held until dms_quota_unlock() or the end of the request; read the
+ * figures again after taking it. False when it could not be had within 15 seconds.
+ */
+function dms_quota_lock(): bool
+{
+    global $conn;
+    return (int) $conn->query("SELECT GET_LOCK('dms_quota_change', 15)")->fetch_row()[0] === 1;
+}
+function dms_quota_unlock(): void
+{
+    global $conn;
+    $conn->query("SELECT RELEASE_LOCK('dms_quota_change')");
+}
+
 /** Sum-of-children checks used by the admin screens. */
 function dms_project_allocated(string $projectId, ?string $exceptWs = null): int
 {

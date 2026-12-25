@@ -86,6 +86,10 @@ $ftExt = '<svg class="gov-footer__ext" viewBox="0 0 24 24" aria-hidden="true" fo
   </div>
 </dialog>
 <script src="assets/external-links.js" defer></script>
+<?php if (!empty($_SESSION['user_id']) && function_exists('portal_idle_limit')):   // "Are you still there?" before the idle sign-out
+    $ftDms = str_starts_with(basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')), 'dms'); ?>
+<script src="assets/session-timeout.js" data-limit="<?= $ftDms ? min(portal_idle_limit(), portal_idle_limit(true)) : portal_idle_limit() ?>"<?= $ftDms ? ' data-dms="1"' : '' ?> defer></script>
+<?php endif; ?>
 <script src="assets/cookie-consent.js" defer></script>
 <script type="module" src="assets/system.js"></script>
 <script type="module" src="assets/motion/motion.js"></script>

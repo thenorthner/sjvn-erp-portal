@@ -86,15 +86,16 @@ function exec_sql(string $sql, array $args = []): int
     return $st->affected_rows;
 }
 /** Runs a portal page. Returns status, body and the session after the request. */
-function page(string $page, array $session, string $method = 'GET', array $post = [], array $get = []): array
+function page(string $page, array $session, string $method = 'GET', array $post = [], array $get = [], string $sendmail = '/usr/bin/true'): array
 {
     global $ROOT, $TMP;
     $meta = "$TMP/meta/" . bin2hex(random_bytes(6)) . '.json';
     $req = ['page' => $page, 'session' => $session, 'method' => $method, 'post' => $post, 'get' => $get,
-            'sid' => 'rp' . bin2hex(random_bytes(8)), 'session_dir' => "$TMP/sess", 'meta_file' => $meta,
+            'sid' => $sid = 'rp' . bin2hex(random_bytes(8)), 'session_dir' => "$TMP/sess", 'meta_file' => $meta,
             'error_log' => "$TMP/php-errors.log"];
-    $p = proc_open([PHP_BINARY, '-d', 'sendmail_path=/usr/bin/true', __FILE__, '--page'],
+    $p = proc_open([PHP_BINARY, '-d', 'sendmail_path=' . $sendmail, __FILE__, '--page'],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ROOT);
+    file_put_contents("$TMP/page.pid", (string) proc_get_status($p)['pid']);   // for a $sendmail that stops the page half-way
     fwrite($pipes[0], json_encode($req));
     fclose($pipes[0]);
     $body = (string) stream_get_contents($pipes[1]);
@@ -103,7 +104,8 @@ function page(string $page, array $session, string $method = 'GET', array $post 
     proc_close($p);
     $m = is_file($meta) ? json_decode((string) file_get_contents($meta), true) : null;
     @unlink($meta);
-    return ['status' => (int) ($m['status'] ?? 0), 'body' => $body, 'session' => $m['session'] ?? [], 'stderr' => $err];
+    return ['status' => (int) ($m['status'] ?? 0), 'body' => $body, 'session' => $m['session'] ?? [], 'stderr' => $err,
+            'saved_session' => (string) @file_get_contents("$TMP/sess/sess_$sid")];
 }
 function mkuser(string $key, string $role, ?string $secret, string $pw): int
 {
@@ -274,6 +276,8 @@ try {
     $db->query('SET FOREIGN_KEY_CHECKS = 0');
     exec_sql("INSERT INTO dms_acl (folder_id, workspace_id, principal_type, principal, perms, effect, created_by) VALUES (?, ?, 'user', ?, 1, 'allow', ?), (?, ?, 'user', ?, 1, 'deny', ?)",
         ["$PFX-folder", "$PFX-ws", (string) $T, $A, "$PFX-folder", "$PFX-ws", (string) $T, $A]);
+    exec_sql("INSERT INTO dms_documents (id, workspace_id, folder_id, name) VALUES (?, ?, ?, 'share.pdf')", ["$PFX-doc", "$PFX-ws", "$PFX-folder"]);
+    exec_sql("INSERT INTO dms_shares (document_id, user_id, reason, shared_by, created_at, expires_at) VALUES (?, ?, 'regress', ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) + INTERVAL 7 DAY)", ["$PFX-doc", $T, $A]);
     $db->query('SET FOREIGN_KEY_CHECKS = 1');
     $upd = fn(int $id, string $role, array $sess) => page('update.php', $sess, 'POST', ['id' => $id, 'name' => "Regress $id",
         'employee_id' => strtoupper("$PFX-$id"), 'phone' => '0000000000', 'email' => (string) u($id)['email'],
@@ -287,6 +291,7 @@ try {
     check('promotion removes workspace/project roles, keeps auditor', ($left['r'] ?? '') === 'auditor', (string) ($left['r'] ?? ''));
     $acl = row("SELECT COUNT(*) AS n FROM dms_acl WHERE principal_type = 'user' AND principal = ? AND effect = 'allow'", [(string) $T]);
     check('promotion removes the user\'s ACL allow entries', (int) $acl['n'] === 0);
+    check('promotion ends the files shared with the user', (int) row('SELECT COUNT(*) AS n FROM dms_shares WHERE user_id = ? AND revoked_at IS NULL', [$T])['n'] === 0);
     $acl = row("SELECT COUNT(*) AS n FROM dms_acl WHERE principal_type = 'user' AND principal = ? AND effect = 'deny'", [(string) $T]);
     check('promotion keeps the user\'s ACL deny entries', (int) $acl['n'] === 1);
     $a = row("SELECT COUNT(*) AS n FROM dms_audit_log WHERE action = 'role_cleanup_on_promote' AND object_id = ?", [(string) $T]);
@@ -338,6 +343,125 @@ try {
     if ($c) $ids['created'] = (int) $c['id'];
     check('save_user.php sets created_by', $c !== null && (int) $c['created_by'] === $A, trim($r['body']));
 
+    /* ── Create / Edit user: phone, password and employee ID rules (partials/account_rules.php) ── */
+    $new = static fn(array $x) => page('save_user.php', $adminSess, 'POST', $x + ['name' => 'Regress rules', 'employee_id' => strtoupper("$PFX-r"),
+        'phone' => '+91 98765 43210', 'email' => "$PFX.rules@regress-portal.invalid", 'password' => 'Regress-' . bin2hex(random_bytes(6)),
+        'department' => 'HR', 'role' => 'user', '_csrf' => $adminSess['dms_csrf']]);
+    foreach ([['phone' => 'abc'], ['phone' => ''], ['phone' => '12345'], ['phone' => '1 2 3 4 5 6 7'], ['password' => '12345678'], ['password' => 'Short1!'],
+              ['employee_id' => strtolower("$PFX-c")], ['employee_id' => ' ' . strtoupper("$PFX-C") . ' ']] as $bad) {
+        $r = $new($bad);
+        check('save_user.php refuses ' . json_encode($bad), str_starts_with(trim($r['body']), 'Error:')
+            && row('SELECT id FROM users WHERE email = ?', ["$PFX.rules@regress-portal.invalid"]) === null, trim($r['body']));
+    }
+    check('save_user.php takes a complete, valid account', str_contains($new([])['body'], 'created successfully'));
+    exec_sql("UPDATE users SET phone = 'ext 12' WHERE id = ?", [$N]);   // an old account with an odd phone
+    $edit = static fn(array $x) => page('update.php', $adminSess, 'POST', $x + ['id' => $N, 'name' => 'Regress edited', 'employee_id' => (string) u($N)['employee_id'],
+        'phone' => (string) u($N)['phone'], 'email' => (string) u($N)['email'], 'department' => 'HR', 'role' => 'user', '_csrf' => $adminSess['dms_csrf']]);
+    check('update.php: an old odd phone does not block other changes', str_contains($edit([])['body'], 'User Updated Successfully') && u($N)['name'] === 'Regress edited');
+    foreach ([['phone' => 'abc'], ['password' => '12345678'], ['employee_id' => strtoupper("$PFX-c")]] as $bad) {
+        $was = u($N); $r = $edit($bad);
+        check('update.php refuses ' . json_encode($bad), str_starts_with(trim($r['body']), 'Error:') && u($N) === $was, trim($r['body']));
+    }
+
+    /* ── idle sign-out on portal pages (partials/session.php) ── */
+    $idle = ['dms_last_seen' => time() - 1000, 'portal_last_seen' => time() - 1000];
+    $r = page('load.php', $idle + $adminSess);
+    check('16 idle minutes: a portal page is refused and the session is empty', $r['status'] === 403 && empty($r['session']['user_id']) && str_contains($r['body'], 'Sign in again'), "status {$r['status']} {$r['body']}");
+    $r = page('load.php', ['portal_last_seen' => time() - 60, 'dms_last_seen' => time() - 1000] + $adminSess);
+    check('portal work a minute ago keeps the portal session', $r['status'] === 200 && (int) $r['session']['portal_last_seen'] >= time() - 5);
+    check('and does not start the DMS clock again', (int) $r['session']['dms_last_seen'] <= time() - 990);
+    $r = page('load.php', ['dms_last_seen' => time() - 60] + $adminSess);
+    check('work in the DMS a minute ago counts for the portal', $r['status'] === 200);
+    $a = row("SELECT COUNT(*) AS n FROM dms_audit_log WHERE action = 'session_timeout' AND object_id = ?", [(string) $A]);
+    check('the timeout is audited once', (int) $a['n'] === 1, (string) $a['n']);
+
+    /* ── session_ping.php: asking does not count as use, typing does (assets/session-timeout.js) ── */
+    $ping = static function (array $ago, array $get) use ($adminSess): array {
+        $s = $adminSess;
+        foreach ($ago as $k => $sec) $s[$k . '_last_seen'] = time() - $sec;
+        $r = page('session_ping.php', $s, 'GET', [], $get);
+        return [$r['status'], json_decode($r['body'], true)['idle_left'] ?? null, isset($r['session']['portal_last_seen']) ? time() - $r['session']['portal_last_seen'] : null,
+                isset($r['session']['dms_last_seen']) ? time() - $r['session']['dms_last_seen'] : null];
+    };
+    $near = static fn($v, int $want): bool => is_int($v) && abs($v - $want) <= 4;
+    $p = $ping(['portal' => 600, 'dms' => 700], []);
+    check('ping: 5 minutes left, and both clocks stay', $p[0] === 200 && $near($p[1], 300) && $near($p[2], 600) && $near($p[3], 700), json_encode($p));
+    $p = $ping(['portal' => 600, 'dms' => 700], ['active' => '1']);
+    check('ping with active=1: the portal clock starts again, the DMS clock does not', $near($p[1], 900) && $near($p[2], 0) && $near($p[3], 700), json_encode($p));
+    $p = $ping(['portal' => 0, 'dms' => 700], ['dms' => '1']);
+    check('ping from a DMS page: the time left in the DMS', $near($p[1], 200) && $near($p[3], 700), json_encode($p));
+    $p = $ping(['portal' => 600, 'dms' => 700], ['dms' => '1', 'active' => '1']);
+    check('and with active=1 the DMS clock starts again too', $near($p[1], 900) && $near($p[3], 0), json_encode($p));
+    $p = $ping(['portal' => 0, 'dms' => 1000], ['dms' => '1', 'active' => '1']);
+    check('it does not bring an ended DMS session back, and leaves the portal session', $p[0] === 401 && $near($p[3], 1000), json_encode($p));
+    check('past the limit: 401 even with active=1', $ping(['portal' => 1000, 'dms' => 1000], ['active' => '1'])[0] === 401);
+    check('not signed in: 401', page('session_ping.php', [], 'GET', [], ['active' => '1'])['status'] === 401);
+    putenv('PORTAL_IDLE_TIMEOUT_MIN=10');
+    check('a shorter portal limit is the one that counts', $near($ping(['portal' => 500, 'dms' => 500], ['dms' => '1'])[1], 100));
+    putenv('PORTAL_IDLE_TIMEOUT_MIN');
+    $r = page('profile.php', $userSess);
+    check('signed-in pages load the warning script, others do not', str_contains($r['body'], 'assets/session-timeout.js" data-limit="900" defer') && !str_contains(page('login.php', [])['body'], 'session-timeout.js'));
+
+    require_once "$ROOT/partials/manuals_search.php";
+    check('manuals search keeps Hindi words whole', manuals_tokens('परियोजना की लागत') === ['परियोजना', 'की', 'लागत'], json_encode(manuals_tokens('परियोजना की लागत'), JSON_UNESCAPED_UNICODE));
+
+    /* ── CSV import: one quick transaction, Hindi names (users_import.php) ── */
+    $rows = [];
+    for ($i = 0; $i < 300; $i++) $rows[] = ['line' => $i + 2, 'why' => null, 'row' => ['name' => 'नेहा शर्मा', 'employee_id' => strtoupper("$PFX-I$i"),
+        'email' => "$PFX.i$i@regress-portal.invalid", 'phone' => '', 'department' => 'HR']];
+    $rows[7]['row']['employee_id'] = strtoupper("$PFX-c");   // taken since the check
+    $imp = ['user_import' => ['by' => $A, 'at' => time(), 'file' => 'regress.csv', 'rows' => $rows, 'token' => str_repeat('c', 32)]] + $adminSess;
+    $t0 = microtime(true);
+    $r = page('users_import.php', $imp, 'POST', ['confirm' => '1', 'token' => str_repeat('c', 32), '_csrf' => $adminSess['dms_csrf']]);
+    $secs = microtime(true) - $t0;
+    $n = (int) row("SELECT COUNT(*) AS n FROM users WHERE email LIKE ?", ["$PFX.i%@regress-portal.invalid"])['n'];
+    check('300 people import in one go, without the one whose employee ID was taken', $n === 299 && ($r['session']['user_import_done']['made'] ?? 0) === 299, "$n made, status {$r['status']}");
+    check('well inside the time limit', $secs < 15, round($secs, 1) . ' s');
+    check('the same file cannot be confirmed twice', empty($r['session']['user_import']));
+    check('each account is audited', (int) row("SELECT COUNT(*) AS n FROM dms_audit_log a JOIN users u ON u.id = a.object_id WHERE a.action = 'user_create' AND u.email LIKE ?", ["$PFX.i%@regress-portal.invalid"])['n'] === 299);
+    /* the mail server refuses one address: the others still get their link, and the page says how many */
+    $post = ['confirm' => '1', 'token' => str_repeat('d', 32), 'send_links' => '1', '_csrf' => $adminSess['dms_csrf']];
+    $few = static function (string $k) use ($PFX, $A, $adminSess): array {
+        $rows = [];
+        for ($i = 0; $i < 6; $i++) $rows[] = ['line' => $i + 2, 'why' => null, 'row' => ['name' => 'Mail Person', 'employee_id' => strtoupper("$PFX-$k$i"),
+            'email' => "$PFX.$k$i@regress-portal.invalid", 'phone' => '', 'department' => 'HR']];
+        return ['user_import' => ['by' => $A, 'at' => time(), 'file' => 'mail.csv', 'rows' => $rows, 'token' => str_repeat('d', 32)]] + $adminSess;
+    };
+    $made = static fn(string $k): int => (int) row('SELECT COUNT(*) AS n FROM users WHERE email LIKE ?', ["$PFX.$k%@regress-portal.invalid"])['n'];
+    putenv('PORTAL_BASE_URL=http://portal.invalid');
+    file_put_contents("$TMP/mail1.sh", "#!/bin/sh\nif grep -q '^To: .*\\.m2@'; then exit 1; fi\nexit 0\n");
+    chmod("$TMP/mail1.sh", 0700);
+    $r = page('users_import.php', $few('m'), 'POST', $post, [], "$TMP/mail1.sh");
+    $d = $r['session']['user_import_done'] ?? [];
+    check('one refused email does not stop the others', $made('m') === 6 && ($d['made'] ?? 0) === 6 && ($d['mailed'] ?? 0) === 5, json_encode($d));
+    $r = page('users_import.php', $r['session']);
+    check('the page says how many got an email', str_contains($r['body'], '5 set-password emails sent') && str_contains($r['body'], 'The others got no email'));
+
+    /* the server stops while the emails go out: the accounts are there, and the same file cannot be confirmed again */
+    file_put_contents("$TMP/mail2.sh", "#!/bin/sh\nif grep -q '^To: .*\\.k3@'; then kill -9 `cat $TMP/page.pid`; fi\nexit 0\n");
+    chmod("$TMP/mail2.sh", 0700);
+    $r = page('users_import.php', $few('k'), 'POST', $post, [], "$TMP/mail2.sh");
+    check('stopped during the emails: all accounts exist, the saved session has no file left to confirm',
+        $r['status'] === 0 && $made('k') === 6 && str_contains($r['saved_session'], 'user_import_done|') && !str_contains($r['saved_session'], 'user_import|'),
+        "status {$r['status']}, " . $made('k') . " made, {$r['saved_session']}");
+    check('each account is audited even so', (int) row("SELECT COUNT(*) AS n FROM dms_audit_log a JOIN users u ON u.id = a.object_id WHERE a.action = 'user_create' AND u.email LIKE ?", ["$PFX.k%@regress-portal.invalid"])['n'] === 6);
+    putenv('PORTAL_BASE_URL');
+    $note = ['made' => 6, 'skipped' => 0, 'mailed' => null, 'at' => time(), 'token' => str_repeat('d', 32), 'links' => true, 'base' => true, 'batch' => 'b'];
+    $r = page('users_import.php', ['user_import_done' => $note] + $adminSess, 'POST', $post);
+    check('Import pressed twice: the emails are going out, no false "0 sent" or "expired"', str_contains($r['body'], 'are going out now') && !str_contains($r['body'], 'has expired')
+        && !str_contains($r['body'], 'got no email') && isset($r['session']['user_import_done']));
+    $r = page('users_import.php', ['user_import_done' => $note] + $adminSess, 'POST', ['token' => str_repeat('e', 32)] + $post);
+    check('confirming a cancelled file says so', str_contains($r['body'], 'has expired'));
+    $b = (string) row("SELECT detail FROM dms_audit_log WHERE user_id = ? AND action = 'user_import' AND detail LIKE '% mailed=5' ORDER BY id DESC LIMIT 1", [$A])['detail'];
+    $r = page('users_import.php', ['user_import_done' => ['batch' => substr(explode(' ', $b)[0], 6), 'at' => time() - 3600] + $note] + $adminSess);
+    check('signed in again during the import: the count comes from the audit log', str_contains($r['body'], '5 set-password emails sent') && !isset($r['session']['user_import_done']));
+    $r = page('users_import.php', ['user_import_done' => ['at' => time() - 3600] + $note] + $adminSess);
+    check('emails that never finished are reported once', str_contains($r['body'], 'did not all go out') && !isset($r['session']['user_import_done']));
+
+    preg_match("/preg_match\\('(\\/\\^.*?\\/u)', \\\$c\\['name'\\]\\)/", (string) file_get_contents("$ROOT/users_import.php"), $mm);
+    $rx = str_replace("\\'", "'", $mm[1] ?? '/(?!)/');
+    check('the name rule takes Hindi and refuses digits and markup', preg_match($rx, 'नेहा शर्मा') && preg_match($rx, "O'Neil J.") && !preg_match($rx, 'Asha2') && !preg_match($rx, '<b>x</b>'), $rx);
+
     /* ── verifier follow-ups ── */
     $logFile = "$TMP/php-errors.log";
     $logBefore = is_file($logFile) ? (string) file_get_contents($logFile) : '';
@@ -364,6 +488,8 @@ try {
 } finally {
     $db->query('SET FOREIGN_KEY_CHECKS = 0');
     exec_sql("DELETE FROM dms_acl WHERE folder_id = ?", ["$PFX-folder"]);
+    exec_sql("DELETE FROM dms_shares WHERE document_id = ?", ["$PFX-doc"]);
+    exec_sql("DELETE FROM dms_documents WHERE id = ?", ["$PFX-doc"]);
     $db->query('SET FOREIGN_KEY_CHECKS = 1');
     exec_sql("DELETE FROM dms_role_assignments WHERE scope_key = ?", ["regress:$PFX"]);
     exec_sql("DELETE FROM users WHERE email LIKE ?", ["$PFX.%@regress-portal.invalid"]);

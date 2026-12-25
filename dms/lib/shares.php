@@ -9,7 +9,8 @@
      - it gives VIEW and PREVIEW, plus DOWNLOAD only if chosen and the file is not Confidential;
      - Restricted files are never shared, and a share stops working the moment a file becomes Restricted;
      - the file's normal rules still apply on top (scanning, quarantine, recycle bin, rate limits, audit);
-     - the person it was shared with can also end it ("Remove from my list").
+     - the person it was shared with can also end it ("Remove from my list");
+     - it ends when the person's role in that department is taken away (dms_shares_end_for), whenever it was made.
    dms_doc_perms() (authz.php) asks dms_share_bits() only when the person has no rights through the workspace. */
 
 const DMS_SHARE_MAX_DAYS = 90;
@@ -168,6 +169,50 @@ function dms_share_revoke(array $u, array $d, int $shareId): ?array
     if (!$mine) dms_notify_doc((int) $s['user_id'], 'share', "{$u['name']} ended your access to \"{$d['name']}\".", $d['id']);
     dms_audit('unshare', 'document', $d['id'], $d['workspace_id'], 'success', "share $shareId with {$s['name']}" . ($mine ? ' (removed by that person)' : ''));
     return null;
+}
+
+/**
+ * Ends every running share of a person on files of one department ($wsId), or everywhere ($wsId null), when their access
+ * there is taken away: a share made before they joined must not outlive the removal. Runs inside the caller's
+ * transaction; the caller passes the result to dms_shares_ended_audit() after its commit, because an audit row must
+ * never wait in an open transaction (the hash chain). @return array[] the shares ended: id, document_id, workspace_id
+ */
+function dms_shares_end_for(int $userId, ?string $wsId, ?int $by): array
+{
+    global $conn;
+    if (!dms_shares_available()) return [];
+    $st = $conn->prepare('SELECT s.id, s.document_id, d.workspace_id FROM dms_shares s JOIN dms_documents d ON d.id = s.document_id
+                          WHERE s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > UTC_TIMESTAMP(6)' . ($wsId !== null ? ' AND d.workspace_id = ?' : ''));
+    if ($wsId !== null) $st->bind_param('is', $userId, $wsId); else $st->bind_param('i', $userId);
+    $st->execute();
+    $open = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    $ended = [];
+    $up = $conn->prepare('UPDATE dms_shares SET revoked_at = UTC_TIMESTAMP(6), revoked_by = ? WHERE id = ? AND revoked_at IS NULL');
+    foreach ($open as $s) {
+        $id = (int) $s['id'];
+        $up->bind_param('ii', $by, $id);
+        $up->execute();
+        if ($up->affected_rows === 1) $ended[] = $s;
+    }
+    return $ended;
+}
+
+/** How many running shares dms_shares_end_for() would end. */
+function dms_shares_open_count(int $userId, ?string $wsId): int
+{
+    global $conn;
+    if (!dms_shares_available()) return 0;
+    $st = $conn->prepare('SELECT COUNT(*) FROM dms_shares s JOIN dms_documents d ON d.id = s.document_id
+                          WHERE s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > UTC_TIMESTAMP(6) AND (? IS NULL OR d.workspace_id = ?)');
+    $st->bind_param('iss', $userId, $wsId, $wsId);
+    $st->execute();
+    return (int) $st->get_result()->fetch_row()[0];
+}
+
+/** One audit row per share ended by dms_shares_end_for(), on the document it opened. */
+function dms_shares_ended_audit(array $ended, int $userId, string $why, ?int $actor = null): void
+{
+    foreach ($ended as $s) dms_audit('unshare', 'document', $s['document_id'], $s['workspace_id'], 'success', "share {$s['id']} with user $userId ended: $why", $actor);
 }
 
 /** Files shared with $u that are still open to them, soonest ending first. */
