@@ -117,6 +117,9 @@
     if (d && !d.open) d.showModal();
   }
 
+  // assets/session-timeout.js found the session ended: this page's own message
+  document.addEventListener('portal:session-ended', function (e) { if ($('dms-ended')) { e.preventDefault(); sessionEnded(); } });
+
   function defaultError(status) {
     if (status === 404) return 'That item was not found, or you do not have access to it.';
     if (status === 403) return 'You are not allowed to do that.';
@@ -1389,6 +1392,9 @@
     form.appendChild(status);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
+      // a date that does not exist (31/02) reaches the script as an empty value: saving it would clear the stored date
+      var badDate = Array.prototype.find.call(form.querySelectorAll('input[type="date"]'), function (x) { return x.validity && x.validity.badInput; });
+      if (badDate) { status.textContent = 'This date does not exist. Correct it or leave it empty.'; badDate.focus(); return; }
       var t = current();
       var body = { id: doc.id, title: form.elements.title.value, doc_date: form.elements.doc_date.value, tags: form.elements.tags.value, classification: sel.value };
       if (tsel.value === '=legacy') { body.doc_type = doc.doc_type; body.doc_number = form.elements.doc_number ? form.elements.doc_number.value : (doc.doc_number || ''); }

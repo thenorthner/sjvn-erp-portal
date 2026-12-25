@@ -1,6 +1,8 @@
 <?php
 include "db.php";
 require_once __DIR__ . '/dms/portal_audit.php';
+require_once __DIR__ . '/partials/mailer.php';          // password rules
+require_once __DIR__ . '/partials/account_rules.php';   // phone and employee ID rules
 
 $admin = portal_require_admin($conn, true);   // role from the DB + CSRF token
 
@@ -10,17 +12,21 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
 
 $name  = trim((string) ($_POST['name'] ?? ''));
 $emp   = trim((string) ($_POST['employee_id'] ?? ''));
-$phone = trim((string) ($_POST['phone'] ?? ''));
+$phone = portal_phone_clean($_POST['phone'] ?? '');
 $email = trim((string) ($_POST['email'] ?? ''));
 $plainPassword = (string) ($_POST['password'] ?? '');
 $dept  = (string) ($_POST['department'] ?? '');
 $role  = (string) ($_POST['role'] ?? '');
 
 $allowedDepts = ["ALL", "HR", "Finance", "Commercial", "PM", "PO", "ESS"];
-if ($name === '' || $emp === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($plainPassword) < 8
-    || !in_array($dept, $allowedDepts, true) || !in_array($role, ['admin', 'user'], true)) {
-    exit("Error: fill every field; the password needs at least 8 characters.");
+if ($name === '' || $emp === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)
+    || $plainPassword === '' || !in_array($dept, $allowedDepts, true) || !in_array($role, ['admin', 'user'], true)) {
+    exit("Error: fill every field and check the email address.");
 }
+if (!portal_phone_ok($phone)) exit("Error: enter a phone number with 10 to 15 digits, for example +91 98765 43210.");
+if ($why = portal_password_problem($plainPassword, $email)) exit("Error: choose another password. $why");
+if (!portal_accounts_lock($conn)) exit("Error: another account is being saved right now. Try again.");
+if (portal_employee_id_taken($conn, $emp)) exit("Error: another account already has this employee ID.");
 
 $pass = password_hash($plainPassword, PASSWORD_DEFAULT);
 $creatorId = (int) $admin['id'];   // created_by: the DMS refuses grants and break-glass approvals between creator and account

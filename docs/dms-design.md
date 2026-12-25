@@ -78,7 +78,7 @@ Source files referred to (paths are relative to the project root):
 | A4 | [ASSUMPTION] Classification levels are Public, Internal (default), Confidential, Restricted, mapped from the organisation's existing information classification policy. Only the Dept Admin may lower a classification. |
 | A5 | [ASSUMPTION] There are at least **two** Super Admins at all times, both of whom have held the role for 7+ days and whose accounts were **not** created or promoted by the same administrator (account lineage rule, 11.1). Otherwise break-glass cannot be approved and Project Admins / auditors cannot be appointed (by design). |
 | A6 | [ASSUMPTION] A recycle bin retention of 30 days (`DMS_RECYCLE_DAYS`) is acceptable. `dms/cli/purge.php` enforces it once it is scheduled (11.3). |
-| A7 | [ASSUMPTION] Idle timeout of 15 minutes (`DMS_IDLE_TIMEOUT_MIN`) is acceptable to users. |
+| A7 | [ASSUMPTION] Idle timeout of 15 minutes (`DMS_IDLE_TIMEOUT_MIN`) is acceptable to users. The other portal pages have the same limit (`PORTAL_IDLE_TIMEOUT_MIN`, default as the DMS; `partials/session.php`); work in the DMS counts for the portal, not the other way round. Requests a page sends by itself (`summary`, `text_status`) do not extend either clock. On every signed-in page `assets/session-timeout.js` tells `session_ping.php` (`active=1`, at most once a minute) when a key, the pointer or scrolling was used, asks "Are you still there?" two minutes before the limit, and after a sign-out leaves the page and what was typed on it in place. |
 | A8 | [ASSUMPTION] Download rate limit of 60 previews + downloads per 10 minutes per user (`DMS_DOWNLOAD_LIMIT`, `DMS_DOWNLOAD_WINDOW_S`) will not block normal work. |
 | A9 | [ASSUMPTION] Document sizes and volumes fit a single MariaDB server and a local or SAN file system (a 1 TiB default org pool). No sizing exercise has been done. |
 
@@ -477,7 +477,7 @@ This file has **no content action**: it never returns document names, except the
 | `bg_decide` | POST | Super Admin, **not** the requester | Only `pending` requests. **Approval** additionally needs: approver and requester not linked by account lineage in either direction or through a shared creator / role-changer (`dms_bg_approver_refusal`); the approver **and** the requester to have held the admin role for 7+ days: `COALESCE(users.role_changed_at, users.created_at) ≤ NOW() - 7 days` (if neither is set, approval is refused); otherwise `403` with a message that says why and whom to ask, and audit `BREAK_GLASS_APPROVE_REFUSED`. Approve sets `expires_at = NOW() + 2 h`; requester and the workspace's Dept Admins notified with the reason; audited `BREAK_GLASS_APPROVED` / `_REJECTED` |
 | `bg_end` | POST | Super Admin | Ends an active window now; audited `BREAK_GLASS_ENDED` with the request id and its workspace id (so project Auditors see it) |
 | `audit` | GET | Auditor | Filters: `user` (employee id, email or name), `act`, `result`, `workspace_id`, `object_id`, `from`/`to` (YYYY-MM-DD, whole **IST** calendar days, converted to UTC bounds on the server), `page` (100 rows). `ts` in each row is ISO-8601 UTC with `Z` (the page shows it in IST, F5). Returns `rows`, `page`, `total`, `pages`, `actions` (distinct actions within the Auditor's own scope) and `org_wide`. Project auditors limited to their projects' workspaces. Reading is itself audited (`audit_read`) |
-| `audit_export` | GET | Auditor | Same filters, up to 50 000 rows as CSV; time column `ts_utc` (UTC, microseconds); cells starting with `= + - @ tab CR` are prefixed with `'` (CSV injection); audited `audit_export` |
+| `audit_export` | GET | Auditor | Same filters, every matching row as CSV (read and sent 5,000 at a time; if it stops part-way the last line says `EXPORT INCOMPLETE`); time column `ts_utc` (UTC, microseconds); cells starting with `= + - @ tab CR` are prefixed with `'` (CSV injection); audited `audit_export` |
 | `audit_verify` | GET | Auditor or Super Admin | Recomputes the whole chain: `{ok, checked, broken_at, head}`; audited |
 
 ### 6.3 Review and approval API: `dms_review_api.php?action=…`
@@ -625,6 +625,7 @@ Decision D5 stands for roles and ACLs. This is a separate, narrow grant on **one
 | With whom | One active employee, found by employee ID or email. Not a member of that workspace (members get folder permissions instead), not an IT Super Admin, not oneself, and not an account linked to the Dept Admin's by account lineage (as for role grants, F2). |
 | What it gives | VIEW and PREVIEW on that file only, plus DOWNLOAD if chosen. Never for Confidential files: view only. Never anything that changes the file, and never its folder: the folder, the other files and search stay closed. `dms_doc_perms` asks `dms_share_bits` only when the person has **no** rights through the workspace; the usual rules apply on top (scanning, quarantine, recycle bin, download rate limit). |
 | Restricted | Restricted files cannot be shared. If a shared file becomes Restricted, every share stops working while it stays Restricted. |
+| Removal | When someone's role in the file's department is taken away (member removal, role revoke, HR transfer or separation, promotion to Super Admin), their shares on that department's files end too, whenever they were made (`dms_shares_end_for`); each is audited as `unshare` |
 | Time and reason | 1 to 90 days, and a reason (5–300 characters). The person sees the reason and the end date. At most 25 active shares per file; one active share per person. |
 | Ending | At the end date; or earlier by the Dept Admin (the person is told) or by the person ("Remove from my list"). Ended shares keep their row and stay listed for the Dept Admin. |
 | Where the person finds it | "Shared with you" in My documents, or on the page itself for someone with no workspace. Opening it shows a notice with who shared it, until when and why. |
@@ -890,12 +891,12 @@ How to run (developer machine, MariaDB running, schema applied, master key prese
 
 ```
 php -l dms_api.php dms_admin_api.php dms/bootstrap.php dms/lib/*.php     # syntax
-php dms/tests/run.php            # all 45 tests (45 needs Chrome and Node 20+)
+php dms/tests/run.php            # all 50 tests (45 needs Chrome and Node 20+)
 php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always built)
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (12.12.2026): **45 / 45 tests pass, 1,020 checks, 0 failed** (LibreOffice 26.8, Chrome and Node 20 installed; without LibreOffice test 26 checks only the switched-off behaviour, without Chrome test 45 checks only the HTTP headers). The runner connects as `root` without a password to database `sjvn` (developer machine only; test 43 checks the least-privilege account the server uses, R5).
+Current result (25.12.2026): **50 / 50 tests pass, 1,108 checks, 0 failed** (without LibreOffice; with Chrome and Node 20 installed; without LibreOffice test 26 checks only the switched-off behaviour, without Chrome test 45 checks only the HTTP headers). The runner connects as `root` without a password to database `sjvn` (developer machine only; test 43 checks the least-privilege account the server uses, R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 
@@ -948,6 +949,11 @@ The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by
 | 43 | DB account: `db_user.php` makes the account with a random password in a 0600 file (never printed); the DMS works through it; it cannot change the audit log, create, alter or drop anything, or read other databases; `--refresh` adds new tables; a real web server refuses `root` or an empty password (15 checks) | R5 |
 | 44 | Gaps from this list: the breadcrumb shows "…" (no name, no id) for a folder above that one cannot see; a quarantined file is frozen for all but the Dept Admin and stays quarantined on a new version; the audit CSV neutralises formulas; `erp_sync.php` dry run changes nothing, a leaver loses every role, a mover the old department, an unknown employee is reported (exit 1) | 4, 6.15, F5 |
 | 45 | In a real browser (headless Chrome driven by `dms/tests/ui_smoke.mjs`, Node's own WebSocket, against `php -S`): file list, selection bar and Clear, details panel (type form, versions, review panel, star), My documents, search with the type and expiry filters, the signature check, Hindi page and panel, nothing wider than a 375 px phone, Approvals for a Super Admin, audit verify for an Auditor, no JavaScript error and no PHP warning. Over HTTP: download headers (attachment, UTF-8 name, octet-stream, nosniff, no-store, sandbox), preview headers (inline, locked CSP, same-origin framing), 401 without a session. Skipped with a note when Chrome is missing (`DMS_TEST_CHROME`) | 9, 6.1 |
+| 46 | Removal closes shares | Shared while an outsider, then a member: member removal, role revoke and HR separation each close the file (404) and end the share; audited |
+| 47 | Idle sign-out | `summary` and `text_status` leave the idle clock alone, ordinary requests restart it, nothing revives a session past the limit; audited once (`session_ping.php`: `regress_portal.php`; the "Are you still there?" question: test 45) |
+| 48 | Same moment | Break-glass approve and reject sent together: one decision, one audit row; a misspelt decision 422; six departments at once never exceed the project quota; odd quotas 422, huge page numbers answered; no role for a deactivated account |
+| 49 | Search, dates, names | Hindi words with vowel signs inside files; a number inside a longer one next to a whole match; impossible dates 422 and the old date kept; invisible characters dropped from names |
+| 50 | Audit export | Every row once, newest first; the audit row records the number |
 
 Standalone regression suites (each builds and removes its own fixture; run them one at a time):
 

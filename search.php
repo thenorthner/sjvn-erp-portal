@@ -14,7 +14,7 @@ require __DIR__ . '/partials/holidays.php';
 
 $raw = is_string($_GET['q'] ?? null) ? $_GET['q'] : '';
 $q = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $raw)), 0, 100);
-$norm = static fn(string $s): string => trim((string) preg_replace('/[^\p{L}\p{N}.]+/u', ' ', mb_strtolower(str_replace('&', ' and ', $s))));
+$norm = static fn(string $s): string => trim((string) preg_replace('/[^\p{L}\p{M}\p{N}.]+/u', ' ', mb_strtolower(str_replace('&', ' and ', $s))));
 $tokens = array_values(array_filter(explode(' ', $norm($q)), static fn($t) => mb_strlen($t) >= 1));
 $searching = mb_strlen($q) >= 2 && $tokens;
 $matches = static function (string $hay) use ($tokens, $norm): bool {
@@ -107,7 +107,7 @@ $hl = static function (string $text) use ($tokens): string {
     $words = array_filter($tokens, static fn($t) => mb_strlen($t) >= 2);
     if (!$words) return $safe;
     usort($words, static fn($a, $b) => mb_strlen($b) <=> mb_strlen($a));
-    $re = '/(?<![\p{L}\p{N}])(' . implode('|', array_map(static fn($w) => preg_quote(htmlspecialchars($w, ENT_QUOTES, 'UTF-8'), '/'), $words)) . ')/iu';
+    $re = '/(?<![\p{L}\p{M}\p{N}])(' . implode('|', array_map(static fn($w) => preg_quote(htmlspecialchars($w, ENT_QUOTES, 'UTF-8'), '/'), $words)) . ')/iu';
     return (string) preg_replace_callback($re, static fn($m) => '<mark>' . $m[1] . '</mark>', $safe);
 };
 $snippet = static function (string $body) use ($tokens): string {

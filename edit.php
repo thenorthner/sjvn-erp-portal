@@ -43,8 +43,9 @@ $e = fn($v) => htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8');
       <input id="eu-emp" name="employee_id" value="<?= $e($user['employee_id']) ?>" autocomplete="off" required>
     </div>
     <div class="field">
-      <label for="eu-phone">Phone number <abbr class="req" title="required">*</abbr></label>
-      <input id="eu-phone" name="phone" type="tel" value="<?= $e($user['phone']) ?>" autocomplete="tel" required>
+      <label for="eu-phone">Phone number<?php if (trim((string) $user['phone']) !== ''): ?> <abbr class="req" title="required">*</abbr><?php endif; ?></label>
+      <input id="eu-phone" name="phone" type="tel" value="<?= $e($user['phone']) ?>" autocomplete="tel" aria-describedby="eu-phone-hint"<?= trim((string) $user['phone']) !== '' ? ' required' : '' ?>>
+      <span class="form__note" id="eu-phone-hint">10 to 15 digits, for example +91 98765 43210.</span>
     </div>
     <div class="field">
       <label for="eu-email">Email <abbr class="req" title="required">*</abbr></label>
@@ -54,8 +55,8 @@ $e = fn($v) => htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8');
     <!-- PASSWORD OPTIONAL -->
     <div class="field">
       <label for="eu-pass">New password</label>
-      <input id="eu-pass" type="password" name="password" autocomplete="new-password" aria-describedby="eu-pass-hint">
-      <span class="form__note" id="eu-pass-hint">Leave blank to keep the current password.</span>
+      <input id="eu-pass" type="password" name="password" autocomplete="new-password" minlength="10" maxlength="72" aria-describedby="eu-pass-hint">
+      <span class="form__note" id="eu-pass-hint">Leave blank to keep the current password. A new one needs at least 10 characters, without common words or number runs.</span>
     </div>
 
     <div class="field">

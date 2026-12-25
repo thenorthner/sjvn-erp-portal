@@ -123,7 +123,8 @@ function dms_type_fields_clean(array $type, array $in): array
     $expires = null;
     foreach ($type['fields'] as $f) {
         $raw = $in[$f['key']] ?? '';
-        $v = is_scalar($raw) ? trim((string) $raw) : '';
+        if ($raw !== null && !is_scalar($raw)) { $errors[$f['key']] = $f['label'] . ' is not valid.'; continue; }   // a list is not "empty"
+        $v = trim((string) $raw);
         if ($v === '') {
             if ($f['required']) $errors[$f['key']] = $f['label'] . ' is required for a ' . mb_strtolower($type['label']) . '.';
             continue;

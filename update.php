@@ -1,6 +1,8 @@
 <?php
 include "db.php";
 require_once __DIR__ . '/dms/portal_audit.php';
+require_once __DIR__ . '/partials/mailer.php';          // password rules
+require_once __DIR__ . '/partials/account_rules.php';   // phone and employee ID rules
 
 $admin = portal_require_admin($conn, true);   // role from the DB + CSRF token
 
@@ -11,7 +13,7 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
 $id          = (int) ($_POST['id'] ?? 0);
 $name        = trim((string) ($_POST['name'] ?? ''));
 $employee_id = trim((string) ($_POST['employee_id'] ?? ''));
-$phone       = trim((string) ($_POST['phone'] ?? ''));
+$phone       = portal_phone_clean($_POST['phone'] ?? '');
 $email       = trim((string) ($_POST['email'] ?? ''));
 $department  = (string) ($_POST['department'] ?? '');
 $role        = (string) ($_POST['role'] ?? '');
@@ -24,7 +26,8 @@ if ($id <= 0 || $name === '' || $employee_id === '' || !filter_var($email, FILTE
 
 $adminId = (int) $admin['id'];
 $pwChanged = !empty($_POST['password']);
-if ($pwChanged && strlen((string) $_POST['password']) < 8) exit("Error: the password needs at least 8 characters.");
+if ($pwChanged && ($why = portal_password_problem((string) $_POST['password'], $email))) exit("Error: choose another password. $why");
+if (!portal_accounts_lock($conn)) exit("Error: another account is being saved right now. Try again.");
 
 /* One transaction: the admin rows are locked so two admins cannot demote each other at the same moment and leave
    the portal with no admin, and the caller's own role is checked again under the lock. */
@@ -37,7 +40,7 @@ try {
     $adminIds = [];   // active admins only: a deactivated admin cannot sign in, so it does not keep the portal managed
     while ($r = mysqli_fetch_row($res)) if ($r[1] === 'active') $adminIds[] = (int) $r[0];
 
-    $st = mysqli_prepare($conn, "SELECT role FROM users WHERE id = ? FOR UPDATE");
+    $st = mysqli_prepare($conn, "SELECT role, employee_id, phone FROM users WHERE id = ? FOR UPDATE");
     mysqli_stmt_bind_param($st, 'i', $id);
     mysqli_stmt_execute($st);
     $old = mysqli_fetch_assoc(mysqli_stmt_get_result($st));
@@ -50,6 +53,11 @@ try {
         $err = "Error: you cannot change your own role. Ask another admin.";
     } elseif ($old['role'] === 'admin' && $role !== 'admin' && count(array_diff($adminIds, [$id])) < 1) {
         $err = "Error: this is the last admin account. Make another user an admin first.";
+    // an older account may still hold a repeated ID or an odd phone number: only a changed value is checked
+    } elseif ($phone !== portal_phone_clean($old['phone']) && !portal_phone_ok($phone)) {
+        $err = "Error: enter a phone number with 10 to 15 digits, for example +91 98765 43210.";
+    } elseif (mb_strtolower($employee_id) !== mb_strtolower(trim((string) $old['employee_id'])) && portal_employee_id_taken($conn, $employee_id, $id)) {
+        $err = "Error: another account already has this employee ID.";
     }
     if ($err !== null) {
         mysqli_rollback($conn);
@@ -91,6 +99,9 @@ try {
         mysqli_stmt_bind_param($st, 's', $principal);
         mysqli_stmt_execute($st);
         $acls = mysqli_stmt_affected_rows($st);
+        // files shared with them on their own must not come back if they stop being an admin later
+        require_once __DIR__ . '/dms/lib/shares.php';
+        $endedShares = dms_shares_end_for($id, null, $adminId);
         $cleanup = "removed $roles workspace/project role(s) and $acls user ACL allow entr" . ($acls === 1 ? 'y' : 'ies') . " (deny entries kept)";
     }
 
@@ -105,5 +116,6 @@ portal_audit('user_update', $adminId, (string) $id, 'success',
     ($roleChanged ? "role {$old['role']}→$role; " : '') . ($pwChanged ? 'password reset; ' : '') . "dept=$department");
 if ($cleanup !== null) {
     portal_audit('role_cleanup_on_promote', $adminId, (string) $id, 'success', $cleanup);
+    dms_shares_ended_audit($endedShares, $id, 'made a Super Admin', $adminId);
 }
 echo "User Updated Successfully";

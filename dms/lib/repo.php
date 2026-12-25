@@ -236,9 +236,9 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
         return count($out) < $want;
     };
     // runs $sql (ending in LIMIT ? OFFSET ?) batch by batch through $emit; returns how many rows matched in SQL
-    $scan = static function (string $sql, array $args, int $batch, bool $content = false) use ($conn, $emit): int {
+    $scan = static function (string $sql, array $args, int $batch, bool $content = false, int $max = DMS_SEARCH_SCAN) use ($conn, $emit): int {
         $rows = 0;
-        for ($off = 0; $off < DMS_SEARCH_SCAN; $off += $batch) {
+        for ($off = 0; $off < $max; $off += $batch) {
             $st = $conn->prepare($sql);
             $st->bind_param(str_repeat('s', count($args)) . 'ii', ...array_merge($args, [$batch, $off]));
             $st->execute();
@@ -273,7 +273,7 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
                          array_merge([$ft], $wsIds, [$ft], $fArgs), 300);
     }
     // 2. nothing there (short words, part of a word, a document number with symbols): the substring search
-    if (!$matched) {
+    $substring = static function (int $max) use ($scan, $q, $in, $fSql, $wsIds, $fArgs): void {
         $like = '%' . addcslashes(mb_strtolower($q), '%_\\') . '%';
         $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
                FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
@@ -282,8 +282,9 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
                       OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?"
                       . (dms_fields_text_available() ? " OR LOWER(d.fields_text) LIKE ?" : '') . ") $fSql
                ORDER BY d.updated_at DESC, d.id LIMIT ? OFFSET ?",
-              array_merge($wsIds, array_fill(0, dms_fields_text_available() ? 6 : 5, $like), $fArgs), 300);
-    }
+              array_merge($wsIds, array_fill(0, dms_fields_text_available() ? 6 : 5, $like), $fArgs), $max > 300 ? 1000 : 300, false, $max);   // each batch reads the table again: few, large ones
+    };
+    if (!$matched) $substring(DMS_SEARCH_SCAN);
     // 3. words inside the file (dms_doc_text, Public and Internal files only): shown only to people who may open it.
     //    The text itself is not fetched here (a scanned file keeps up to DMS_INDEX_TEXT_MAX characters): only the few
     //    words around the hit, for the results shown (dms_text_hit)
@@ -305,16 +306,22 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
                " . ($rank ? 'ORDER BY score DESC, d.id ' : '') . 'LIMIT ? OFFSET ?',
               array_merge($rank ? [$ft] : [], $wsIds, [$ft], $fArgs), 200, true);
     }
+    // 4. the index found something, so part 2 was skipped: a number inside a longer one ("77881" in AB77881Z) is still
+    //    missing, and so is everything when the files it found are closed to this person. Last, so that it never takes
+    //    the place of a whole word. Hindi words too: the index takes "2026_निविदा_सूचना" as one word. Not for plain
+    //    words, where it would only add noise ("ring" in "engineering").
+    if ($matched && count($out) < $want && (!$out || preg_match('/[\p{N}\p{M}]/u', $q))) $substring($out ? 300 : DMS_SEARCH_SCAN);
     return $out;
 }
 
 /** Boolean-mode full-text query for $q: each word required, matched as a prefix. Null when no word can use the
-    index (all shorter than innodb_ft_min_token_size or stopwords); the caller then uses the substring search. */
+    index (all shorter than innodb_ft_min_token_size or stopwords); the caller then uses the substring search.
+    \p{M} keeps Hindi words whole: vowel signs and the halant are marks, not letters, and the index does not split there. */
 function dms_ft_query(string $q): ?string
 {
     static $stop = ['a', 'about', 'an', 'are', 'as', 'at', 'be', 'by', 'com', 'de', 'en', 'for', 'from', 'how', 'i', 'in', 'is', 'it',
                     'la', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'und', 'www'];
-    $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY);
+    $words = preg_split('/[^\p{L}\p{M}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY);
     $use = [];
     foreach (array_slice($words, 0, 12) as $w) {
         if (mb_strlen($w) < 3 || in_array($w, $stop, true)) continue;
@@ -342,7 +349,7 @@ function dms_text_hit(string $docId, string $verId, string $q): array
 {
     global $conn;
     $words = [];
-    foreach (preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY) as $w) if (mb_strlen($w) >= 3) $words[] = $w;
+    foreach (preg_split('/[^\p{L}\p{M}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY) as $w) if (mb_strlen($w) >= 3) $words[] = $w;
     $words = array_slice(array_values(array_unique($words)), 0, 6);
     $pos = $words ? 'COALESCE(' . implode(', ', array_fill(0, count($words), 'NULLIF(LOCATE(?, body), 0)')) . ', 0)' : '0';
     $st = $conn->prepare("SELECT SUBSTRING(body, GREATEST(1, p - 60), 170) AS win, CHAR_LENGTH(body) AS len, p,

@@ -74,13 +74,14 @@ function dms_approval_list(): array
     return ['open' => array_map($fix, $open), 'done' => array_map($fix, $done)];
 }
 
-/** Why $approver may not decide request $a, or null. */
-function dms_approval_refusal(array $approver, array $a): ?string
+/** Why $approver may not decide request $a, or null. Whether the role may be given matters only for an approval: a
+    request for someone who has left since must still be possible to reject. */
+function dms_approval_refusal(array $approver, array $a, bool $approving = true): ?string
 {
     if ((int) $a['requested_by'] === $approver['id']) return 'You asked for this change, so you cannot approve it. Another Super Admin has to.';
     if (dms_admin_too_new($approver['id'])) return 'Your admin account is less than 7 days old. A longer-standing Super Admin must decide.';
     if ($why = dms_bg_approver_refusal($approver['id'], (int) $a['requested_by'])) return $why;
-    if ($a['kind'] === 'role_grant' && ($why = dms_grant_refusal($approver, (int) $a['user_id'], (string) $a['role']))) {
+    if ($approving && $a['kind'] === 'role_grant' && ($why = dms_grant_refusal($approver, (int) $a['user_id'], (string) $a['role']))) {
         return 'You may not give this role to this person yourself, so you cannot approve it either: ' . $why;
     }
     return null;

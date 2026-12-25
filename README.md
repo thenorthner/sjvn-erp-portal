@@ -150,7 +150,7 @@ The full threat model and design decisions are in [docs/dms-design.md](docs/dms-
 ## Tests
 
 ```bash
-php dms/tests/run.php            # 45 tests, 1,020 checks
+php dms/tests/run.php            # 50 tests, 1,108 checks
 php dms/tests/run.php 21 45      # only some of them
 ```
 
@@ -158,9 +158,9 @@ The DMS suite builds an isolated fixture, calls the real JSON APIs, prints PASS 
 
 | Suite | Covers | Result |
 |---|---|---|
-| `dms/tests/run.php` | DMS security and features, browser run | 45 / 45, 1,020 checks |
+| `dms/tests/run.php` | DMS security and features, browser run | 50 / 50, 1,108 checks |
 | `dms/tests/regress_api.php` | API edge cases and messages | 106 passed |
-| `dms/tests/regress_bulk.php` | Chunked upload, bulk import, CSV setup, full-text search | 132 passed |
+| `dms/tests/regress_bulk.php` | Chunked upload, bulk import, CSV setup, full-text search | 190 passed |
 | `dms/tests/regress_repo.php` | Repository layer, key setup | all passed |
 | `dms/tests/regress_ooxml.php` | Office file hardening | 69 / 69 |
 | `dms/tests/regress_portal.php` | Portal sign-in, sessions, admin | all passed |
@@ -180,7 +180,7 @@ The DMS suite builds an isolated fixture, calls the real JSON APIs, prints PASS 
 | `assets/` | CSS, JavaScript (`i18n/hi-live.js` for client-side Hindi), icons and self-hosted fonts |
 | `lang/` | Hindi translations |
 | `pdf/` | The SAP user manuals |
-| `sql/` | Database migrations `001`–`025`, in run order (see [sql/README.md](sql/README.md)) |
+| `sql/` | Database migrations `001`–`029`, in run order (see [sql/README.md](sql/README.md)) |
 | `docs/` | Design, security, deployment and compliance documents |
 
 `.htaccess` (and the matching Nginx rules in the deployment guide) blocks web access to `partials/`, `config/`, `sql/`, `cli/`, `dms/`, `docs/` and to `.sql` and `.md` files.
@@ -198,4 +198,4 @@ The DMS suite builds an isolated fixture, calls the real JSON APIs, prints PASS 
 > [!WARNING]
 > `demo_login.php` (a one-click sign-in for local testing) and `dms/config.local.php` must **not** exist on a server. Both are git-ignored.
 
-On the server: apply `sql/` up to `025`, create the database account with `php cli/db_user.php`, set `DMS_DSC_CA_FILE` to the CCA India roots, put the web server behind TLS (never `php -S`), install ClamAV, add the cron jobs and set up two independent Super Admins. The full checklist is in [docs/deploy-web-server.md](docs/deploy-web-server.md) and in section 11 of [docs/dms-design.md](docs/dms-design.md).
+On the server: apply `sql/` up to `029`, create the database account with `php cli/db_user.php`, set `DMS_DSC_CA_FILE` to the CCA India roots, put the web server behind TLS (never `php -S`), install ClamAV, add the cron jobs and set up two independent Super Admins. The full checklist is in [docs/deploy-web-server.md](docs/deploy-web-server.md) and in section 11 of [docs/dms-design.md](docs/dms-design.md).

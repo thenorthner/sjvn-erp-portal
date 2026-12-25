@@ -80,6 +80,17 @@ $TOKENS = [];     // user id => csrf token
  */
 function api($user, string $action, array $get = [], ?array $post = null, array $files = [], array $opt = []): array
 {
+    return api_wait(api_start($user, $action, $get, $post, $files, $opt));
+}
+/** Several admin POST requests at the same moment: [[user, action, post], …] → their answers, in the same order.
+    Each has a session of its own: requests of one session wait for each other. */
+function api_together(array $jobs): array
+{
+    $h = array_map(static fn($j) => api_start($j[0], $j[1], [], $j[2], [], ['api' => 'admin', 'sid' => bin2hex(random_bytes(4))]), $jobs);
+    return array_map('api_wait', $h);
+}
+function api_start($user, string $action, array $get = [], ?array $post = null, array $files = [], array $opt = []): array
+{
     global $ROOT, $TMP, $ENV, $USERS, $TOKENS;
     $uid = $user === null ? null : (is_int($user) ? $user : $USERS[$user]);
     if ($uid !== null && !isset($TOKENS[$uid])) $TOKENS[$uid] = bin2hex(random_bytes(32));
@@ -89,15 +100,20 @@ function api($user, string $action, array $get = [], ?array $post = null, array 
     $meta = "$TMP/meta/" . bin2hex(random_bytes(6)) . '.json';
     $req = [
         'api' => $opt['api'] ?? 'dms', 'method' => $method, 'get' => ['action' => $action] + $get, 'post' => $post ?? [],
-        'files' => $files, 'user_id' => $uid, 'sid' => 'dmstest' . ($uid ?? 'anon') . strtolower($GLOBALS['RUN']),
+        'files' => $files, 'user_id' => $uid, 'sid' => 'dmstest' . ($uid ?? 'anon') . strtolower($GLOBALS['RUN']) . ($opt['sid'] ?? ''),
         'csrf_session' => $uid !== null ? $TOKENS[$uid] : null, 'csrf_header' => $header,
-        'last_seen' => $opt['last_seen'] ?? time(), 'session_dir' => "$TMP/sess", 'meta_file' => $meta,
+        'last_seen' => $opt['last_seen'] ?? time(), 'portal_seen' => $opt['portal_seen'] ?? null, 'session_dir' => "$TMP/sess", 'meta_file' => $meta,
         'error_log' => "$TMP/php-errors.log", 'app_root' => $GLOBALS['APP'],
         'remote_addr' => $opt['remote_addr'] ?? '127.0.0.1', 'headers' => $opt['headers'] ?? [],
     ];
     $p = proc_open([PHP_BINARY, "$ROOT/dms/tests/call.php"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $ROOT, $ENV);
     fwrite($pipes[0], json_encode($req));
     fclose($pipes[0]);
+    return [$p, $pipes, $meta];
+}
+function api_wait(array $h): array
+{
+    [$p, $pipes, $meta] = $h;
     $body = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
     fclose($pipes[1]); fclose($pipes[2]);
@@ -2269,7 +2285,12 @@ test(39, 'Weekly review: approved break-glass (who, why, what was opened), Super
     expect(admin('sa2', 'bg_decide', [], ['id' => $bg, 'decision' => 'approve']), 200, 'break-glass approved');
     api('sa1', 'list', ['folder_id' => $FIN_ROOT]);
     q("UPDATE dms_break_glass SET expires_at = NOW() WHERE id = ?", [$bg]);
-    // a Super Admin role grant inside the period exists from the fixtures (sa1 gave pa the project admin role)
+    // a Super Admin role grant inside the period exists from the fixtures (sa1 gave pa the project admin role);
+    // an account made by a Super Admin is recorded the way Create user does it
+    $p = proc_open([PHP_BINARY, '-r', 'require "db.php"; require "dms/portal_audit.php"; portal_audit("user_create", (int) $argv[1], $argv[2], "success", "role=user dept=Test");',
+                    '--', (string) $USERS['sa1'], (string) $USERS['outsider']], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV);
+    $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+    check(proc_close($p) === 0, 'account creation recorded', $o);
 
     @unlink("$TMP/weekly.csv");
     [$c, $o] = $run(['--days=1', "--csv=$TMP/weekly.csv"], ['DMS_CISO_EMAIL' => '']);
@@ -2337,6 +2358,13 @@ test(40, 'Two-person approval: a Super Admin only asks for a Project Admin or Au
         check($C !== '' && $C !== $B, 'after a withdrawal it can be asked again');
         expect(admin('sa2', 'approval_decide', [], ['id' => $C, 'decision' => 'reject', 'note' => "no written order $RUN"]), 200, 'rejected with a reason');
         check(!$hasRole($tgt, 'auditor') && (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'approval_reject' AND detail LIKE ?", [$AUD0, "%no written order $RUN%"]) === 1, 'no role; the reason is audited');
+
+        // the person has left meanwhile: the request cannot be approved, but it can be rejected
+        $L = admin('sa1', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $tgt, 'project_id' => $P1])['json']['id'] ?? '';
+        q("UPDATE users SET status = 'inactive' WHERE id = ?", [$tgt]);
+        expect(admin('sa2', 'approval_decide', [], ['id' => $L, 'decision' => 'approve']), 403, 'a deactivated person cannot be given the role');
+        expect(admin('sa2', 'approval_decide', [], ['id' => $L, 'decision' => 'reject', 'note' => 'has left the company']), 200, 'the request can still be rejected');
+        q("UPDATE users SET status = 'active' WHERE id = ?", [$tgt]);
 
         // checked again at approval: the requester is no longer an active Super Admin
         $D = admin('sa1', 'assign_role', [], ['role' => 'auditor', 'user_id' => (string) $tgt, 'project_id' => $P1])['json']['id'] ?? '';
@@ -2671,7 +2699,7 @@ test(45, 'Browser: file list, selection bar, details panel (type form, versions,
 
         if (!is_file($chrome)) { note("Chrome not found at $chrome (set DMS_TEST_CHROME): the browser checks were skipped"); return; }
         $in = json_encode(['chrome' => $chrome, 'base' => $base, 'ws' => $WS_FIN, 'docs' => ['a' => $A, 'b' => $B, 'pdf' => $P],
-                           'names' => ['a' => "$tok-alpha.txt", 'pdf' => "$tok-plain.pdf"], 'token' => $tok, 'sids' => $sids, 'tmp' => $TMP,
+                           'names' => ['a' => "$tok-alpha.txt", 'pdf' => "$tok-plain.pdf"], 'token' => $tok, 'edit_user' => $USERS['outsider'], 'sids' => $sids, 'tmp' => $TMP,
                            'data_words' => [(string) q1('SELECT department FROM dms_workspaces WHERE id = ?', [$WS_FIN])]]);
         $p = proc_open(['node', '--experimental-websocket', '--no-warnings', "$ROOT/dms/tests/ui_smoke.mjs"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT);
         fwrite($pp[0], $in);
@@ -2685,9 +2713,219 @@ test(45, 'Browser: file list, selection bar, details panel (type form, versions,
         $log = (string) @file_get_contents("$TMP/ui-php.log");
         check(!preg_match('/PHP (Fatal|Warning|Parse|Deprecated)/', $log), 'no PHP errors or warnings on the server', substr($log, 0, 600));
     } finally {
+        exec('pkill -TERM -P ' . (int) proc_get_status($srv)['pid']);   // its workers would go on serving the project folder
         proc_terminate($srv);
         proc_close($srv);
     }
+});
+
+/* ══ 46. removal closes shares (dms_shares_end_for) ═════════════════════════════════════════════════════════ */
+test(46, 'Removal closes shares: a file shared with someone before they joined the department closes when they are removed, when a Project Admin revokes the role, and when HR reports them as separated; audited', function () use ($RUN, $AUD0, $USERS, $WS_FIN, $FIN_ROOT, $ROOT, $TMP, $EMAIL) {
+    global $ENV;
+    $folder = post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Ended-$RUN"])['json']['id'] ?? '';
+    $doc = upload('fin_da', $folder, "Ended-$RUN.pdf", pdf('ended share'))['json']['document_id'] ?? '';
+    $id = $USERS['outsider'];
+    $emp = (string) q1('SELECT employee_id FROM users WHERE id = ?', [$id]);
+    $share = static fn() => post('fin_da', 'share_add', ['id' => $doc, 'who' => $emp, 'days' => 30, 'download' => true, 'reason' => 'Audit query 2026/15']);
+    $join = static fn() => post('fin_da', 'member_add', ['workspace_id' => $WS_FIN, 'role' => 'viewer', 'who' => $EMAIL('outsider')]);
+    $roleId = static fn() => (string) q1('SELECT id FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ? LIMIT 1', [$id, $WS_FIN]);
+    $open = static fn() => (int) q1('SELECT COUNT(*) FROM dms_shares WHERE user_id = ? AND document_id = ? AND revoked_at IS NULL', [$id, $doc]);
+
+    expect($share(), 200, 'shared while an outsider');
+    expect($join(), 200, 'then made a member');
+    expect(api('outsider', 'download', ['id' => $doc]), 200, 'a member can download');
+    expect(post('fin_da', 'member_remove', ['id' => $roleId()]), 200, 'removed by the Dept Admin');
+    expect(api('outsider', 'download', ['id' => $doc]), 404, 'the old share no longer opens the file');
+    check($open() === 0, 'the share is ended in the table');
+    check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'unshare' AND object_id = ? AND detail LIKE '%removed from the department%'", [$AUD0, $doc]) === 1, 'the end of the share is audited');
+
+    expect($share(), 200, 'shared again');
+    expect($join(), 200, 'member again');
+    expect(admin('pa', 'revoke_role', [], ['id' => $roleId()]), 200, 'role revoked in Document administration');
+    expect(api('outsider', 'doc', ['id' => $doc]), 404, 'closed on that path too');
+
+    expect($share(), 200, 'shared once more');
+    expect($join(), 200, 'member once more');
+    file_put_contents("$TMP/hr46.csv", "employee_id,status,department,project_code\n$emp,active,HR,\n");
+    $sync = static function (string ...$x) use ($ROOT, $TMP, &$ENV): string {
+        $p = proc_open(array_merge([PHP_BINARY, "$ROOT/dms/cli/erp_sync.php"], $x, ["$TMP/hr46.csv"]), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV);
+        $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+        proc_close($p);
+        return $o;
+    };
+    $o = $sync('--dry-run');
+    check(str_contains($o, 'ended 1 share(s)') && $open() === 1, 'a transfer: the dry run says a share will end and leaves it open', $o);
+    $o = $sync();
+    check(str_contains($o, 'ended 1 share(s)') && $open() === 0, 'the transfer ends it', $o);
+
+    expect($share(), 200, 'shared again (no membership)');
+    expect(api('outsider', 'doc', ['id' => $doc]), 200, 'open');
+    file_put_contents("$TMP/hr46.csv", "employee_id,status,department,project_code\n$emp,separated,,\n");
+    $p = proc_open([PHP_BINARY, "$ROOT/dms/cli/erp_sync.php", "$TMP/hr46.csv"], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, $ROOT, $ENV);
+    $o = stream_get_contents($pp[1]) . stream_get_contents($pp[2]);
+    check(proc_close($p) === 0 && str_contains($o, 'ended 1 share(s)') && $open() === 0, 'HR separation ends shares even when the person has no role', $o);
+});
+
+/* ══ 47. idle time: requests the page sends by itself do not count ══════════════════════════════════════════ */
+test(47, 'Idle sign-out: the review counter and the OCR progress check do not extend the session; after the limit they get 401 and the timeout is audited once', function () use ($D, $USERS, $AUD0, $RUN, $TMP) {
+    $clock = static function (string $k) use ($USERS, $RUN, $TMP): int {
+        $s = (string) @file_get_contents("$TMP/sess/sess_dmstest{$USERS[$k]}" . strtolower($RUN));
+        return preg_match('/dms_last_seen\|i:(\d+)/', $s, $m) ? (int) $m[1] : 0;
+    };
+    $ago = time() - 600;
+    expect(api('fin_con', 'summary', [], null, [], ['api' => 'review', 'last_seen' => $ago]), 200, 'the counter answers after 10 idle minutes');
+    check($clock('fin_con') === $ago, 'and leaves the idle clock alone', $clock('fin_con') - $ago);
+    expect(api('fin_con', 'text_status', ['id' => $D], null, [], ['last_seen' => $ago]), 200, 'so does the OCR progress');
+    check($clock('fin_con') === $ago, 'idle clock unchanged', $clock('fin_con') - $ago);
+    expect(api('fin_con', 'summary', ['active' => '1'], null, [], ['api' => 'review', 'last_seen' => $ago]), 200, 'active=1 is for session_ping.php only');
+    check($clock('fin_con') === $ago, 'idle clock unchanged', $clock('fin_con') - $ago);
+    expect(api('fin_con', 'workspaces', [], null, [], ['last_seen' => $ago]), 200, 'an ordinary request');
+    check($clock('fin_con') >= time() - 60, 'starts it again as before');
+    $old = time() - 1000;
+    expect(api('fin_con', 'summary', [], null, [], ['api' => 'review', 'last_seen' => $old, 'portal_seen' => time() - 30]), 401, 'working on portal pages: the DMS part has ended');
+    check($clock('fin_con') === $old, 'but the counter did not end the session those pages use');
+    expect(api('fin_con', 'workspaces', [], null, [], ['last_seen' => $old, 'portal_seen' => time() - 30]), 401, 'a real DMS request still needs a new sign-in');
+    check($clock('fin_con') === 0, 'and ends the session');
+    $n = static fn() => (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND action = 'session_timeout' AND object_id = ?", [$AUD0, (string) $USERS['fin_con']]);
+    $was = $n();
+    expect(api('fin_con', 'summary', [], null, [], ['api' => 'review', 'last_seen' => time() - 1000]), 401, 'past 15 minutes the counter gets 401');
+    check($clock('fin_con') === 0 && $n() === $was + 1, 'signed out, audited once', $n() - $was);
+});
+
+/* ══ 48. decisions and quotas made at the same moment ═══════════════════════════════════════════════════════ */
+test(48, 'Same moment: of a break-glass approval and rejection sent together one counts and one is audited; an unknown decision is refused; departments added together never take more than the project has; odd quotas and huge numbers get a clear answer; a deactivated account cannot be given a role', function () use ($RUN, $AUD0, $USERS, $WS_FIN, $P1) {
+    q('UPDATE users SET created_at = NOW() - INTERVAL 30 DAY, role_changed_at = NULL WHERE id = ?', [$USERS['sa2']]);
+    q("UPDATE dms_break_glass SET expires_at = NOW() WHERE requester_id = ? AND status = 'approved'", [$USERS['sa1']]);
+    q("UPDATE dms_break_glass SET status = 'rejected' WHERE requester_id = ? AND status = 'pending'", [$USERS['sa1']]);
+    for ($i = 0; $i < 4; $i++) {
+        $r = admin('sa1', 'bg_request', [], ['workspace_id' => $WS_FIN, 'reason' => "same moment case $i for run $RUN, inquiry officer"]);
+        $bg = $r['json']['id'] ?? '';
+        if (!check($bg !== '', "request $i made", $r)) return;
+        if ($i === 0) {
+            expect(admin('sa2', 'bg_decide', [], ['id' => $bg, 'decision' => 'aprove']), 422, 'a misspelt decision is refused');
+            check(q1('SELECT status FROM dms_break_glass WHERE id = ?', [$bg]) === 'pending', 'and the request still waits');
+        }
+        $rs = api_together([['sa2', 'bg_decide', ['id' => $bg, 'decision' => 'approve']], ['sa2', 'bg_decide', ['id' => $bg, 'decision' => 'reject']],
+                            ['sa2', 'bg_decide', ['id' => $bg, 'decision' => 'approve']]]);
+        $codes = array_column($rs, 'status');
+        check(count(array_keys($codes, 200)) === 1, 'one decision accepted', $codes);
+        check((int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE id > ? AND result = 'success' AND action IN ('BREAK_GLASS_APPROVED','BREAK_GLASS_REJECTED') AND detail LIKE ?", [$AUD0, "request $bg%"]) === 1, 'one decision in the audit log',
+              qall("SELECT action, result FROM dms_audit_log WHERE id > ? AND detail LIKE ?", [$AUD0, "request $bg%"]));
+        q("UPDATE dms_break_glass SET expires_at = NOW() WHERE id = ? AND status = 'approved'", [$bg]);
+    }
+
+    $p = admin('sa1', 'create_project', [], ['code' => "DMST-$RUN-Q", 'name' => 'Quota at once', 'quota_gb' => '0.1'])['json']['id'] ?? '';
+    $jobs = [];
+    for ($i = 0; $i < 6; $i++) $jobs[] = ['sa1', 'create_workspace', ['project_id' => $p, 'department' => "Together $i", 'quota_gb' => '0.04']];
+    $codes = array_column(api_together($jobs), 'status');
+    check(count(array_keys($codes, 200)) === 2 && count(array_keys($codes, 422)) === 4, 'two of six fit, four are told there is no space', $codes);
+    check((int) q1('SELECT SUM(quota_bytes) FROM dms_workspaces WHERE project_id = ?', [$p]) <= (int) q1('SELECT quota_bytes FROM dms_projects WHERE id = ?', [$p]), 'the departments fit in the project');
+
+    foreach (['1e30', 'NaN', 'INF', '-1', '12,000', 'ten', ['1'], 1e300] as $bad) {
+        expect(admin('sa1', 'update_project', [], ['id' => $p, 'quota_gb' => $bad]), 422, 'quota ' . json_encode($bad, JSON_PARTIAL_OUTPUT_ON_ERROR));
+    }
+    expect(admin('sa1', 'update_project', [], ['id' => $p, 'quota_gb' => '0.12']), 200, 'an ordinary quota');
+    expect(admin('aud', 'audit', ['page' => '99999999999999999999']), 200, 'audit page number far too large');
+    expect(admin('aud', 'audit', ['page' => '9223372036854775807']), 200, 'audit page number at the integer limit');
+    q("UPDATE users SET status = 'inactive' WHERE id = ?", [$USERS['p2_mem']]);
+    foreach ([['sa1', 'project_admin', ['project_id' => $P1]], ['sa1', 'auditor', ['project_id' => '']], ['pa', 'dept_admin', ['workspace_id' => $WS_FIN]]] as [$by, $role, $x]) {
+        $r = admin($by, 'assign_role', [], ['role' => $role, 'user_id' => (string) $USERS['p2_mem']] + $x);
+        check($r['status'] === 422 && (int) q1('SELECT COUNT(*) FROM dms_role_assignments WHERE user_id = ? AND role = ?', [$USERS['p2_mem'], $role]) === 0, "$role is not given to a deactivated account", $r);
+    }
+    q("UPDATE users SET status = 'active' WHERE id = ?", [$USERS['p2_mem']]);
+});
+
+/* ══ 49. search: Hindi words whole, and part of a word next to a whole one ══════════════════════════════════ */
+test(49, 'Search: Hindi words with vowel signs are found inside files and match only themselves; a number inside a longer one is found although another file has it whole; dates that do not exist are refused; invisible characters leave file names', function () use ($RUN, $FIN_ROOT) {
+    $f = post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Khoj-$RUN"])['json']['id'] ?? '';
+    $txt = upload('fin_con', $f, "hindi-$RUN.txt", "यह परियोजना टर्बाइन के रखरखाव और विद्युत उत्पादन की है। समझौता $RUN")['json']['document_id'] ?? null;
+    if ($txt === null) { note('text files are not an allowed type here: inside-file search checked on a stored text'); }
+    $a = upload('fin_con', $f, "समझौता पत्र $RUN.pdf", pdf('a'))['json']['document_id'] ?? '';
+    $b = upload('fin_con', $f, "समझदार कर्मचारी $RUN.pdf", pdf('b'))['json']['document_id'] ?? '';
+    $body = $txt ?? $a;
+    q("REPLACE INTO dms_doc_text (document_id, version_id, workspace_id, method, body) SELECT id, current_version_id, workspace_id, 'test', ? FROM dms_documents WHERE id = ?",
+      ["$RUN " . str_repeat('यह पहला अनुच्छेद है और इसमें खोजे गए शब्द नहीं हैं। ', 8) . "यह परियोजना टर्बाइन के रखरखाव और विद्युत उत्पादन की है", $body]);
+    $find = static fn(string $q): array => array_column(api('fin_con', 'search', ['q' => $q])['json']['results'] ?? [], null, 'id');
+    foreach (['परियोजना', 'टर्बाइन', 'रखरखाव', 'विद्युत', 'उत्पादन', 'परियोज'] as $w) {
+        $r = $find("$w $RUN");
+        check(isset($r[$body]) && $r[$body]['match'] === 'content' && str_contains((string) $r[$body]['snippet'], $w), "\"$w\" found inside the file, with the words around it", $r[$body]['snippet'] ?? array_keys($r));
+    }
+    $r = $find("समझौता $RUN");
+    check(isset($r[$a]) && !isset($r[$b]), '"समझौता" does not bring "समझदार"', array_column($r, 'name'));
+
+    $u1 = upload('fin_con', $f, "2026_समझौता_सूची $RUN.pdf", pdf('u1'))['json']['document_id'] ?? '';
+    $r = $find("समझौता $RUN");
+    check(isset($r[$a]), 'found next to a name with underscores');
+    $r = $find('समझौता');
+    check(isset($r[$a], $r[$u1]) && array_search($a, array_keys($r), true) < array_search($u1, array_keys($r), true), 'a Hindi word inside "2026_समझौता_सूची" is found too, after the whole word', array_column($r, 'name'));
+
+    // every file the index finds is closed to the person: one that has the word inside a longer one is still found
+    $w = 'zq' . strtolower($RUN) . 'word';
+    $shut = post('fin_da', 'mkdir', ['parent_id' => $f, 'name' => "Shut-$RUN"])['json']['id'] ?? '';
+    $open = upload('fin_con', $f, "old_{$w}_list.pdf", pdf('open'))['json']['document_id'] ?? '';
+    expect(post('fin_da', 'acl_set', ['folder_id' => $shut, 'principal_type' => 'role', 'principal' => 'contributor', 'effect' => 'deny', 'perms' => ['VIEW']]), 200, 'a folder closed to Contributors');
+    $ws = q1('SELECT workspace_id FROM dms_folders WHERE id = ?', [$shut]);
+    for ($i = 0; $i < 320; $i++) q("INSERT INTO dms_documents (id, workspace_id, folder_id, name, status, updated_at) VALUES (UUID(), ?, ?, ?, 'available', NOW() + INTERVAL 1 HOUR)", [$ws, $shut, "$w $i.pdf"]);
+    $r = $find($w);
+    check(array_keys($r) === [$open], 'over 300 closed files with the word do not hide the open one, and are not shown', array_column($r, 'name'));
+    q('DELETE FROM dms_documents WHERE folder_id = ?', [$shut]);
+
+    $n = (string) random_int(1000000, 9999999);
+    $whole = upload('fin_con', $f, "$n.pdf", pdf('w'))['json']['document_id'] ?? '';
+    $part = upload('fin_con', $f, "AB{$n}Z.pdf", pdf('p'))['json']['document_id'] ?? '';
+    $r = $find($n);
+    $many = [];
+    upload('fin_con', $f, "Ring main unit $RUN.pdf", pdf('r'));
+    for ($i = 0; $i < 3; $i++) $many[] = upload('fin_con', $f, "Engineering drawing $i $RUN.pdf", pdf("e$i"))['json']['document_id'] ?? '';
+    $x = array_column(api('fin_con', 'search', ['q' => 'ring'])['json']['results'] ?? [], 'id');
+    check($x && !array_intersect($many, $x), 'a plain word found whole does not bring "Engineering"', $x);
+    check(isset($r[$whole], $r[$part]) && array_key_first($r) === $whole, 'the whole number first, then the one inside AB…Z', array_column($r, 'name'));
+
+    defined('DMS') || define('DMS', true);   // util.php refuses to be opened on its own
+    require_once dirname(__DIR__) . '/lib/util.php';
+    foreach (["a \u{200B} b.pdf", "x\u{2060}\u{200D}y .pdf", " \u{FEFF} plan  \u{202E}1.pdf", $n . "क्\u{200D}\u{200B}\u{200D}ष.pdf"] as $odd) {
+        $once = dms_clean_name($odd);
+        check($once !== null && dms_clean_name($once) === $once && !str_contains($once, '  '), 'cleaning a name twice changes nothing more', json_encode([$odd, $once]));
+    }
+    foreach (["র\u{200D}্যালি সভা.pdf", "بے\u{200C}حد.pdf", "👩🏽\u{200D}💻 team.pdf"] as $same) check(dms_clean_name($same) === $same, 'a joiner the spelling needs is kept', json_encode([$same, dms_clean_name($same)]));
+    check(dms_clean_name("pl\u{200D}an\u{200C}.pdf") === 'plan.pdf' && dms_clean_name("नाम\u{200D}.pdf") === 'नाम.pdf', 'one that only hides a difference goes');
+    $title = ['id' => $a, 'title' => 'Date check'];
+    expect(post('fin_con', 'update_meta', $title + ['doc_date' => '2026-02-15']), 200, 'a real date');
+    foreach (['2026-02-31', '2026-13-01', '15-02-2026', 'soon', ['2026-02-01'], 20260215] as $bad) expect(post('fin_con', 'update_meta', $title + ['doc_date' => $bad]), 422, 'date ' . json_encode($bad));
+    check(q1('SELECT doc_date FROM dms_documents WHERE id = ?', [$a]) === '2026-02-15', 'the stored date is still there');
+    expect(post('fin_con', 'update_meta', $title + ['doc_date' => '']), 200, 'an empty date clears it');
+    check(q1('SELECT doc_date FROM dms_documents WHERE id = ?', [$a]) === null, 'cleared');
+
+    $con = ['id' => $a, 'title' => 'Date check', 'type_code' => 'CON'];
+    expect(post('fin_con', 'update_meta', $con + ['fields' => ['vendor' => 'Acme', 'end_date' => '2031-01-31']]), 200, 'a contract with an end date');
+    expect(post('fin_con', 'update_meta', $con + ['fields' => ['vendor' => 'Acme', 'end_date' => ['2031-01-31']]]), 422, 'an end date sent as a list');
+    check(q1('SELECT expires_on FROM dms_documents WHERE id = ?', [$a]) === '2031-01-31', 'does not clear the stored one');
+    foreach (["दस्\u{200D}तावेज़ $RUN" => 200, "\u{200D}" => 422, '<b>' => 422] as $type => $want) expect(admin('sa1', 'retention_set', [], ['doc_type' => $type, 'keep_years' => 8]), $want, 'retention rule for ' . json_encode($type));
+    q('DELETE FROM dms_retention_rules WHERE doc_type LIKE ?', ["%$RUN"]);
+
+    $r = upload('fin_con', $f, "report\u{202E}fdp-$RUN\u{200B}\u{2066}.pdf", pdf('bidi'));
+    check($r['status'] === 200 && q1('SELECT name FROM dms_documents WHERE id = ?', [$r['json']['document_id'] ?? '']) === "reportfdp-$RUN.pdf", 'direction and zero-width characters are dropped from the name', $r);
+    $zwj = "क्\u{200D}या-$RUN.pdf";
+    $r = upload('fin_con', $f, $zwj, pdf('zwj'));
+    check(q1('SELECT name FROM dms_documents WHERE id = ?', [$r['json']['document_id'] ?? '']) === $zwj, 'the joiner Hindi spelling needs is kept', $r);
+});
+
+/* ══ 50. audit export: every row ═══════════════════════════════════════════════════════════════════════════ */
+test(50, 'Audit export: the file holds every row of the filter across batches, newest first, once each, and the audit log records that number', function () {
+    $total = (int) q1('SELECT COUNT(*) FROM dms_audit_log');
+    global $ENV;
+    $saved = $ENV;
+    $ENV['DMS_AUDIT_EXPORT_STEP'] = (string) max(10, intdiv($total, 7));   // several batches, however short this log is
+    $r = admin('aud', 'audit_export');
+    $ENV = $saved;
+    $fh = fopen('php://temp', 'r+'); fwrite($fh, $r['body']); rewind($fh);
+    $head = fgetcsv($fh, 0, ',', '"', '\\');
+    $ids = [];
+    while (($x = fgetcsv($fh, 0, ',', '"', '\\')) !== false) $ids[] = (int) $x[0];
+    $sorted = $ids; rsort($sorted);
+    check($r['status'] === 200 && count($head) === 16 && $head[1] === 'ts_utc', 'header', $head);
+    check(count($ids) === $total && $ids === $sorted && count(array_unique($ids)) === $total, "all $total rows, newest first, once each", count($ids));
+    check((string) q1("SELECT detail FROM dms_audit_log WHERE action = 'audit_export' ORDER BY id DESC LIMIT 1") === "$total rows", 'the audit row says how many');
 });
 
 /* ── summary + cleanup ───────────────────────────────────────────────────── */

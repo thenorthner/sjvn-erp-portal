@@ -7,7 +7,7 @@ require_once __DIR__ . '/dms/lib/review.php';
 $u = dms_require_user();
 require_once __DIR__ . '/partials/icons.php';
 
-$id = (string) ($_GET['id'] ?? '');
+$id = dms_text($_GET['id'] ?? '');
 $r = dms_review_fetch($id);
 $d = $r ? dms_fetch_doc($r['document_id']) : null;
 $f = $d ? dms_fetch_folder($d['folder_id']) : null;

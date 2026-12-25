@@ -8,6 +8,13 @@ if (!$conn) {
     die("DB Connection Failed");
 }
 
+/* partials/session.php ended this session for being idle (now, or on an earlier page without a database): record it. */
+if (!empty($_SESSION['idle_ended_uid'])) {
+    require_once __DIR__ . '/dms/portal_audit.php';
+    portal_audit('session_timeout', (int) $_SESSION['idle_ended_uid'], (string) $_SESSION['idle_ended_uid']);
+    unset($_SESSION['idle_ended_uid']);
+}
+
 /* A session signed in before the account's password was last changed (or whose account is gone) is signed out:
    a password reset or change ends every other open session. auth_at is set at sign-in. */
 if (!empty($_SESSION['user_id']) && PHP_SAPI !== 'cli') {
@@ -39,7 +46,7 @@ function portal_require_admin($conn, bool $needCsrf = false): array
     }
     if (!$row || $row['role'] !== 'admin') {
         http_response_code(403);
-        exit("Unauthorized");
+        exit($uid > 0 ? "Unauthorized" : "Unauthorized: you are not signed in, or your session has ended. Sign in again.");
     }
     $_SESSION['role'] = 'admin';
     if ($needCsrf && !portal_csrf_ok()) {

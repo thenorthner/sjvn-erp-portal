@@ -45,7 +45,7 @@ function dms_saved_add(array $u, string $name, array $params): ?string
 {
     global $conn;
     if (!dms_findability_table('dms_saved_searches')) return 'Saved searches are not set up yet (sql/028_dms_findability.sql).';
-    $name = trim(preg_replace('/\s+/u', ' ', $name));
+    $name = trim(preg_replace('/\s+/u', ' ', $name) ?? '');   // null: not valid UTF-8
     if (mb_strlen($name) < 2 || mb_strlen($name) > 80) return 'Give the search a name of 2 to 80 characters.';
     $p = dms_saved_params($params);
     if (!$p) return 'There is nothing to save: search for something first.';
@@ -121,7 +121,7 @@ function dms_fields_from_text(string $text, array $type): array
             $isRef = (bool) preg_match('/_(no|ref)$/', $f['key']);
             $sep = $isRef ? '\s*(?:number|no\.?)?\s*[:.\-–]?\s*' : '\s*[:\-–]\s*';
             // a short cue ("No.", "To") counts only at the start of a line: "PO No. 4500…" is not a letter number
-            $rx = '/' . (mb_strlen($cue) <= 3 ? '^' : '(?:^|[^\p{L}])') . preg_quote($cue, '/') . $sep . '(.+)$/iu';
+            $rx = '/' . (mb_strlen($cue) <= 3 ? '^' : '(?:^|[^\p{L}\p{M}])') . preg_quote($cue, '/') . $sep . '(.+)$/iu';
             foreach ($lines as $li => $line) {
                 $rest = null;
                 if (preg_match($rx, trim($line), $m)) $rest = trim($m[1], " \t:.-–,;");
@@ -202,7 +202,7 @@ function dms_checklist_set(array $u, array $folder, array $codes): array
 {
     global $conn;
     $types = dms_doc_types();
-    $codes = array_values(array_unique(array_filter(array_map('strval', $codes), static fn($c) => isset($types[$c]))));
+    $codes = array_values(array_unique(array_filter(array_map('strval', array_filter($codes, 'is_scalar')), static fn($c) => isset($types[$c]))));
     $conn->begin_transaction();
     try {
         $st = $conn->prepare('DELETE FROM dms_folder_requirements WHERE folder_id = ?');

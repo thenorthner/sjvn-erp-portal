@@ -117,6 +117,72 @@ await run('the details panel: type form, versions, review panel; the star shows 
   await waitFor(`document.getElementById('dms-my-starred').textContent.includes(${q(input.names.a)})`);
 });
 
+const typeBadDate = async id => {
+  for (const digits of ['02312026', '31022026']) {   // month first or day first, as the browser's language has it
+    await evaluate(`(() => { const i = document.getElementById('${id}'); i.value = ''; i.blur(); i.focus(); })()`);
+    for (const c of digits) await send('Input.dispatchKeyEvent', { type: 'char', text: c, key: c });
+    if (await evaluate(`document.getElementById('${id}').validity.badInput`)) return;
+  }
+  throw new Error('could not type an impossible date');
+};
+await run('a date that does not exist is not saved: the form says so and sends nothing', async () => {
+  await go(`/dms.php#ws=${ws}&d=${A}`);
+  await waitFor(`document.getElementById('dms-doc').open && document.getElementById('dms-m-date')`);
+  await evaluate(`window.__sent = 0; const f0 = window.fetch; window.fetch = function (u) { if (String(u).includes('update_meta')) window.__sent++; return f0.apply(this, arguments); }; 1`);
+  await typeBadDate('dms-m-date');
+  await evaluate(`document.querySelector('.dms-meta-form').requestSubmit()`);
+  await waitFor(`/does not exist/.test(document.querySelector('.dms-meta-form .form__status').textContent)`);
+  if (await evaluate('window.__sent')) throw new Error('the form was sent');
+});
+
+await run('Send for review: an impossible due date is refused, and no review starts', async () => {
+  await go(`/dms.php#ws=${ws}&d=${A}`);
+  await waitFor(`document.getElementById('dms-doc').open && [...document.querySelectorAll('#dms-doc-review button')].some(b => /Send for review/.test(b.textContent))`);
+  await evaluate(`window.__sent = 0; const f0 = window.fetch; window.fetch = function (u) { if (String(u).includes('action=start')) { window.__sent++; return Promise.reject(new Error('stub')); } return f0.apply(this, arguments); };
+    [...document.querySelectorAll('#dms-doc-review button')].find(b => /Send for review/.test(b.textContent)).click(); 1`);
+  await waitFor(`document.getElementById('dms-rv-start').open && document.querySelector('.dms-rv-cand')`);
+  await evaluate(`document.querySelector('.dms-rv-cand').click()`);
+  await typeBadDate('dms-rv-due');
+  await evaluate(`document.getElementById('dms-rv-start-form').requestSubmit()`);
+  await waitFor(`/does not exist/.test(document.getElementById('dms-rv-start-err').textContent)`);
+  if (await evaluate('window.__sent')) throw new Error('the review was sent');
+});
+
+/* The idle warning (assets/session-timeout.js), with the server's answers replaced and the clock moved by hand. */
+const IDLE = `
+  window.__pings = []; window.__left = 900; window.__skew = 0;
+  const now0 = Date.now; Date.now = () => now0() + window.__skew;
+  const si = window.setInterval; window.setInterval = (f, ms, ...a) => si(f, ms === 5000 ? 200 : ms, ...a);
+  const f1 = window.fetch; window.fetch = function (u) {
+    if (!String(u).includes('session_ping.php')) return f1.apply(this, arguments);
+    const on = String(u).includes('active=1'); window.__pings.push(on); if (window.__down) return Promise.reject(new TypeError('offline')); if (on && window.__left) window.__left = 900;
+    return Promise.resolve(window.__left ? new Response(JSON.stringify({ idle_left: window.__left })) : new Response('{}', { status: 401 }));
+  };`;
+const withIdle = async fn => {
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: IDLE });
+  try { await fn(); } finally { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
+};
+const escape = async () => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
+
+await run('before the idle sign-out the page asks "Are you still there?", above an open dialog; the button or Escape keeps the session', () => withIdle(async () => {
+  await go(`/dms.php#ws=${ws}&d=${A}`);
+  await waitFor(`document.getElementById('dms-doc').open`);
+  for (const how of ['button', 'escape']) {
+    await evaluate(`(() => { window.__pings = []; window.__left = 100; window.__skew += 800000; })()`);
+    await waitFor(`document.getElementById('idle-warn') && document.getElementById('idle-warn').open`);
+    if (await evaluate(`window.__pings.includes(true)`)) throw new Error('active=1 was sent although nobody touched the page');
+    const top = await evaluate(`(() => { const b = document.querySelector('#idle-warn button'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; })()`);
+    if (!top) throw new Error('the question is not on top');
+    if (how === 'button') await evaluate(`document.querySelector('#idle-warn button').click()`); else await escape();
+    await waitFor(`window.__pings.includes(true) && !document.getElementById('idle-warn').open`);
+    await sleep(500);
+    if (await evaluate(`document.getElementById('idle-warn').open`)) throw new Error('asked again right after the answer');
+    if (!await evaluate(`document.getElementById('dms-doc').open`)) throw new Error(how + ' also closed the file underneath');
+  }
+  await evaluate(`window.__left = 0; window.__skew += 1000000; 1`);
+  await waitFor(`document.getElementById('dms-ended').open && !document.getElementById('idle-ended')`);
+}));
+
 await run('search finds the file by a word of its name; the type and expiry filters are there', async () => {
   await go(`/dms.php#ws=${ws}&v=search`);
   await waitFor(`document.getElementById('dms-q') && document.getElementById('dms-q-type') && document.getElementById('dms-q-exp')`);
@@ -161,6 +227,39 @@ await run('DMS administration: the Approvals view opens for a Super Admin', asyn
   // click until the page's script has taken over the nav (it may still be starting)
   await waitFor(`(() => { const v = document.querySelector('div.app-view[data-view="approvals"]'); if (v.hidden) document.querySelector('.app-nav[data-view="approvals"]').click(); return !v.hidden && document.getElementById('ap-open').textContent.length > 0; })()`, 15000);
 });
+
+await run('Edit user: a refused change keeps the form and what was typed', async () => {
+  await signIn('sa1');
+  await go('/admin_dashboard.php');
+  await waitFor(`typeof editUser === 'function'`);
+  await evaluate(`editUser(${Number(input.edit_user)})`);
+  await waitFor(`document.getElementById('eu-phone')`);
+  await evaluate(`(() => { document.getElementById('eu-name').value = 'Typed name'; const p = document.getElementById('eu-phone'); p.value = 'ext 12'; document.getElementById('editForm').requestSubmit(); })()`);
+  await waitFor(`/10 to 15 digits, for example/.test([...document.querySelectorAll('[role="status"], [role="alert"], .flash')].map(e => e.textContent).join(' ')) && document.getElementById('eu-name') && document.getElementById('eu-name').value === 'Typed name'`);
+});
+
+await run('a long form on a portal page: typing keeps the session; after a sign-out the text is still there', () => withIdle(async () => {
+  await signIn('sa1');
+  await go('/notices_admin.php');
+  await waitFor(`document.getElementById('n-body')`);
+  await evaluate(`document.getElementById('n-body').focus(); window.__skew += 70000; 1`);
+  await sleep(500);
+  if (await evaluate(`window.__pings.length`)) throw new Error('a page nobody touched asked too early');
+  for (const c of 'typed') await send('Input.dispatchKeyEvent', { type: 'keyDown', text: c, key: c });
+  await waitFor(`window.__pings.length === 1 && window.__pings[0]`);
+  await evaluate(`window.__skew += 70000; 1`);
+  await send('Input.insertText', { text: ' more' });   // dictation, some phone keyboards: no key event
+  await waitFor(`window.__pings.length === 2 && window.__pings[1]`);
+  await evaluate(`window.__down = true; window.__skew += 70000; 1`);
+  for (let i = 0; i < 20; i++) { await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '.', key: '.' }); await sleep(20); }
+  if (await evaluate(`window.__pings.length`) !== 3) throw new Error('without a connection every key sent a request');
+  await evaluate(`window.__down = false; window.__skew += 16000; 1`);
+  await waitFor(`window.__pings.length === 4 && window.__pings[3]`);   // tried again by itself
+  await evaluate(`document.getElementById('n-title').value = 'T'; window.__left = 0; window.__skew += 1000000; 1`);
+  await waitFor(`document.getElementById('idle-ended') && document.getElementById('idle-ended').open`);
+  await evaluate(`document.querySelector('#idle-ended button').click(); document.getElementById('n-body').form.requestSubmit(); 1`);
+  await waitFor(`document.getElementById('idle-ended').open && document.getElementById('n-body').value.startsWith('typed more...')`);
+}));
 
 await run('Audit log: an Auditor verifies the log and sees it intact', async () => {
   await signIn('aud');

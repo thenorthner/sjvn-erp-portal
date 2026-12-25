@@ -62,12 +62,17 @@ function dms_current_user(): ?array
     $now  = time();
     $last = (int) ($_SESSION['dms_last_seen'] ?? 0);   // set at sign-in; missing = treat as timed out
     if ($now - $last > $DMS_CFG['idle_timeout_s']) {
+        // An open DMS page asking by itself must not sign out a person who is working on a portal page in another
+        // window: it only gets "session ended" for the DMS. The next real DMS request ends the session as before.
+        if (portal_background_request() && $now - (int) ($_SESSION['portal_last_seen'] ?? 0) <= $DMS_CFG['idle_timeout_s']) return $user = null;
         dms_audit('session_timeout', 'user', (string) $uid, null, 'success', null, $uid);
         $_SESSION = [];
         session_destroy();
         return $user = null;
     }
-    $_SESSION['dms_last_seen'] = $now;
+    // requests the open page sends by itself (review counter, OCR progress) are not activity: they must not keep an
+    // unattended screen signed in (partials/session.php)
+    if (!portal_background_request()) $_SESSION['dms_last_seen'] = $now;
 
     $st = $conn->prepare('SELECT id, name, email, employee_id, department, role FROM users WHERE id = ? AND status = \'active\'');
     $st->bind_param('i', $uid);

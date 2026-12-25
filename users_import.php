@@ -9,6 +9,7 @@ if (empty($_SESSION['user_id'])) { header('Location: login.php'); exit; }
 include "db.php";
 require_once __DIR__ . '/dms/portal_audit.php';
 require_once __DIR__ . '/partials/mailer.php';
+require_once __DIR__ . '/partials/account_rules.php';
 $admin = portal_require_admin($conn);
 $aid = (int) $admin['id'];
 header('Cache-Control: no-store, private');
@@ -32,7 +33,18 @@ $e = static fn($v): string => htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 
 $errors = [];
 $preview = $_SESSION['user_import'] ?? null;
 if ($preview && ($preview['by'] !== $aid || $preview['at'] < time() - 1800)) { $preview = null; unset($_SESSION['user_import']); }
-$done = $_SESSION['user_import_done'] ?? null; unset($_SESSION['user_import_done']);
+$done = $_SESSION['user_import_done'] ?? null;
+$sending = $done && $done['mailed'] === null;   /* the emails are still going out: the notice is kept */
+if ($sending) {   /* finished meanwhile, in the session of an earlier sign-in: the audit log has the count */
+    $st = mysqli_prepare($conn, "SELECT detail FROM dms_audit_log WHERE user_id = ? AND action = 'user_import' AND result = 'success' ORDER BY id DESC LIMIT 5");
+    mysqli_stmt_bind_param($st, 'i', $aid);
+    mysqli_stmt_execute($st);
+    foreach (mysqli_fetch_all(mysqli_stmt_get_result($st)) as [$d]) {
+        if (str_starts_with((string) $d, "batch={$done['batch']} ") && preg_match('/ mailed=(\d+)$/', (string) $d, $m)) { $done['mailed'] = (int) $m[1]; $sending = false; }
+    }
+}
+$stopped = $sending && $done['at'] < time() - 1800;   /* never finished: the server was stopped meanwhile */
+if (!$sending || $stopped) unset($_SESSION['user_import_done']);
 
 /** Checks one data row; returns [clean row, problem or null]. */
 function imp_check(array $r, array $seenEmail, array $seenEmp, array $dbEmail, array $dbEmp): array
@@ -42,12 +54,11 @@ function imp_check(array $r, array $seenEmail, array $seenEmp, array $dbEmail, a
     $c['email'] = mb_strtolower($c['email']);
     $deptMap = array_combine(array_map('mb_strtolower', IMP_DEPTS), IMP_DEPTS);
     $c['department'] = $deptMap[mb_strtolower($c['department'])] ?? $c['department'];
-    $digits = preg_replace('/\D/', '', $c['phone']);
     if (mb_strlen($c['name']) < 2 || mb_strlen($c['name']) > 100) return [$c, 'Name must be 2 to 100 characters'];
-    if (!preg_match('/^[\p{L}][\p{L} .\'-]*$/u', $c['name'])) return [$c, 'Name can have letters, spaces, dots, hyphens and apostrophes only'];
+    if (!preg_match('/^\p{L}[\p{L}\p{M}\x{200C}\x{200D} .\'-]*$/u', $c['name'])) return [$c, 'Name can have letters, spaces, dots, hyphens and apostrophes only'];
     if (!preg_match('/^[A-Za-z0-9\/-]{2,50}$/', $c['employee_id'])) return [$c, 'Employee ID: 2 to 50 letters, digits, - or /'];
     if (!filter_var($c['email'], FILTER_VALIDATE_EMAIL) || strlen($c['email']) > 150) return [$c, 'Not a valid email address'];
-    if ($c['phone'] !== '' && (!preg_match('/^\+?[0-9][0-9 -]{8,18}$/', $c['phone']) || strlen($digits) < 10 || strlen($digits) > 15)) return [$c, 'Phone: 10 to 15 digits, or leave it empty'];
+    if ($c['phone'] !== '' && !portal_phone_ok($c['phone'])) return [$c, 'Phone: 10 to 15 digits, or leave it empty'];
     if (!in_array($c['department'], IMP_DEPTS, true)) return [$c, 'Department must be one of ' . implode(', ', IMP_DEPTS)];
     if (isset($dbEmail[$c['email']])) return [$c, 'An account with this email already exists'];
     if (isset($dbEmp[mb_strtolower($c['employee_id'])])) return [$c, 'An account with this employee ID already exists'];
@@ -110,7 +121,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif (isset($_POST['confirm'])) {
-        if (!$preview || !hash_equals($preview['token'], (string) ($_POST['token'] ?? ''))) {
+        if (!$preview && $done && hash_equals((string) $done['token'], (string) ($_POST['token'] ?? ''))) {
+            /* Import pressed twice: the first press did it, and the notice says so */
+        } elseif (!$preview || !hash_equals($preview['token'], (string) ($_POST['token'] ?? ''))) {
             $errors[] = 'This check has expired. Upload the file again.';
             $preview = null; unset($_SESSION['user_import']);
         } else {
@@ -118,40 +131,82 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $base = portal_base_url();
             $batch = date('Ymd-His') . '-' . substr($preview['token'], 0, 6);
             $made = []; $skipped = 0;
+            /* A big file takes a while (accounts, then one email each): the page's time limit must not stop it half-way,
+               and neither must a closed browser tab. */
+            set_time_limit(0);
+            ignore_user_abort(true);
+            /* One random secret, thrown away at once, for the whole file: nobody knows it and each person sets their own.
+               Hashing is slow on purpose, so one hash per row made a large file hit the time limit. */
+            $pw = password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT);
             $ins = mysqli_prepare($conn, "INSERT INTO users (name, employee_id, phone, email, password, department, role, role_changed_at, created_by, import_batch)
                                           VALUES (?, ?, ?, ?, ?, ?, 'user', NOW(), ?, ?)");
-            foreach ($preview['rows'] as $it) {
-                if ($it['why'] !== null) continue;
-                $c = $it['row'];
-                $pw = password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT);   /* nobody knows it: the person sets their own */
-                $phone = $c['phone'] !== '' ? $c['phone'] : null;
-                mysqli_stmt_bind_param($ins, 'ssssssis', $c['name'], $c['employee_id'], $phone, $c['email'], $pw, $c['department'], $aid, $batch);
-                try { mysqli_stmt_execute($ins); } catch (mysqli_sql_exception $x) { $skipped++; continue; }   /* someone took the email since the check */
-                $uid = (int) mysqli_insert_id($conn);
-                $made[] = ['id' => $uid] + $c;
-                portal_audit('user_create', $aid, (string) $uid, 'success', "import batch=$batch dept={$c['department']}");
-            }
-            $mailed = 0;
-            if ($sendLinks && $base !== '') {
-                $ip = substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
-                $tk = mysqli_prepare($conn, "INSERT INTO password_resets (user_id, email_tried, token_hash, ip, expires_at) VALUES (?, ?, ?, ?, NOW() + INTERVAL " . IMP_LINK_HRS . " HOUR)");
-                foreach ($made as $m) {
-                    $token = bin2hex(random_bytes(32)); $hash = hash('sha256', $token);
-                    mysqli_stmt_bind_param($tk, 'isss', $m['id'], $m['email'], $hash, $ip);
-                    mysqli_stmt_execute($tk);
-                    $body = "Hello {$m['name']},\n\nAn SJVN ERP Portal account has been made for you (department: {$m['department']}).\n\n"
-                          . "Set your password with this link within " . IMP_LINK_HRS . " hours:\n\n$base/reset_password.php?token=$token\n\n"
-                          . "The link works once. At your first sign-in you will link Google Authenticator for two-factor sign-in.\n"
-                          . "If the link has expired, use \"Forgot password?\" on the sign-in page.\n\n"
-                          . "If you did not expect this email, tell the ERP & IT Applications Division at cs.sjvn@sjvn.nic.in.\n";
-                    if (portal_send_mail($m['email'], 'Your SJVN ERP Portal account', $body)) $mailed++;
+            /* all the accounts or none: a failure part-way leaves nothing behind, and the file can be sent again */
+            $saved = false;
+            if (portal_accounts_lock($conn)) {
+                try {
+                    mysqli_begin_transaction($conn);
+                    foreach ($preview['rows'] as $it) {
+                        if ($it['why'] !== null) continue;
+                        $c = $it['row'];
+                        if (portal_employee_id_taken($conn, $c['employee_id'])) { $skipped++; continue; }   /* someone took the ID since the check */
+                        $phone = $c['phone'] !== '' ? $c['phone'] : null;
+                        mysqli_stmt_bind_param($ins, 'ssssssis', $c['name'], $c['employee_id'], $phone, $c['email'], $pw, $c['department'], $aid, $batch);
+                        try { mysqli_stmt_execute($ins); }
+                        catch (mysqli_sql_exception $x) {   /* someone took the email since the check; anything else stops the import */
+                            if ($x->getCode() !== 1062) throw $x;
+                            $skipped++;
+                            continue;
+                        }
+                        $made[] = ['id' => (int) mysqli_insert_id($conn)] + $c;
+                    }
+                    mysqli_commit($conn);
+                    $saved = true;
+                } catch (Throwable $x) {
+                    try { mysqli_rollback($conn); } catch (Throwable $y) {}
+                    error_log('[users_import] ' . $x->getMessage());
                 }
+                mysqli_query($conn, "SELECT RELEASE_LOCK('portal_accounts')");
             }
-            $bad = count(array_filter($preview['rows'], fn($it) => $it['why'] !== null));
-            portal_audit('user_import', $aid, null, 'success', "batch=$batch file={$preview['file']} created=" . count($made) . " skipped=" . ($bad + $skipped) . " mailed=$mailed");
-            unset($_SESSION['user_import']);
-            $_SESSION['user_import_done'] = ['made' => count($made), 'skipped' => $bad + $skipped, 'mailed' => $mailed, 'links' => $sendLinks, 'base' => $base !== '', 'batch' => $batch];
-            header('Location: users_import.php'); exit;
+            if (!$saved) {
+                portal_audit('user_import', $aid, null, 'error', "batch=$batch file={$preview['file']}: nothing was created");
+                $errors[] = 'The import did not finish and no account was created. Try again.';
+            } else {
+                /* The accounts exist: this file cannot be confirmed twice. The session is saved now, not at the end, so
+                   this holds even if the server stops during the emails, and the admin's other pages need not wait. */
+                $bad = count(array_filter($preview['rows'], fn($it) => $it['why'] !== null));
+                unset($_SESSION['user_import']);
+                $_SESSION['user_import_done'] = ['made' => count($made), 'skipped' => $bad + $skipped, 'mailed' => $sendLinks && $base !== '' ? null : 0, 'at' => time(), 'token' => $preview['token'], 'links' => $sendLinks, 'base' => $base !== '', 'batch' => $batch];
+                session_write_close();
+                foreach ($made as $m) portal_audit('user_create', $aid, (string) $m['id'], 'success', "import batch=$batch dept={$m['department']}");
+                $mailed = 0;
+                if ($sendLinks && $base !== '') {
+                    $ip = substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+                    $tk = mysqli_prepare($conn, "INSERT INTO password_resets (user_id, email_tried, token_hash, ip, expires_at) VALUES (?, ?, ?, ?, NOW() + INTERVAL " . IMP_LINK_HRS . " HOUR)");
+                    foreach ($made as $m) {
+                        $token = bin2hex(random_bytes(32)); $hash = hash('sha256', $token);
+                        try {
+                            mysqli_stmt_bind_param($tk, 'isss', $m['id'], $m['email'], $hash, $ip);
+                            mysqli_stmt_execute($tk);
+                        } catch (mysqli_sql_exception $x) {   /* one account (deleted meanwhile, say) must not stop the others' links */
+                            error_log('[users_import] no link for user ' . $m['id'] . ': ' . $x->getMessage());
+                            continue;
+                        }
+                        $body = "Hello {$m['name']},\n\nAn SJVN ERP Portal account has been made for you (department: {$m['department']}).\n\n"
+                              . "Set your password with this link within " . IMP_LINK_HRS . " hours:\n\n$base/reset_password.php?token=$token\n\n"
+                              . "The link works once. At your first sign-in you will link Google Authenticator for two-factor sign-in.\n"
+                              . "If the link has expired, use \"Forgot password?\" on the sign-in page.\n\n"
+                              . "If you did not expect this email, tell the ERP & IT Applications Division at cs.sjvn@sjvn.nic.in.\n";
+                        if (portal_send_mail($m['email'], 'Your SJVN ERP Portal account', $body)) $mailed++;
+                    }
+                }
+                portal_audit('user_import', $aid, null, 'success', "batch=$batch file={$preview['file']} created=" . count($made) . " skipped=" . ($bad + $skipped) . " mailed=$mailed");
+                session_start(['use_cookies' => 0]);   /* no cookie: it would replace that of a new sign-in made meanwhile */
+                if ((int) ($_SESSION['user_id'] ?? 0) === $aid) {   /* still signed in: they may have signed out meanwhile */
+                    $_SESSION['portal_last_seen'] = time();
+                    $_SESSION['user_import_done'] = ['made' => count($made), 'skipped' => $bad + $skipped, 'mailed' => $mailed, 'token' => $preview['token'], 'links' => $sendLinks, 'base' => $base !== '', 'batch' => $batch];
+                }
+                header('Location: users_import.php'); exit;
+            }
         }
     }
 }
@@ -185,7 +240,7 @@ include 'partials/icons.php';
     <div class="wrap sec imp">
       <?php if ($done): ?>
       <p class="sec__note" role="status"><?= icon('check') ?><span><b><?= $done['made'] ?> <?= $done['made'] === 1 ? 'account' : 'accounts' ?> created</b><?= $done['skipped'] ? ', ' . $done['skipped'] . ' rows skipped' : '' ?>.
-        <?php if ($done['links'] && $done['base']): ?><?= $done['mailed'] ?> set-password <?= $done['mailed'] === 1 ? 'email' : 'emails' ?> sent, each link valid for <?= IMP_LINK_HRS ?> hours.<?php elseif ($done['links']): ?>No emails were sent: the portal address (PORTAL_BASE_URL) is not set on this server. People can use “Forgot password?” on the sign-in page.<?php else: ?>No emails were sent. People set a password with “Forgot password?” on the sign-in page.<?php endif; ?>
+        <?php if ($stopped): ?>The set-password emails did not all go out. People without one can use “Forgot password?” on the sign-in page.<?php elseif ($sending): ?>The set-password emails are going out now. Reload this page in a few minutes to see how many were sent.<?php elseif ($done['links'] && $done['base']): ?><?= $done['mailed'] ?> set-password <?= $done['mailed'] === 1 ? 'email' : 'emails' ?> sent, each link valid for <?= IMP_LINK_HRS ?> hours.<?php if ($done['mailed'] < $done['made']): ?> The others got no email: they can use “Forgot password?” on the sign-in page.<?php endif; ?><?php elseif ($done['links']): ?>No emails were sent: the portal address (PORTAL_BASE_URL) is not set on this server. People can use “Forgot password?” on the sign-in page.<?php else: ?>No emails were sent. People set a password with “Forgot password?” on the sign-in page.<?php endif; ?>
         Batch <span class="num"><?= $e($done['batch']) ?></span>. <a href="admin_dashboard.php">See all users</a></span></p>
       <?php endif; ?>
       <?php if ($errors): ?>

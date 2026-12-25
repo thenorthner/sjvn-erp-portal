@@ -236,7 +236,7 @@ try {
 
     case 'reassign': {
         [$r0, $d] = $reviewAndDoc($str('id'));
-        $res = dms_review_reassign($u, $d, $r0['id'], (int) ($in['step_id'] ?? 0), (int) ($in['user_id'] ?? 0), $str('reason'));
+        $res = dms_review_reassign($u, $d, $r0['id'], dms_int($in['step_id'] ?? 0), dms_int($in['user_id'] ?? 0), $str('reason'));
         $s = $res['step'];
         dms_audit('review_reassign', 'document', $d['id'], $d['workspace_id'], 'success',
                   "review {$r0['id']} step {$s['seq']}: {$s['reviewer_name']} → {$s['new_name']}: " . mb_substr(trim($str('reason')), 0, 200));

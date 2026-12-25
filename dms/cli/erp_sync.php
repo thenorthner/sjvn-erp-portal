@@ -15,12 +15,13 @@
        - removes ALL of the user's DMS role assignments (workspace, project admin and auditor roles),
        - removes their user-specific folder ACL entries,
        - releases every document they have checked out,
+       - ends every file share they were given (dms/lib/shares.php),
        - audit 'erp_separation' (user_id NULL = system).
        The portal login itself (users table) is owned by the ERP/HR process, not by this script.
      active (mover check):
        - every WORKSPACE role (dept_admin / contributor / viewer) in a workspace whose department, or project
          when project_code is given, no longer matches the CSV is removed, with that workspace's user ACL entries
-         and checked-out files; audit 'erp_transfer'.
+         checked-out files and file shares; audit 'erp_transfer'.
        - New access is NEVER granted automatically. If the user lost a role and a workspace exists for the new
          project + department, its Dept Admins are notified so they can decide.
        - Project Admin and Auditor roles are not changed for movers (they are granted by the Super Admin).
@@ -37,7 +38,7 @@ $ROOT = dirname(__DIR__, 2);
 $DMS_CFG = require $ROOT . '/dms/config.php';
 require_once $ROOT . '/db.php';
 mysqli_set_charset($conn, 'utf8mb4');
-foreach (['util', 'audit', 'authz', 'quota', 'storage', 'repo'] as $lib) require_once $ROOT . "/dms/lib/$lib.php";
+foreach (['util', 'audit', 'authz', 'quota', 'storage', 'repo', 'shares'] as $lib) require_once $ROOT . "/dms/lib/$lib.php";
 
 $args = array_slice($argv, 1);
 $dry  = in_array('--dry-run', $args, true);
@@ -113,9 +114,11 @@ while (($r = fgetcsv($fh, 0, ',', '"', '')) !== false) {
             $st->execute();
             $acls = (int) $st->get_result()->fetch_row()[0];
 
-            if (!$roles && !$locks && !$acls) { $stats['unchanged']++; continue; }
+            $shares = dms_shares_open_count($uid, null);   // files shared with them on their own (dms/lib/shares.php)
+
+            if (!$roles && !$locks && !$acls && !$shares) { $stats['unchanged']++; continue; }
             $summary = implode(', ', array_map(static fn($a) => $a['role'] . ' ' . $a['scope_key'], $roles));
-            $detail = "employee $empId $status: removed " . count($roles) . " role(s) [$summary], $acls ACL entr(ies), released $locks lock(s)";
+            $detail = "employee $empId $status: removed " . count($roles) . " role(s) [$summary], $acls ACL entr(ies), released $locks lock(s)" . ($shares ? ", ended $shares share(s)" : '');
             if ($dry) { echo "{$tag}user #$uid $detail\n"; $stats['leavers']++; continue; }
 
             $conn->begin_transaction();
@@ -129,9 +132,11 @@ while (($r = fgetcsv($fh, 0, ',', '"', '')) !== false) {
                 $st = $conn->prepare('UPDATE dms_documents SET locked_by = NULL, locked_at = NULL WHERE locked_by = ?');
                 $st->bind_param('i', $uid);
                 $st->execute();
+                $ended = dms_shares_end_for($uid, null, null);
                 $conn->commit();
             } catch (Throwable $e) { $conn->rollback(); throw $e; }
             dms_audit('erp_separation', 'user', (string) $uid, null, 'success', $detail, null);
+            dms_shares_ended_audit($ended, $uid, "employee $status");
             echo "user #$uid $detail\n";
             $stats['leavers']++;
 
@@ -160,6 +165,7 @@ while (($r = fgetcsv($fh, 0, ',', '"', '')) !== false) {
             foreach ($byWs as $wsId => $list) {
                 $detail = "employee $empId moved to " . ($proj !== '' ? "$proj / " : '') . "$dept: removed "
                         . implode(', ', array_map(static fn($a) => $a['role'], $list)) . " in {$list[0]['project_code']} / {$list[0]['department']}";
+                if ($shares = dms_shares_open_count($uid, (string) $wsId)) $detail .= ", ended $shares share(s)";
                 if ($dry) { echo "{$tag}user #$uid $detail\n"; continue; }
                 $conn->begin_transaction();
                 try {
@@ -172,9 +178,11 @@ while (($r = fgetcsv($fh, 0, ',', '"', '')) !== false) {
                     $st = $conn->prepare('UPDATE dms_documents SET locked_by = NULL, locked_at = NULL WHERE workspace_id = ? AND locked_by = ?');
                     $st->bind_param('si', $wsId, $uid);
                     $st->execute();
+                    $ended = dms_shares_end_for($uid, (string) $wsId, null);
                     $conn->commit();
                 } catch (Throwable $e) { $conn->rollback(); throw $e; }
                 dms_audit('erp_transfer', 'user', (string) $uid, $wsId, 'success', $detail, null);
+                dms_shares_ended_audit($ended, $uid, 'transferred to another department');
                 dms_notify($uid, 'access', "Your DMS access to {$list[0]['project_code']} / {$list[0]['department']} was removed after your transfer.");
                 echo "user #$uid $detail\n";
             }

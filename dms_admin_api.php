@@ -22,7 +22,11 @@ if (in_array($action, ADM_POST, true)) {
 }
 $in = $isPost ? dms_input() : $_GET;
 $str = static fn(string $k): string => is_string($in[$k] ?? null) ? trim((string) $in[$k]) : '';
-$gb  = static fn($v): int => (int) round(max(0, (float) $v) * 1024 * 1024 * 1024);   // quotas are entered in GB
+$gb  = static fn($v): int => dms_gb_bytes($v)   // quotas are entered in GB
+    ?? dms_json(['error' => 'The quota must be a number of GB from 0 to ' . number_format(DMS_QUOTA_MAX_GB) . '.'], 422);
+$quotaLock = static function (): void {   // held until this request ends
+    if (!dms_quota_lock()) dms_json(['error' => 'Another quota change is being saved. Try again in a minute.'], 503);
+};
 
 $requireSuper = static function () use ($u, $action) {
     if (!$u['is_super']) { dms_audit('admin_' . $action, null, null, null, 'denied'); dms_denied_watch($u['id']); dms_not_found(); }
@@ -125,6 +129,7 @@ try {
     case 'set_org_quota': {
         $requireSuper();
         $q = $gb($in['quota_gb'] ?? 0);
+        $quotaLock();
         if ($q < dms_org_allocated()) dms_json(['error' => 'The org pool cannot be smaller than what is already given to projects (' . dms_bytes(dms_org_allocated()) . ').'], 422);
         $st = $conn->prepare("REPLACE INTO dms_settings (k, v) VALUES ('org_quota_bytes', ?)");
         $v = (string) $q;
@@ -140,6 +145,7 @@ try {
         $name = mb_substr($str('name'), 0, 150);
         $q = $gb($in['quota_gb'] ?? 0);
         if (!preg_match('/^[A-Z0-9][A-Z0-9-]{1,29}$/', $code) || $name === '') dms_json(['error' => 'Give a project code (letters, digits, dashes) and a name.'], 422);
+        $quotaLock();
         if (dms_org_allocated() + $q > dms_org_quota()) dms_json(['error' => 'Not enough space left in the org pool (' . dms_bytes(dms_org_quota() - dms_org_allocated()) . ' free).'], 422);
         $id = dms_uuid4();
         try {
@@ -189,7 +195,7 @@ try {
             if ($a['status'] !== 'pending') { $conn->rollback(); dms_json(['error' => 'This request was already ' . $a['status'] . '.'], 409); }
             $mine = (int) $a['requested_by'] === $u['id'];
             if ($decision === 'withdraw' && !$mine) { $conn->rollback(); dms_json(['error' => 'Only the person who asked can withdraw a request.'], 403); }
-            if ($decision !== 'withdraw' && ($why = dms_approval_refusal($u, $a))) {
+            if ($decision !== 'withdraw' && ($why = dms_approval_refusal($u, $a, $decision === 'approve'))) {
                 $conn->rollback();
                 dms_audit('approval_' . $decision, 'approval', $id, null, 'denied', mb_substr($why, 0, 300));
                 dms_denied_watch($u['id']);
@@ -285,9 +291,9 @@ try {
         // one rule per document type, org-wide; Super Admin only (the records-retention schedule is an org decision)
         $requireSuper();
         $type = mb_substr($str('doc_type'), 0, 60);
-        $years = (int) ($in['keep_years'] ?? 0);
+        $years = dms_int($in['keep_years'] ?? 0);
         $note = mb_substr($str('note'), 0, 250) ?: null;
-        if ($type === '' || !preg_match('/^[\p{L}\p{N} ._&\/()-]+$/u', $type)) dms_json(['error' => 'Give the document type, as people type it on files (for example Contract).'], 422);
+        if ($type === '' || !preg_match('/^(?=.*[\p{L}\p{N}])[\p{L}\p{M}\x{200C}\x{200D}\p{N} ._&\/()-]+$/u', $type)) dms_json(['error' => 'Give the document type, as people type it on files (for example Contract).'], 422);
         if ($years < 1 || $years > 100) dms_json(['error' => 'Keep for 1 to 100 years.'], 422);
         $st = $conn->prepare('INSERT INTO dms_retention_rules (doc_type, keep_years, note, created_by) VALUES (?,?,?,?)
                               ON DUPLICATE KEY UPDATE keep_years = VALUES(keep_years), note = VALUES(note), created_by = VALUES(created_by)');
@@ -299,7 +305,7 @@ try {
 
     case 'retention_remove': {
         $requireSuper();
-        $id = (int) ($in['id'] ?? 0);
+        $id = dms_int($in['id'] ?? 0);
         $st = $conn->prepare('SELECT doc_type, keep_years FROM dms_retention_rules WHERE id = ?');
         $st->bind_param('i', $id);
         $st->execute();
@@ -336,8 +342,12 @@ try {
         $p = $project($str('id'));
         if (!$p) dms_not_found();
         $requireSuper();
+        $asked = isset($in['quota_gb']) ? $gb($in['quota_gb']) : null;
+        $quotaLock();
+        $p = $project($p['id']);   // read again: another change may have just been saved
+        if (!$p) dms_not_found();
         $name = mb_substr($str('name'), 0, 150) ?: $p['name'];
-        $q = isset($in['quota_gb']) ? $gb($in['quota_gb']) : (int) $p['quota_bytes'];
+        $q = $asked ?? (int) $p['quota_bytes'];
         if ($q < dms_project_allocated($p['id'])) dms_json(['error' => 'The project quota cannot be smaller than what its departments already have (' . dms_bytes(dms_project_allocated($p['id'])) . ').'], 422);
         if (dms_org_allocated($p['id']) + $q > dms_org_quota()) dms_json(['error' => 'Not enough space left in the org pool.'], 422);
         $policy = isset($in['project_admin_reads_content']) ? (int) (bool) $in['project_admin_reads_content'] : (int) $p['project_admin_reads_content'];
@@ -379,6 +389,9 @@ try {
         $dept = dms_clean_name($str('department'), 100);
         $q = $gb($in['quota_gb'] ?? 0);
         if ($dept === null) dms_json(['error' => 'Give the department a name.'], 422);
+        $quotaLock();
+        $p = $project($p['id']);   // read again: its quota or state may have just been changed
+        if (!$p || $p['status'] !== 'active') dms_json(['error' => 'The project is closed. Reopen it first.'], 409);
         if (dms_project_allocated($p['id']) + $q > (int) $p['quota_bytes']) {
             dms_json(['error' => 'Not enough space left in this project (' . dms_bytes((int) $p['quota_bytes'] - dms_project_allocated($p['id'])) . ' free).'], 422);
         }
@@ -396,22 +409,31 @@ try {
         $ws = dms_is_uuid($str('id')) ? dms_workspace($str('id')) : null;
         if (!$ws) dms_not_found();
         $requireProjectManager($ws['project_id']);
+        $asked = isset($in['quota_gb']) ? $gb($in['quota_gb']) : null;
+        $quotaLock();
         $p = $project($ws['project_id']);
-        $q = isset($in['quota_gb']) ? $gb($in['quota_gb']) : (int) $ws['quota_bytes'];
+        // read again under a row lock: another change, or an upload taking space, may have just happened
+        $conn->begin_transaction();
+        $st = $conn->prepare('SELECT quota_bytes, used_bytes, reserved_bytes, status FROM dms_workspaces WHERE id = ? FOR UPDATE');
+        $st->bind_param('s', $ws['id']);
+        $st->execute();
+        $ws = ($st->get_result()->fetch_assoc() ?? []) + $ws;
+        $q = $asked ?? (int) $ws['quota_bytes'];
         if ($q < (int) $ws['used_bytes'] + (int) $ws['reserved_bytes']) dms_json(['error' => 'The quota cannot be below what is already used (' . dms_bytes((int) $ws['used_bytes']) . ').'], 422);
         if (dms_project_allocated($p['id'], $ws['id']) + $q > (int) $p['quota_bytes']) dms_json(['error' => 'Not enough space left in this project.'], 422);
         $status = in_array($str('status'), ['active', 'archived'], true) ? $str('status') : $ws['status'];
         $st = $conn->prepare('UPDATE dms_workspaces SET quota_bytes = ?, status = ? WHERE id = ?');
         $st->bind_param('iss', $q, $status, $ws['id']);
         $st->execute();
+        $conn->commit();
         dms_audit('quota_change', 'workspace', $ws['id'], $ws['id'], 'success', "quota {$ws['quota_bytes']}→$q status=$status");
         dms_json(['ok' => true]);
     }
 
     case 'assign_role': {
         $role = $str('role');
-        $userId = (int) ($in['user_id'] ?? 0);
-        $st = $conn->prepare('SELECT id, name FROM users WHERE id = ?');
+        $userId = dms_int($in['user_id'] ?? 0);
+        $st = $conn->prepare('SELECT id, name FROM users WHERE id = ? AND status = \'active\'');
         $st->bind_param('i', $userId);
         $st->execute();
         $target = $st->get_result()->fetch_assoc();
@@ -487,7 +509,7 @@ try {
     }
 
     case 'revoke_role': {
-        $id = (int) ($in['id'] ?? 0);
+        $id = dms_int($in['id'] ?? 0);
         $st = $conn->prepare('SELECT * FROM dms_role_assignments WHERE id = ?');
         $st->bind_param('i', $id);
         $st->execute();
@@ -495,25 +517,36 @@ try {
         if (!$a) dms_not_found();
         if (in_array($a['role'], ['project_admin', 'auditor'], true)) $requireSuper();
         else $requireProjectManager((string) $a['project_id']);
-        $st = $conn->prepare('DELETE FROM dms_role_assignments WHERE id = ?');
-        $st->bind_param('i', $id);
-        $st->execute();
-        if ($a['workspace_id']) {
-            $st = $conn->prepare('UPDATE dms_documents SET locked_by = NULL, locked_at = NULL WHERE workspace_id = ? AND locked_by = ?');
-            $st->bind_param('si', $a['workspace_id'], $a['user_id']);
+        $ended = [];
+        $conn->begin_transaction();
+        try {
+            $st = $conn->prepare('DELETE FROM dms_role_assignments WHERE id = ?');
+            $st->bind_param('i', $id);
             $st->execute();
-            $st = $conn->prepare('SELECT 1 FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ? LIMIT 1');
-            $st->bind_param('is', $a['user_id'], $a['workspace_id']);
-            $st->execute();
-            if (!$st->get_result()->fetch_row()) {
-                $st = $conn->prepare("DELETE FROM dms_acl WHERE workspace_id = ? AND principal_type = 'user' AND principal = ?");
-                $pid = (string) $a['user_id'];
-                $st->bind_param('ss', $a['workspace_id'], $pid);
+            if ($a['workspace_id']) {
+                $st = $conn->prepare('UPDATE dms_documents SET locked_by = NULL, locked_at = NULL WHERE workspace_id = ? AND locked_by = ?');
+                $st->bind_param('si', $a['workspace_id'], $a['user_id']);
                 $st->execute();
+                $st = $conn->prepare('SELECT 1 FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ? LIMIT 1');
+                $st->bind_param('is', $a['user_id'], $a['workspace_id']);
+                $st->execute();
+                if (!$st->get_result()->fetch_row()) {
+                    $st = $conn->prepare("DELETE FROM dms_acl WHERE workspace_id = ? AND principal_type = 'user' AND principal = ?");
+                    $pid = (string) $a['user_id'];
+                    $st->bind_param('ss', $a['workspace_id'], $pid);
+                    $st->execute();
+                    // files shared with them on their own (before they joined) close too: removed means removed
+                    $ended = dms_shares_end_for((int) $a['user_id'], $a['workspace_id'], $u['id']);
+                }
             }
+            $conn->commit();
+        } catch (Throwable $e) {
+            try { $conn->rollback(); } catch (Throwable $x) {}
+            throw $e;
         }
         dms_notify((int) $a['user_id'], 'access', 'A DMS role of yours was removed: ' . str_replace('_', ' ', $a['role']) . '.');
         dms_audit('role_revoke', 'user', (string) $a['user_id'], $a['workspace_id'], 'success', $a['role'] . ' ' . $a['scope_key']);
+        dms_shares_ended_audit($ended, (int) $a['user_id'], 'removed from the department');
         dms_json(['ok' => true]);
     }
 
@@ -560,6 +593,7 @@ try {
     case 'bg_decide': {
         $requireSuper();
         $id = $str('id');
+        if (!in_array($str('decision'), ['approve', 'reject'], true)) dms_json(['error' => 'Choose approve or reject.'], 422);
         $approve = $str('decision') === 'approve';
         $st = $conn->prepare("SELECT * FROM dms_break_glass WHERE id = ? AND status = 'pending'");
         $st->bind_param('s', $id);
@@ -585,6 +619,9 @@ try {
         $st = $conn->prepare("UPDATE dms_break_glass SET status = ?, approver_id = ?, decided_at = NOW(), expires_at = IF(? = 'approved', NOW() + INTERVAL ? HOUR, NULL) WHERE id = ? AND status = 'pending'");
         $st->bind_param('sisis', $status, $u['id'], $status, $hours, $id);
         $st->execute();
+        // two Super Admins deciding at the same moment: only the one whose UPDATE changed the row decided. The other
+        // stops here, before anyone is told or anything is written to the audit log.
+        if ($st->affected_rows !== 1) dms_json(['error' => 'Another Super Admin has just decided this request. Reload the list.'], 409);
         $ws = dms_workspace($b['workspace_id']);
         dms_notify((int) $b['requester_id'], 'break_glass', "Your break-glass request for {$ws['project_code']} / {$ws['department']} was $status" . ($approve ? " for $hours hours." : '.'));
         if ($approve) {
@@ -624,9 +661,13 @@ try {
         }
         $where = []; $types = ''; $args = [];
         if (!$orgWide) {
-            $ph = implode(',', array_fill(0, count($projects), '?'));
-            $where[] = "a.workspace_id IN (SELECT id FROM dms_workspaces WHERE project_id IN ($ph))";
-            $types .= str_repeat('s', count($projects)); $args = array_merge($args, $projects);
+            // the ids as a list, not a subquery: the export below must stay a walk down the log's primary key
+            $st = $conn->prepare('SELECT id FROM dms_workspaces WHERE project_id IN (' . implode(',', array_fill(0, count($projects), '?')) . ')');
+            $st->bind_param(str_repeat('s', count($projects)), ...$projects);
+            $st->execute();
+            $wsIds = array_column($st->get_result()->fetch_all(), 0);
+            $where[] = $wsIds ? 'a.workspace_id IN (' . implode(',', array_fill(0, count($wsIds), '?')) . ')' : '1 = 0';
+            $types .= str_repeat('s', count($wsIds)); $args = array_merge($args, $wsIds);
         }
         if (($v = $str('user')) !== '') { $where[] = '(u.employee_id = ? OR u.email = ? OR u.name LIKE ?)'; $types .= 'sss'; array_push($args, $v, $v, '%' . addcslashes($v, '%_\\') . '%'); }
         if (($v = $str('act')) !== '') { $where[] = 'a.action = ?'; $types .= 's'; $args[] = $v; }
@@ -644,43 +685,71 @@ try {
         if ($d = $istDay($str('from'))) { $where[] = 'a.ts >= ?'; $types .= 's'; $args[] = $d->setTimezone($utc)->format('Y-m-d H:i:s'); }
         if ($d = $istDay($str('to')))   { $where[] = 'a.ts < ?';  $types .= 's'; $args[] = $d->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s'); }
         $w = $where ? 'WHERE ' . implode(' AND ', $where) : '';
-        $limit = $action === 'audit_export' ? 50000 : 100;
-        $page = max(1, (int) ($in['page'] ?? 1));
-        $off = $action === 'audit_export' ? 0 : ($page - 1) * $limit;
-        $sql = "SELECT a.id, a.ts, a.user_id, u.name, u.employee_id, a.user_role, a.action, a.object_type, a.object_id, a.workspace_id,
-                       CONCAT(p.code, ' / ', ws.department) AS workspace, a.ip, a.user_agent, a.result, a.detail, a.hash
-                FROM dms_audit_log a LEFT JOIN users u ON u.id = a.user_id
-                LEFT JOIN dms_workspaces ws ON ws.id = a.workspace_id LEFT JOIN dms_projects p ON p.id = ws.project_id
-                $w ORDER BY a.id DESC LIMIT $limit OFFSET $off";
-        $st = $conn->prepare($sql);
+        $limit = 100;
+        $page = dms_page_no($in['page'] ?? 1);
+        $off = ($page - 1) * $limit;
+        $cols = "a.id, a.ts, a.user_id, u.name, u.employee_id, a.user_role, a.action, a.object_type, a.object_id, a.workspace_id,
+                       CONCAT(p.code, ' / ', ws.department) AS workspace, a.ip, a.user_agent, a.result, a.detail, a.hash";
+        $join = "LEFT JOIN users u ON u.id = a.user_id
+                LEFT JOIN dms_workspaces ws ON ws.id = a.workspace_id LEFT JOIN dms_projects p ON p.id = ws.project_id";
+
+        if ($action === 'audit_export') {
+            /* The whole answer to the filter, however long: the log is walked down its primary key, 5,000 ids at a time,
+               so neither the memory nor the time per step grows with the log, whatever the filter (sorting all matches
+               again for each step would). The highest id is fixed first, so rows written meanwhile (this export's own
+               among them) are not in the file and the number in the audit log is the number of rows sent. */
+            $maxId = (int) $conn->query('SELECT COALESCE(MAX(id), 0) FROM dms_audit_log')->fetch_row()[0];
+            $xw = ($w === '' ? 'WHERE' : "$w AND") . ' a.id <= ?';
+            $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log a LEFT JOIN users u ON u.id = a.user_id $xw");
+            $st->bind_param($types . 'i', ...array_merge($args, [$maxId]));
+            $st->execute();
+            $total = (int) $st->get_result()->fetch_row()[0];
+            dms_audit('audit_export', null, null, null, 'success', "$total rows");
+            session_write_close();   // the person can go on working while a long file is sent
+            set_time_limit(0);
+            while (ob_get_level()) ob_end_clean();
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="dms-audit-' . date('Ymd-His') . '.csv"');
+            $out = fopen('php://output', 'w');
+            $names = ['id', 'ts_utc', 'user_id', 'name', 'employee_id', 'user_role', 'action', 'object_type', 'object_id', 'workspace_id',
+                      'workspace', 'ip', 'user_agent', 'result', 'detail', 'hash'];
+            fputcsv($out, $names, ',', '"', '\\');
+            $sent = 0;
+            $step = max(10, (int) (getenv('DMS_AUDIT_EXPORT_STEP') ?: 5000));   // lower only in the tests
+            try {
+                $st = $conn->prepare("SELECT STRAIGHT_JOIN $cols FROM dms_audit_log a FORCE INDEX (PRIMARY) $join $xw AND a.id > ? ORDER BY a.id DESC");
+                for ($hi = $maxId; $hi > 0 && $sent < $total; $hi -= $step) {
+                    $st->bind_param($types . 'ii', ...array_merge($args, [$hi, $hi - $step]));
+                    $st->execute();
+                    foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+                        // the header says the time is UTC; the microseconds are kept
+                        $r['ts'] = is_string($r['ts']) ? (new DateTimeImmutable($r['ts'], $utc))->format('Y-m-d H:i:s.u') : null;
+                        // neutralise spreadsheet formulas in exported cells (CSV injection)
+                        fputcsv($out, array_map(static fn($c) => is_string($c) && preg_match('/^[=+\-@\t\r]/', $c) ? "'" . $c : $c, array_values($r)), ',', '"', '\\');
+                        $sent++;
+                    }
+                    flush();
+                }
+                if ($sent !== $total) throw new RuntimeException("sent $sent of $total rows");
+            } catch (Throwable $e) {
+                // the headers are gone, so the file itself has to say that it is not whole
+                error_log('[dms] audit_export: ' . $e->getMessage());
+                fputcsv($out, ["EXPORT INCOMPLETE: $sent of $total rows. Export again."], ',', '"', '\\');
+            }
+            fclose($out);
+            exit;
+        }
+
+        $st = $conn->prepare("SELECT $cols FROM dms_audit_log a $join $w ORDER BY a.id DESC LIMIT $limit OFFSET $off");
         if ($types !== '') $st->bind_param($types, ...$args);
         $st->execute();
         $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
         foreach ($rows as &$r) {
             $t = is_string($r['ts']) ? new DateTimeImmutable($r['ts'], $utc) : null;
-            if ($action === 'audit_export') {
-                // the CSV says in its header that the time is UTC, and keeps the microseconds
-                $r = ['id' => $r['id'], 'ts_utc' => $t ? $t->format('Y-m-d H:i:s.u') : null] + array_diff_key($r, ['id' => 1, 'ts' => 1]);
-            } else {
-                $r['ts'] = $t ? $t->format('Y-m-d\TH:i:s.v\Z') : null;
-            }
+            $r['ts'] = $t ? $t->format('Y-m-d\TH:i:s.v\Z') : null;
         }
         unset($r);
-        dms_audit($action === 'audit_export' ? 'audit_export' : 'audit_read', null, null, null, 'success', count($rows) . ' rows');
-        if ($action === 'audit_export') {
-            while (ob_get_level()) ob_end_clean();
-            header('Content-Type: text/csv; charset=utf-8');
-            header('Content-Disposition: attachment; filename="dms-audit-' . date('Ymd-His') . '.csv"');
-            $out = fopen('php://output', 'w');
-            fputcsv($out, array_keys($rows[0] ?? ['id' => 0, 'ts_utc' => null]), ',', '"', '\\');
-            foreach ($rows as $r) {
-                // neutralise spreadsheet formulas in exported cells (CSV injection)
-                $r = array_map(static fn($c) => is_string($c) && preg_match('/^[=+\-@\t\r]/', $c) ? "'" . $c : $c, $r);
-                fputcsv($out, $r, ',', '"', '\\');
-            }
-            fclose($out);
-            exit;
-        }
+        dms_audit('audit_read', null, null, null, 'success', count($rows) . ' rows');
         $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log a LEFT JOIN users u ON u.id = a.user_id $w");
         if ($types !== '') $st->bind_param($types, ...$args);
         $st->execute();

@@ -39,6 +39,7 @@ $_SESSION = [];
 if (!empty($req['user_id'])) {
     $_SESSION['user_id'] = (int) $req['user_id'];
     $_SESSION['dms_last_seen'] = (int) ($req['last_seen'] ?? time());
+    if (!empty($req['portal_seen'])) $_SESSION['portal_last_seen'] = (int) $req['portal_seen'];   // the clock of the other portal pages
     if (!empty($req['csrf_session'])) $_SESSION['dms_csrf'] = (string) $req['csrf_session'];
 }
 session_write_close();

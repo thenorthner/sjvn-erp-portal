@@ -586,6 +586,12 @@ window.I18N_HI = {
     'You have no notifications.': 'आपके लिए कोई सूचना नहीं।',
     'You were signed out after a period without activity. Nothing more was changed.': 'कुछ समय तक कोई गतिविधि न होने पर आपको साइन आउट कर दिया गया। और कुछ नहीं बदला।',
     'Your request: another Super Admin decides': 'आपका अनुरोध: दूसरा सुपर एडमिन निर्णय लेगा',
+    'Are you still there?': 'क्या आप अभी भी यहाँ हैं?',
+    'You will be signed out soon because nothing has happened here for a while.': 'कुछ समय से यहाँ कोई गतिविधि नहीं हुई, इसलिए जल्द ही आपको साइन आउट कर दिया जाएगा।',
+    'You are signed out: nothing happened here for a while, or you signed out in another tab. What you typed is still on this page: copy it before you sign in again.': 'आप साइन आउट हो चुके हैं: कुछ समय तक यहाँ कोई गतिविधि नहीं हुई, या आपने दूसरे टैब में साइन आउट किया। आपका लिखा हुआ अभी इसी पेज पर है: फिर से साइन इन करने से पहले उसे कॉपी कर लें।',
+    'Stay on this page': 'इसी पेज पर रहें',
+    'Stay signed in': 'साइन इन रहें',
+    'This date does not exist. Correct it or leave it empty.': 'यह तारीख मौजूद नहीं है। इसे ठीक करें या खाली छोड़ें।',
     'Your session ended': 'आपका सत्र समाप्त हुआ',
     'Your session ended.': 'आपका सत्र समाप्त हुआ।',
     'Your session ended. Sign in again to continue.': 'आपका सत्र समाप्त हुआ। जारी रखने के लिए फिर से साइन इन करें।',
@@ -815,6 +821,7 @@ window.I18N_HI = {
   patterns: [
     /* findability (search fields, checklist, camera scan) */
     [/^(\d+) pages?\. (\d+) photos? (?:was|were) left out: only JPEG, PNG or WebP photos, up to (\d+) pages in one scan\.$/, '$1 पृष्ठ। $2 फ़ोटो छोड़ी गई: केवल JPEG, PNG या WebP फ़ोटो, एक स्कैन में अधिकतम $3 पृष्ठ।'],
+    [/^You were signed out after (\d+) minutes without activity, to keep the documents safe\. Anything you had not saved was not changed\. Sign in again to continue\.$/, '$1 मिनट तक कोई गतिविधि न होने पर, दस्तावेज़ों की सुरक्षा के लिए आपको साइन आउट कर दिया गया। जो सहेजा नहीं था, वह बदला नहीं गया। जारी रखने के लिए फिर से साइन इन करें।'],
     [/^(\d+) being read now$/, '$1 अभी पढ़ी जा रही हैं'],
     [/^Open at page (\d+)$/, 'पृष्ठ $1 पर खोलें'],
     [/^Found on page (\d+):$/, 'पृष्ठ $1 पर मिला:'],
