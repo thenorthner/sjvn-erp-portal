@@ -150,7 +150,7 @@ The full threat model and design decisions are in [docs/dms-design.md](docs/dms-
 ## Tests
 
 ```bash
-php dms/tests/run.php            # 50 tests, 1,108 checks
+php dms/tests/run.php            # 50 tests, 1,114 checks
 php dms/tests/run.php 21 45      # only some of them
 ```
 
@@ -158,7 +158,7 @@ The DMS suite builds an isolated fixture, calls the real JSON APIs, prints PASS 
 
 | Suite | Covers | Result |
 |---|---|---|
-| `dms/tests/run.php` | DMS security and features, browser run | 50 / 50, 1,108 checks |
+| `dms/tests/run.php` | DMS security and features, browser run | 50 / 50, 1,114 checks |
 | `dms/tests/regress_api.php` | API edge cases and messages | 106 passed |
 | `dms/tests/regress_bulk.php` | Chunked upload, bulk import, CSV setup, full-text search | 190 passed |
 | `dms/tests/regress_repo.php` | Repository layer, key setup | all passed |

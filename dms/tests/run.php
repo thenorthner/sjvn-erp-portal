@@ -2859,6 +2859,16 @@ test(49, 'Search: Hindi words with vowel signs are found inside files and match 
     $r = $find('समझौता');
     check(isset($r[$a], $r[$u1]) && array_search($a, array_keys($r), true) < array_search($u1, array_keys($r), true), 'a Hindi word inside "2026_समझौता_सूची" is found too, after the whole word', array_column($r, 'name'));
 
+    // names with underscores, which the index takes as one word
+    $z = 'zeb' . strtr(strtolower($RUN), '0123456789', 'ghijklmnop');   // letters only: numbers are also found inside others
+    $id = [];
+    foreach (["$z tender notice.pdf", "2026_{$z}_notice.pdf", "NIT-12_$z-notice_v2.pdf", "pre$z notice_list.pdf"] as $k => $name) $id[$k] = upload('fin_con', $f, $name, pdf("z$k"))['json']['document_id'] ?? '';
+    foreach ([$z => [0, 1, 2], "$z notice" => [0, 1, 2], "notice {$z}" => [0, 1, 2], "{$z}_notice" => [0, 1, 2], "$z tender" => [0], "2026 $z" => [1]] as $q => $want) {
+        $got = array_keys($find((string) $q));
+        $exp = array_map(static fn($k) => $id[$k], $want);
+        check(!array_diff($exp, $got) && !array_diff(array_intersect($id, $got), $exp) && $got[0] === $exp[0], "\"$q\": names with underscores too, whole words first, not inside another word", [$got, $id]);
+    }
+
     // every file the index finds is closed to the person: one that has the word inside a longer one is still found
     $w = 'zq' . strtolower($RUN) . 'word';
     $shut = post('fin_da', 'mkdir', ['parent_id' => $f, 'name' => "Shut-$RUN"])['json']['id'] ?? '';

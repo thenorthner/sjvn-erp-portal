@@ -31,13 +31,11 @@ await new Promise((res, rej) => { sock.onopen = res; sock.onerror = rej; });
 let seq = 0;
 const waiting = new Map();
 const errors = [];
-const listeners = [];
 sock.onmessage = ev => {
   const m = JSON.parse(ev.data);
   if (m.id && waiting.has(m.id)) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result); return; }
   if (m.method === 'Runtime.exceptionThrown') errors.push((m.params.exceptionDetails.exception || {}).description || m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
-  listeners.forEach(l => l(m));
 };
 const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; waiting.set(id, { res, rej }); sock.send(JSON.stringify({ id, method, params })); });
 await send('Page.enable');
@@ -59,13 +57,15 @@ const waitFor = async (expr, ms = 8000) => {
   throw new Error('timed out waiting for: ' + expr + (last ? ' (last: ' + JSON.stringify(last).slice(0, 200) + ')' : ''));
 };
 const go = async url => {
-  const loaded = new Promise(res => { const l = m => { if (m.method === 'Page.loadEventFired') { listeners.splice(listeners.indexOf(l), 1); res(); } }; listeners.push(l); });
   await send('Page.navigate', { url: 'about:blank' });   // always a fresh load, even when only the #hash differs
-  await sleep(50);
+  await waitFor(`location.href === 'about:blank'`);
   await send('Page.navigate', { url: input.base + url });
-  await Promise.race([loaded, sleep(10000)]);
+  await waitFor(`location.href !== 'about:blank' && document.readyState === 'complete'`, 20000);   // the page's own scripts have run
 };
 const signIn = async (who, lang = 'en') => {
+  // leave the page first: a request it sends while there is no cookie gets a new, empty session, whose cookie would replace ours
+  await send('Page.navigate', { url: 'about:blank' });
+  await waitFor(`location.href === 'about:blank'`);
   await send('Network.clearBrowserCookies');
   const domain = new URL(input.base).hostname;
   await send('Network.setCookie', { name: 'PHPSESSID', value: input.sids[who], domain, path: '/', httpOnly: true });

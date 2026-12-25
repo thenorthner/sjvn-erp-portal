@@ -171,7 +171,8 @@ Every upload is scanned before it is stored, so the scanner limits how many uplo
    | a document number or a rare word | 50 to 150 ms |
    | type and year, type and a field | 5 to 45 ms |
    | a common word and a year, where most matches are in other years | about 550 ms |
-   | someone in every department: a document number, or a word found nowhere (60,000 documents, 25.12.2026) | 450 to 550 ms |
+   | someone in every department: a document number, or a word found nowhere (60,000 documents, 25.12.2026) | 170 to 460 ms |
+   | someone in every department: three common words (the same 60,000) | about 340 ms |
 
    Opening a folder of 250 files took 12 ms, the folder checklists 190 ms, "Maybe related" 75 ms. The slowest case
    reads up to 3,000 matches in batches of 200, each a new full-text search; on a server with a buffer pool large

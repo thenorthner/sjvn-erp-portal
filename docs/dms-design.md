@@ -896,7 +896,7 @@ php dms/tests/run.php 5 9        # only tests 5 and 9 (the fixture is always bui
 DMS_TEST_KEEP=1 php dms/tests/run.php   # keep the fixture for inspection
 ```
 
-Current result (25.12.2026): **50 / 50 tests pass, 1,108 checks, 0 failed** (without LibreOffice; with Chrome and Node 20 installed; without LibreOffice test 26 checks only the switched-off behaviour, without Chrome test 45 checks only the HTTP headers). The runner connects as `root` without a password to database `sjvn` (developer machine only; test 43 checks the least-privilege account the server uses, R5).
+Current result (25.12.2026): **50 / 50 tests pass, 1,114 checks, 0 failed** (without LibreOffice; with Chrome and Node 20 installed; without LibreOffice test 26 checks only the switched-off behaviour, without Chrome test 45 checks only the HTTP headers). The runner connects as `root` without a password to database `sjvn` (developer machine only; test 43 checks the least-privilege account the server uses, R5).
 
 The fixture follows the round-2 rules: `sa1` is aged to 30 days with `created_by` / `role_changed_by` set to `NULL` (an independent Super Admin); `sa1` appoints the Project Admins `pa` (P1) and `pa2` (P2); the Project Admins appoint the Dept Admins; members are added by a Dept Admin or Project Admin, never by the Super Admin. `sa2` stays new so test 5 still checks the 7-day rule.
 

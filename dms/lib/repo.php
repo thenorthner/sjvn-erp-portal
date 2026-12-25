@@ -272,12 +272,33 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
                           ORDER BY score DESC, d.updated_at DESC, d.id LIMIT ? OFFSET ?",
                          array_merge([$ft], $wsIds, [$ft], $fArgs), 300);
     }
+    /* The next parts look at every document of the person's departments. For someone in a third of all departments or
+       more, reading the table once is about three times quicker than fetching each row through the department index,
+       which the database would choose: COALESCE keeps it from doing so. */
+    $all = (int) $conn->query('SELECT COUNT(*) FROM dms_workspaces')->fetch_row()[0];
+    $inAll = (count($wsIds) * 3 >= $all ? "COALESCE(d.workspace_id, '')" : 'd.workspace_id') . " IN ($in)";
+    // 1b. names with underscores: the index takes "2026_tender_notice" as one word, so "tender" does not find it there.
+    //     Every word must start after something that is not a letter or digit, so "ring" does not bring "engineering".
+    $words = dms_ft_words($q);
+    if ($words && count($out) < $want && ($matched || count($words) > 1)) {   // else part 2 finds the one word anywhere
+        $text = "CONCAT_WS(' ', d.name, d.title, d.doc_number, d.tags, d.doc_type" . (dms_fields_text_available() ? ', d.fields_text' : '') . ')';
+        // the index misses a file only when one of the words comes right after an underscore: this quick test leaves few rows
+        $wSql = ' AND (' . implode(' OR ', array_fill(0, count($words), "$text LIKE ?")) . ')';
+        $wArgs = array_map(static fn($w) => "%\\_$w%", $words);
+        if (count($words) > 1) foreach ($words as $w) { $wSql .= " AND $text REGEXP ?"; $wArgs[] = '(^|[^\\p{L}\\p{M}\\p{N}])' . $w; }
+        $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
+               FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
+               WHERE $inAll AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+                 $wSql $fSql
+               ORDER BY d.updated_at DESC, d.id LIMIT ? OFFSET ?",
+              array_merge($wsIds, $wArgs, $fArgs), 1000);
+    }
     // 2. nothing there (short words, part of a word, a document number with symbols): the substring search
-    $substring = static function (int $max) use ($scan, $q, $in, $fSql, $wsIds, $fArgs): void {
+    $substring = static function (int $max) use ($scan, $q, $inAll, $fSql, $wsIds, $fArgs): void {
         $like = '%' . addcslashes(mb_strtolower($q), '%_\\') . '%';
         $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
                FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
-               WHERE d.workspace_id IN ($in) AND d.deleted_at IS NULL AND f.deleted_at IS NULL
+               WHERE $inAll AND d.deleted_at IS NULL AND f.deleted_at IS NULL
                  AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
                       OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?"
                       . (dms_fields_text_available() ? " OR LOWER(d.fields_text) LIKE ?" : '') . ") $fSql
@@ -308,7 +329,7 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     }
     // 4. the index found something, so part 2 was skipped: a number inside a longer one ("77881" in AB77881Z) is still
     //    missing, and so is everything when the files it found are closed to this person. Last, so that it never takes
-    //    the place of a whole word. Hindi words too: the index takes "2026_निविदा_सूचना" as one word. Not for plain
+    //    the place of a whole word. Hindi words too, for compounds ("निविदा" in "ईनिविदा"). Not for plain
     //    words, where it would only add noise ("ring" in "engineering").
     if ($matched && count($out) < $want && (!$out || preg_match('/[\p{N}\p{M}]/u', $q))) $substring($out ? 300 : DMS_SEARCH_SCAN);
     return $out;
@@ -319,15 +340,22 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     \p{M} keeps Hindi words whole: vowel signs and the halant are marks, not letters, and the index does not split there. */
 function dms_ft_query(string $q): ?string
 {
+    $words = dms_ft_words($q);
+    return $words ? implode(' ', array_map(static fn($w) => "+$w*", $words)) : null;
+}
+
+/** The words of $q the index can use: lower case, letters, marks and digits only, three characters or more, no stopword. */
+function dms_ft_words(string $q): array
+{
     static $stop = ['a', 'about', 'an', 'are', 'as', 'at', 'be', 'by', 'com', 'de', 'en', 'for', 'from', 'how', 'i', 'in', 'is', 'it',
                     'la', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'what', 'when', 'where', 'who', 'will', 'with', 'und', 'www'];
     $words = preg_split('/[^\p{L}\p{M}\p{N}]+/u', mb_strtolower($q), -1, PREG_SPLIT_NO_EMPTY);
     $use = [];
     foreach (array_slice($words, 0, 12) as $w) {
         if (mb_strlen($w) < 3 || in_array($w, $stop, true)) continue;
-        $use[] = '+' . $w . '*';
+        $use[] = $w;
     }
-    return $use ? implode(' ', array_unique($use)) : null;
+    return array_values(array_unique($use));
 }
 
 /** True when the document text table from dms_text.sql exists. */
