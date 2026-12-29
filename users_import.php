@@ -87,6 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $raw = (string) file_get_contents($f['tmp_name']);
             $raw = preg_replace('/^\xEF\xBB\xBF/', '', $raw);   /* Excel's UTF-8 mark */
+            if (!str_contains($raw, "\n")) $raw = str_replace("\r", "\n", $raw);   /* "CSV (Macintosh)": lines end in CR alone */
             if (!mb_check_encoding($raw, 'UTF-8')) {
                 $errors[] = 'The file is not UTF-8 text. In Excel, save it as "CSV UTF-8".';
             } elseif (str_contains($raw, "\0")) {

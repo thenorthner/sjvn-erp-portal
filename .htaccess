@@ -10,10 +10,27 @@ ServerSignature Off
 Options -Indexes
 
 # internal folders and files are never served: code included by pages, settings, tests, docs, SQL, the dev-only login
-RedirectMatch 404 ^/(partials|lang|dms|docs|config|sql|cli|shots|\.taste-skill|\.git|\.claude)(/|$)
-RedirectMatch 404 \.(sql|md|lock|log|ini|sh|bak|dist|env)$
-RedirectMatch 404 ^/(db|hash|totp|header|footer|demo_login)\.php$
+RedirectMatch 404 (?i)^/(partials|lang|dms|docs|config|sql|cli|shots|\.taste-skill|\.git|\.claude)(/|$)
+RedirectMatch 404 (?i)\.(sql|md|lock|log|ini|sh|bak|dist|env)$
+RedirectMatch 404 (?i)^/(db|hash|totp|header|footer|demo_login)\.php$
+# nothing after a page's name (/db.php/x would pass the rule above and still run db.php)
+RedirectMatch 404 (?i)\.php/
 RedirectMatch 404 ^/\.(htaccess|gitignore|env)
+
+# a page that does not exist: our 404 page also under PHP-FPM, which otherwise answers a bare "File not found."
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule \.php$ - [R=404,L]
+</IfModule>
+
+# DMS downloads send their exact length, so that a browser reports one that stopped half-way as failed. Since 2.4.59 Apache
+# drops a length that comes from PHP-FPM unless it is told to keep it.
+<IfModule mod_env.c>
+  <Files "dms_api.php">
+    SetEnv ap_trust_cgilike_cl 1
+  </Files>
+</IfModule>
 
 <IfModule mod_php.c>
   php_flag display_errors Off

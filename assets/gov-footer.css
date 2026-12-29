@@ -282,6 +282,8 @@ a.gp-card:hover .gp-card__name { text-decoration-thickness: 2px; }
 .gp-form__actions { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; }
 .gp-status { margin: 0; padding: var(--s-4) var(--s-5); border-left: 3px solid var(--ok); background: var(--linen); border-radius: var(--r-sm); }
 .gp-status:empty { display: none; }
+.gp-fb-sent { margin-bottom: var(--s-5); }
+.gp-main .gp-fb-sent > * { margin: 0; padding: 0; }
 .gp-status--err { border-left-color: var(--err); }
 
 /* the feedback page: the form on the left, the contact block on the right (sticky on a desktop) */

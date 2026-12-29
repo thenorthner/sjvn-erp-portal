@@ -2938,6 +2938,94 @@ test(50, 'Audit export: the file holds every row of the filter across batches, n
     check((string) q1("SELECT detail FROM dms_audit_log WHERE action = 'audit_export' ORDER BY id DESC LIMIT 1") === "$total rows", 'the audit row says how many');
 });
 
+/* ══ 51. description (test report BUG-003) ════════════════════════════════════════════════════════════════ */
+test(51, 'Description: saved with the details and still there after a reload; kept when a client does not send it; cleared when empty; found by search only by those who may see the file; not editable from another department', function () use ($RUN, $FIN_ROOT) {
+    $f = post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Desc-$RUN"])['json']['id'] ?? '';
+    $a = upload('fin_con', $f, "plain-$RUN.pdf", pdf('described'))['json']['document_id'] ?? '';
+    $stored = static fn() => api('fin_con', 'doc', ['id' => $a])['json']['document']['description'] ?? null;
+    $base = ['id' => $a, 'title' => 'T'];
+    $word = 'zircon' . preg_replace('/[^a-z0-9]/i', '', $RUN);
+    expect(post('fin_con', 'update_meta', $base + ['description' => "  Pump $word\r\nस्पिलवे निरीक्षण\x07 <b>x</b>  "]), 200, 'saved');
+    check($stored() === "Pump $word\nस्पिलवे निरीक्षण <b>x</b>", 'comes back as typed, without control characters', $stored());
+    expect(post('fin_con', 'update_meta', $base), 200, 'a client that knows no description');
+    check($stored() !== null, 'leaves it as it is');
+    $hits = static fn(string $who, string $q): array => array_column(api($who, 'search', ['q' => $q])['json']['results'] ?? [], 'id');
+    check(in_array($a, $hits('fin_con', $word), true), 'search finds a word of the description');
+    check(in_array($a, $hits('fin_con', substr($word, 2)), true), 'and part of a word');
+    check(!in_array($a, $hits('hr_mem', $word), true), 'another department does not find it');
+    check(post('hr_mem', 'update_meta', $base + ['description' => 'pwned'])['status'] === 404 && $stored() !== 'pwned', 'nor change it');
+    expect(post('fin_con', 'update_meta', $base + ['description' => str_repeat('क', 1200)]), 200, 'too long');
+    check(mb_strlen((string) $stored()) === 1000, 'is cut at 1,000 characters');
+    expect(post('fin_con', 'update_meta', $base + ['description' => ' ']), 200, 'empty');
+    check($stored() === null, 'clears it');
+});
+
+/* ══ 52. several people at the same moment ═══════════════════════════════════════════════════════════════════ */
+test(52, 'At the same moment: folders moved into each other never make a loop; a folder made inside one being moved gets the right path; many uploads and new members all go through; a burst does not get past the download limit', function () {
+    global $RUN, $FIN_ROOT, $WS_FIN, $ENV, $USERS, $EMAIL, $ROOT;
+    $together = static function (array $jobs): array {   // [[user, action, get, post, files], …], each in a session of its own
+        $h = array_map(static fn($j) => api_start($j[0], $j[1], $j[2] ?? [], $j[3] ?? null, $j[4] ?? [], ['sid' => bin2hex(random_bytes(4))]), $jobs);
+        return array_map('api_wait', $h);
+    };
+    $codes = static fn(array $rs): array => array_column($rs, 'status');
+    $top = post('fin_da', 'mkdir', ['parent_id' => $FIN_ROOT, 'name' => "Same-$RUN"])['json']['id'] ?? '';
+    $mk = static fn(string $n, string $in) => post('fin_da', 'mkdir', ['parent_id' => $in, 'name' => $n])['json']['id'] ?? '';
+    $wrong = static fn(): int => (int) q1("SELECT COUNT(*) FROM dms_folders f LEFT JOIN dms_folders p ON p.id = f.parent_id
+        WHERE f.workspace_id = ? AND f.parent_id IS NOT NULL AND (p.id IS NULL OR f.path <> CONCAT(p.path, f.id, '/') OR f.depth <> p.depth + 1)", [$WS_FIN]);
+    for ($i = 0; $i < 4; $i++) {
+        $a = $mk("a$i", $top); $b = $mk("b$i", $top);
+        $r = $together([['fin_da', 'move_folder', [], ['id' => $a, 'target_id' => $b]], ['fin_da', 'move_folder', [], ['id' => $b, 'target_id' => $a]]]);
+        $c = $codes($r); sort($c);
+        check($c === [200, 422], "round $i: one move is done, the other refused", $c);
+    }
+    $a = $mk('moving', $top); $b = $mk('target', $top);
+    $jobs = [['fin_da', 'move_folder', [], ['id' => $a, 'target_id' => $b]]];
+    for ($i = 0; $i < 5; $i++) $jobs[] = ['fin_da', 'mkdir', [], ['parent_id' => $a, 'name' => "in$i"]];
+    check(array_unique($codes($together($jobs))) === [200], 'a folder moves while five are made inside it');
+    check($wrong() === 0, 'every folder has the path of its parent', $wrong());
+
+    $jobs = [];
+    for ($i = 0; $i < 10; $i++) {
+        $c = pdf("same-$i", 2000);
+        $jobs[] = [$i % 2 ? 'fin_con' : 'fin_da', 'upload', [], ['folder_id' => $top],
+                   ['file' => ['name' => "same-$i-$RUN.pdf", 'type' => 'application/pdf', 'tmp_name' => tmpfile_with($c), 'error' => 0, 'size' => strlen($c)]]];
+    }
+    $used = (int) q1('SELECT used_bytes FROM dms_workspaces WHERE id = ?', [$WS_FIN]);
+    $r = $together($jobs);
+    check(array_unique($codes($r)) === [200], 'ten files by two people into one department: all stored', $codes($r));
+    check((int) q1('SELECT used_bytes FROM dms_workspaces WHERE id = ?', [$WS_FIN]) === $used + 20000, 'and the space is counted once each');
+
+    $new = [];
+    for ($i = 0; $i < 8; $i++) {
+        q("INSERT INTO users (name, employee_id, phone, email, password, department, role) VALUES (?,?,'0000000000',?,'x','HR','user')", ["Same $i", "SM$i-$RUN", "sm$i-$RUN@dms-test.invalid"]);
+        $USERS["same$i"] = $new[] = (int) q1('SELECT id FROM users WHERE employee_id = ?', ["SM$i-$RUN"]);
+    }
+    try {
+        for ($round = 0; $round < 2; $round++) {
+            $r = $together(array_map(static fn($i) => ['fin_da', 'member_add', [], ['workspace_id' => $WS_FIN, 'role' => $round ? 'contributor' : 'viewer', 'who' => "SM$i-$RUN"]], range(0, 7)));
+            check(array_unique($codes($r)) === [200], 'eight members at once, round ' . ($round + 1), $codes($r));
+        }
+        $in = implode(',', $new);
+        check((int) q1("SELECT COUNT(*) FROM dms_role_assignments WHERE user_id IN ($in)") === 8, 'each holds exactly one role');
+    } finally {
+        $in = implode(',', $new);
+        q("DELETE FROM dms_role_assignments WHERE user_id IN ($in)");
+        q("DELETE FROM users WHERE id IN ($in)");
+        for ($i = 0; $i < 8; $i++) unset($USERS["same$i"]);
+    }
+
+    $doc = q1('SELECT id FROM dms_documents WHERE name = ?', ["same-0-$RUN.pdf"]);
+    $had = (int) q1("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action IN ('download','preview') AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL 1 HOUR", [$USERS['fin_con']]);
+    $saved = $ENV;
+    $ENV['DMS_DOWNLOAD_LIMIT'] = (string) ($had + 3);
+    $ENV['DMS_DOWNLOAD_WINDOW_S'] = '3600';
+    $c = array_count_values($codes($together(array_fill(0, 10, ['fin_con', 'preview', ['id' => $doc]]))));
+    $ENV = $saved;
+    check(($c[200] ?? 0) === 3 && ($c[429] ?? 0) === 7, 'three left on the limit, ten asked for at once: three are given', $c);
+    foreach (['dms_api.php', 'dms_admin_api.php', 'dms_review_api.php'] as $f)
+        check(strpos((string) file_get_contents("$ROOT/$f"), "\nsession_write_close();") < strpos((string) file_get_contents("$ROOT/$f"), 'switch ($action)'), "$f lets the session go before the work: a long download does not hold up other pages");
+});
+
 /* ── summary + cleanup ───────────────────────────────────────────────────── */
 $failed = array_filter($RESULTS, static fn($r) => $r['fail']);
 $checks = array_sum(array_map(static fn($r) => $r['ok'] + count($r['fail']), $RESULTS));

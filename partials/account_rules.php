@@ -13,6 +13,18 @@ function portal_phone_ok(string $phone): bool
     return preg_match('/^\+?[0-9][0-9 \-]{8,18}$/', $phone) === 1 && $n >= 10 && $n <= 15;
 }
 
+/** What is wrong with a person's name or employee ID (typed by an admin), or null. The ID rule is the one of the CSV import. */
+function portal_name_problem(string $name): ?string
+{
+    if (mb_strlen($name) >= 2 && mb_strlen($name) <= 100
+        && preg_match("/^\\p{L}[\\p{L}\\p{M}\\p{N}\\x{200C}\\x{200D} .,'\\x{2019}()&\\/-]*$/Du", $name)) return null;
+    return 'enter a name of 2 to 100 characters that starts with a letter, without symbols such as < or >.';
+}
+function portal_employee_id_problem(string $id): ?string
+{
+    return preg_match('/^[A-Za-z0-9\/-]{2,50}$/D', $id) ? null : 'the employee ID is 2 to 50 letters, digits, - or /.';
+}
+
 /**
  * One account change at a time: users.employee_id has no unique index (old data may hold repeats), so "is this ID
  * free?" and the write that follows must not overlap with another admin's. The lock ends with the request.

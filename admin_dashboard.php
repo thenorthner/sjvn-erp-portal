@@ -84,6 +84,7 @@ include 'partials/format.php';
     <a class="app-nav" href="dms.php"><?= icon('folder-open') ?>Documents</a>
     <a class="app-nav" href="notices_admin.php"><?= icon('megaphone') ?>Notices</a>
     <a class="app-nav" href="manuals_feedback.php"><?= icon('thumbs-up') ?>Manual feedback</a>
+    <a class="app-nav" href="feedback_admin.php"><?= icon('mail') ?>Feedback messages</a>
     <a class="app-nav" href="profile.php"><?= icon('circle-user') ?>My profile</a>
     <a class="app-nav" href="directory.php"><?= icon('users') ?>Employee directory</a>
     <a class="app-nav" href="security.php"><?= icon('shield-check') ?>Account security</a>

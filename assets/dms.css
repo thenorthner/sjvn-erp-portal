@@ -418,7 +418,9 @@
 .page-dms .dms-meta dt { font-weight: 400; color: var(--d-ink-3); }
 .page-dms .dms-meta dd { margin: 0; overflow-wrap: anywhere; color: var(--d-ink); }
 .page-dms .dms-meta-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
-.page-dms .dms-meta-form .btn-row, .page-dms .dms-meta-form .form__status { grid-column: 1 / -1; }
+.page-dms .dms-meta-form .btn-row, .page-dms .dms-meta-form .form__status, .page-dms .dms-meta-form__wide { grid-column: 1 / -1; }
+.page-dms .dms-meta-form textarea { width: 100%; min-height: 72px; resize: vertical; }
+.page-dms .dms-meta .dms-meta__text { white-space: pre-line; }
 .page-dms .form__status { margin: 0; font: 500 13px/18px var(--d-sans); }
 .page-dms .form__status:empty { display: none; }
 .page-dms .dms-file-wrap { display: inline-flex; align-items: center; gap: 8px; }

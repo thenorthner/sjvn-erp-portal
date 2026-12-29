@@ -7,7 +7,7 @@
 require __DIR__ . '/dms/bootstrap.php';
 
 $u = dms_require_user(true);
-$action = (string) ($_GET['action'] ?? '');
+$action = is_string($_GET['action'] ?? null) ? $_GET['action'] : '';
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const DMS_GET_ACTIONS  = ['signatures', 'quarantine', 'intake', 'report', 'compare', 'shares', 'shared_with_me', 'links', 'comments', 'comment_people', 'workspaces', 'list', 'doc', 'search', 'download', 'preview', 'recycle', 'quota', 'notifications',
@@ -26,6 +26,10 @@ if (in_array($action, DMS_POST_ACTIONS, true)) {
 } else {
     dms_json(['error' => 'Unknown action.'], 400);
 }
+
+/* Nothing below writes to the session. PHP keeps it locked until the request ends, so without this a long download or a
+   ZIP held up every other page of the same person until it was finished. ($_SESSION can still be read.) */
+session_write_close();
 
 $in = $isPost ? dms_input() : $_GET;
 $str = static fn(string $k): string => is_string($in[$k] ?? null) ? (string) $in[$k] : '';
@@ -110,7 +114,8 @@ try {
         if ($d['locked_by']) { $l = $conn->query('SELECT name FROM users WHERE id = ' . (int) $d['locked_by'])->fetch_assoc(); $locker = $l['name'] ?? null; }
         dms_audit('view', 'document', $d['id'], $d['workspace_id']);
         dms_json(['document' => [
-            'id' => $d['id'], 'name' => $d['name'], 'title' => $d['title'], 'doc_number' => $d['doc_number'], 'doc_type' => $d['doc_type'],
+            'id' => $d['id'], 'name' => $d['name'], 'title' => $d['title'], 'description' => $d['description'] ?? null, 'can_describe' => dms_description_available(),
+            'doc_number' => $d['doc_number'], 'doc_type' => $d['doc_type'],
             'doc_date' => $d['doc_date'], 'tags' => $d['tags'], 'classification' => $d['classification'], 'status' => $d['status'],
             'size' => dms_bytes((int) $d['size_bytes']), 'created_at' => $d['created_at'], 'updated_at' => $d['updated_at'],
             'owner' => $owner, 'locked_by' => $locker, 'locked_by_me' => (int) $d['locked_by'] === $u['id'],
@@ -317,6 +322,8 @@ try {
         }
         if ($vs['from']['id'] === $vs['to']['id']) dms_json(['error' => 'Choose two different versions.'], 422);
         if ((int) $vs['from']['version_no'] > (int) $vs['to']['version_no']) [$vs['from'], $vs['to']] = [$vs['to'], $vs['from']];
+        // one comparison at a time per person (until the request ends), so a burst cannot get past the limit below
+        if ((int) $conn->query("SELECT GET_LOCK('dms_cmp_u" . (int) $u['id'] . "', 15)")->fetch_row()[0] !== 1) dms_json(['error' => 'Another comparison of yours is still running. Try again in a minute.'], 429);
         // the same rate limit as previews and downloads: a comparison reads two versions
         $w = (int) $DMS_CFG['dl_window_s'];
         $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action IN ('download','preview','compare') AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL ? SECOND");
@@ -479,6 +486,10 @@ try {
             }
             dms_json(['error' => '"' . $f['doc']['name'] . '" failed its integrity check, so the ZIP was not sent. IT has been told.'], 500);
         }
+        if (dms_open_limit_hit($u, ['download', 'preview'], count($files), (int) $DMS_CFG['dl_limit'])) {
+            dms_audit('download_zip', null, null, $docs[0]['workspace_id'], 'denied', 'rate limit: ' . count($files) . ' files');
+            dms_json(['error' => 'Too many files opened in a short time. Wait a few minutes and try again.'], 429);
+        }
         foreach ($files as $f) {
             $d = $f['doc'];
             dms_audit('download', 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $f['version']['version_no'] . ' in a ZIP of ' . count($files));
@@ -489,6 +500,7 @@ try {
                 foreach ($st->get_result()->fetch_all() as $r) dms_notify((int) $r[0], 'break_glass', "{$u['name']} (IT) downloaded \"{$d['name']}\" under break-glass access.");
             }
         }
+        dms_open_unlock($u);
         $zipName = 'SJVN-documents-' . (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d-Hi') . '.zip';
         while (ob_get_level()) ob_end_clean();
         header_remove('X-Frame-Options');
@@ -561,7 +573,12 @@ try {
         $stamp = $u['name'] . ' · ' . ($u['employee_id'] ?? '') . ' · ' . (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('j M Y g:i a') . ' IST · ' . $ip;
         $png = dms_view_page_png($v, $ext, $page, $stamp);
         if ($png === null) dms_not_found();
+        if (dms_open_limit_hit($u, ['view_page'], 1, (int) $DMS_CFG['view_page_limit'])) {
+            dms_audit('view_page', 'document', $d['id'], $d['workspace_id'], 'denied', 'rate limit');
+            dms_json(['error' => 'Too many pages viewed in a short time. Wait a few minutes and try again.'], 429);
+        }
         dms_audit('view_page', 'document', $d['id'], $d['workspace_id'], 'success', 'page ' . $page);
+        dms_open_unlock($u);
         while (ob_get_level()) ob_end_clean();
         header_remove('X-Frame-Options');
         header('Content-Type: image/png');
@@ -641,7 +658,12 @@ try {
             $copy = ' (PDF copy)';
         }
 
+        if (dms_open_limit_hit($u, ['download', 'preview'], 1, (int) $DMS_CFG['dl_limit'])) {
+            dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'denied', 'rate limit');
+            dms_json(['error' => 'Too many files opened in a short time. Wait a few minutes and try again.'], 429);
+        }
         dms_audit($action, 'document', $d['id'], $d['workspace_id'], 'success', 'v' . $v['version_no'] . $copy . ($d['perms'] && dms_ws_role($u, $d['workspace_id']) === null ? ' [' . (dms_break_glass_active($u, $d['workspace_id']) ? 'BREAK-GLASS' : (dms_share_active($u, $d['id']) ? 'shared' : 'policy')) . ']' : ''));
+        dms_open_unlock($u);   // before the file is sent: a slow download must not hold up the next one
         if (dms_ws_role($u, $d['workspace_id']) === null && dms_break_glass_active($u, $d['workspace_id'])) {
             // break-glass reads are told to the owning Dept Admins every time
             $st = $conn->prepare("SELECT user_id FROM dms_role_assignments WHERE role = 'dept_admin' AND workspace_id = ?");
@@ -834,6 +856,8 @@ try {
             }
         }
         dms_upload_reap($conn, 20);
+        // counted and added under a lock, or several started at the same moment would all pass
+        if ((int) $conn->query("SELECT GET_LOCK('dms_up_u" . (int) $u['id'] . "', 10)")->fetch_row()[0] !== 1) dms_json(['error' => 'Too many uploads are starting at once. Try again in a minute.'], 429);
         $st = $conn->prepare('SELECT COUNT(*) FROM dms_upload_sessions WHERE user_id = ?');
         $st->bind_param('i', $u['id']);
         $st->execute();
@@ -960,13 +984,12 @@ try {
         $name = dms_clean_name($str('name'));
         if ($name === null) dms_json(['error' => 'Folder names cannot be empty, longer than 120 characters, or contain / \\ : * ? " < > |.'], 422);
         if ((int) $p['depth'] + 1 > $DMS_CFG['max_folder_depth']) dms_json(['error' => 'Folders cannot be nested more than ' . $DMS_CFG['max_folder_depth'] . ' levels deep.'], 422);
-        $id = dms_uuid4();
-        $path = $p['path'] . $id . '/';
-        $depth = (int) $p['depth'] + 1;
         try {
-            $st = $conn->prepare('INSERT INTO dms_folders (id, workspace_id, parent_id, name, path, depth, created_by) VALUES (?,?,?,?,?,?,?)');
-            $st->bind_param('sssssii', $id, $p['workspace_id'], $p['id'], $name, $path, $depth, $u['id']);
-            $st->execute();
+            $id = dms_folder_insert($p, $name, $u['id']);
+        } catch (DomainException $e) {   // the parent changed since it was read above
+            if ($e->getMessage() === 'gone') dms_not_found();
+            if ($e->getMessage() === 'depth') dms_json(['error' => 'Folders cannot be nested more than ' . $DMS_CFG['max_folder_depth'] . ' levels deep.'], 422);
+            dms_json(['error' => 'Another folder is being moved. Try again in a minute.'], 503);
         } catch (mysqli_sql_exception $e) {
             if ($e->getCode() === 1062) dms_json(['error' => "A folder named \"$name\" already exists here."], 409);
             throw $e;
@@ -997,6 +1020,8 @@ try {
 
     case 'move_folder': {
         $f = dms_folder_for($u, $str('id'), DMS_P_MOVE);
+        if (!dms_tree_lock($f['workspace_id'])) dms_json(['error' => 'Another folder is being moved. Try again in a minute.'], 503);
+        $f = dms_folder_for($u, $f['id'], DMS_P_MOVE);   // read again: another move may have just finished
         $t = dms_folder_for($u, $str('target_id'), DMS_P_CREATE_FOLDER);
         if ($f['parent_id'] === null) dms_json(['error' => 'The department root folder cannot be moved.'], 422);
         if ($t['workspace_id'] !== $f['workspace_id']) dms_not_found();     // never across workspaces
@@ -1158,6 +1183,8 @@ try {
         $d = dms_doc_for($u, $str('id'), DMS_P_EDIT_METADATA);
         $isDA  = dms_ws_role($u, $d['workspace_id']) === 'dept_admin';
         $title = mb_substr(trim($str('title')), 0, 250) ?: null;
+        // a client that sends no description (older scripts, bulk tools) leaves the stored one as it is
+        $desc  = array_key_exists('description', $in) ? dms_description_clean($in['description']) : ($d['description'] ?? null);
         $num   = mb_substr(trim($str('doc_number')), 0, 80) ?: null;
         $type  = mb_substr(trim($str('doc_type')), 0, 60) ?: null;
         $tags  = mb_substr(trim($str('tags')), 0, 500) ?: null;
@@ -1245,6 +1272,11 @@ try {
                 $st->bind_param('sssssss', $title, $num, $type, $tags, $date, $cls, $d['id']);
             }
             $st->execute();
+            if (dms_description_available() && $desc !== ($d['description'] ?? null)) {
+                $st = $conn->prepare('UPDATE dms_documents SET description = ? WHERE id = ?');
+                $st->bind_param('ss', $desc, $d['id']);
+                $st->execute();
+            }
             $conn->commit();
         } catch (Throwable $e) {
             $conn->rollback();
@@ -1476,6 +1508,7 @@ try {
             $st->execute();
             $live = $st->get_result()->fetch_assoc();
             if (!$live || $live['deleted_at'] !== null) throw new DomainException('gone');
+            dms_quota_row_lock($d['workspace_id']);
             $st = $conn->prepare('SELECT COALESCE(MAX(version_no),0)+1 FROM dms_versions WHERE document_id = ? FOR UPDATE');
             $st->bind_param('s', $d['id']);
             $st->execute();
@@ -1554,6 +1587,7 @@ try {
             dms_json(['error' => $why], 403);
         }
         // one workspace role per person: replace any existing one
+        if (!dms_grant_lock()) dms_json(['error' => 'Another person is being added right now. Try again in a minute.'], 503);
         $conn->begin_transaction();
         try {
             $st = $conn->prepare("SELECT role FROM dms_role_assignments WHERE user_id = ? AND workspace_id = ? AND role IN ('dept_admin','contributor','viewer') FOR UPDATE");

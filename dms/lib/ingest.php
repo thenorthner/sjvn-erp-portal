@@ -91,6 +91,7 @@ function dms_ingest(array $u, array $folder, string $path, string $name, array $
             $st->execute();
             $live = $st->get_result()->fetch_assoc();
             if (!$live || $live['deleted_at'] !== null) throw new DomainException('gone');
+            dms_quota_row_lock($ws['id']);
             $st = $conn->prepare('SELECT COALESCE(MAX(version_no),0)+1 FROM dms_versions WHERE document_id = ? FOR UPDATE');
             $st->bind_param('s', $docId);
             $st->execute();
@@ -104,6 +105,7 @@ function dms_ingest(array $u, array $folder, string $path, string $name, array $
             $type = mb_substr(trim((string) ($meta['doc_type'] ?? '')), 0, 60) ?: null;
             $tags = mb_substr(trim((string) ($meta['tags'] ?? '')), 0, 500) ?: null;
             $status = $available ? 'available' : 'scanning';
+            dms_quota_row_lock($ws['id']);
             $st = $conn->prepare('INSERT INTO dms_documents (id, workspace_id, folder_id, name, title, doc_number, doc_type, tags, classification, owner_id, status)
                                   VALUES (?,?,?,?,?,?,?,?,?,?,?)');
             $st->bind_param('sssssssssis', $docId, $ws['id'], $folder['id'], $val['name'], $title, $num, $type, $tags, $cls, $u['id'], $status);

@@ -35,6 +35,31 @@ function dms_rate_hit(array $u, string $action): bool
     return false;
 }
 
+/**
+ * Last look at a "so many files in so many minutes" limit, right before the audit row that counts. One person's requests
+ * run side by side, so a count made at the start of each lets a burst past the limit; this one is made under a lock
+ * that is kept until dms_open_unlock(), which the caller calls after writing the row. True when there is no room for
+ * $adding more (nothing is locked then).
+ */
+function dms_open_limit_hit(array $u, array $actions, int $adding, int $limit): bool
+{
+    global $conn, $DMS_CFG;
+    if ((int) $conn->query("SELECT GET_LOCK('dms_open_u" . (int) $u['id'] . "', 10)")->fetch_row()[0] !== 1) return true;
+    $w = (int) $DMS_CFG['dl_window_s'];
+    $in = implode(',', array_fill(0, count($actions), '?'));
+    $st = $conn->prepare("SELECT COUNT(*) FROM dms_audit_log WHERE user_id = ? AND action IN ($in) AND result = 'success' AND ts > UTC_TIMESTAMP(6) - INTERVAL ? SECOND");
+    $st->bind_param('i' . str_repeat('s', count($actions)) . 'i', $u['id'], ...[...$actions, $w]);
+    $st->execute();
+    if ((int) $st->get_result()->fetch_row()[0] + $adding <= $limit) return false;
+    dms_open_unlock($u);
+    return true;
+}
+function dms_open_unlock(array $u): void
+{
+    global $conn;
+    $conn->query("SELECT RELEASE_LOCK('dms_open_u" . (int) $u['id'] . "')");
+}
+
 /** Counters older than a day (dms/cli/purge.php). @return int rows removed */
 function dms_rate_prune(): int
 {

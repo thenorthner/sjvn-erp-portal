@@ -1,11 +1,13 @@
 <?php
 /* "Add to my calendar": SJVN's holiday list as an iCalendar (.ics) file (RFC 5545) that Outlook, Google Calendar and
-   phone calendars import. ?d=YYYY-MM-DD gives one holiday, otherwise the whole year. All-day events, marked free
+   phone calendars import. ?d=YYYY-MM-DD gives one holiday, ?year=YYYY one year's list, otherwise the current list. All-day events, marked free
    (TRANSP:TRANSPARENT) so they do not block meetings. Each holiday keeps the same UID, so importing again updates it
    instead of adding a copy. Public data: no session needed. */
+require_once __DIR__ . '/partials/security_headers.php';
+$one = is_string($_GET['d'] ?? null) ? $_GET['d'] : null;
+$holidayYear = $one !== null ? (int) substr($one, 0, 4) : (is_string($_GET['year'] ?? null) ? (int) $_GET['year'] : null);
 require __DIR__ . '/partials/holidays.php';
 
-$one = is_string($_GET['d'] ?? null) ? $_GET['d'] : null;
 if ($one !== null && !isset($HOLIDAYS[$one])) {
     http_response_code(404);
     header('Content-Type: text/plain; charset=utf-8');
@@ -37,8 +39,8 @@ foreach ($list as $date => $name) {
         'DTSTAMP:' . $stamp,
         'DTSTART;VALUE=DATE:' . $d->format('Ymd'),
         'DTEND;VALUE=DATE:' . $d->modify('+1 day')->format('Ymd'),
-        'SUMMARY:' . $esc("$name (SJVN holiday)"),
-        'DESCRIPTION:' . $esc("$name, a holiday on SJVN Limited's $HOLIDAY_YEAR list. Plan your leave in Employee Self Service (ESS)."),
+        'SUMMARY:' . $esc($name . ' (SJVN holiday' . (($only = $holOnly($date)) ? ', ' . $only : '') . ')'),
+        'DESCRIPTION:' . $esc("$name, a holiday on SJVN Limited's $HOLIDAY_YEAR list" . ($only ? ' for ' . ($only === 'Projects' ? 'projects' : 'the ' . $only) . ' only' : '') . ". Plan your leave in Employee Self Service (ESS)."),
         'CATEGORIES:Holiday',
         'TRANSP:TRANSPARENT',
         'CLASS:PUBLIC',

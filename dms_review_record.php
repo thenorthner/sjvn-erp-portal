@@ -115,6 +115,7 @@ include __DIR__ . '/partials/head.php';
     <dl class="dms-meta">
       <dt>File name</dt><dd lang="en"><?= $h($d['name']) ?></dd>
       <?php if ($d['title']): ?><dt>Title</dt><dd lang="en"><?= $h($d['title']) ?></dd><?php endif; ?>
+      <?php if (!empty($d['description'])): ?><dt>Description</dt><dd class="dms-meta__text" lang="en"><?= $h($d['description']) ?></dd><?php endif; ?>
       <?php if ($d['doc_number']): ?><dt>Document number</dt><dd lang="en"><?= $h($d['doc_number']) ?></dd><?php endif; ?>
       <?php if ($d['doc_type']): ?><dt>Type</dt><dd lang="en"><?= $h($d['doc_type']) ?></dd><?php endif; ?>
       <dt>Workspace</dt><dd><span lang="en"><?= $h(($ws['project_code'] ?? '') . ' · ' . ($ws['project_name'] ?? '')) ?></span> · <?= $h($ws['department'] ?? '') ?></dd>

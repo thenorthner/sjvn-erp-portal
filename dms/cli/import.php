@@ -132,13 +132,8 @@ function import_folder(array $base, array $segments, bool $dry, array $owner, ar
         if (!$row && $dry) {
             $row = ['id' => 'dry-' . bin2hex(random_bytes(8)), 'workspace_id' => $f['workspace_id'], 'depth' => (int) $f['depth'] + 1, 'path' => ''];
         } elseif (!$row) {
-            $id = dms_uuid4();
-            $path = $f['path'] . $id . '/';
-            $depth = (int) $f['depth'] + 1;
             try {
-                $st = $conn->prepare('INSERT INTO dms_folders (id, workspace_id, parent_id, name, path, depth, created_by) VALUES (?,?,?,?,?,?,?)');
-                $st->bind_param('sssssii', $id, $f['workspace_id'], $f['id'], $seg, $path, $depth, $owner['id']);
-                $st->execute();
+                $id = dms_folder_insert($f, $seg, $owner['id']);   // reads the parent again: it may have been moved since the import began
                 dms_audit('create_folder', 'folder', $id, $f['workspace_id'], 'success', $seg . ' (bulk import)', $owner['id']);
             } catch (mysqli_sql_exception $e) {
                 if ($e->getCode() !== 1062) throw $e;   // made meanwhile: use it

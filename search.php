@@ -82,7 +82,7 @@ if ($searching) {
         if ($matches("$name $host $line portal")) $res['pages'][] = ['href' => $href, 'title' => $name, 'line' => $line, 'kind' => 'portal', 'ext' => true];
     }
     foreach ($HOLIDAYS as $date => $name) {
-        if ($matches($name)) $res['pages'][] = ['href' => 'calender.php', 'title' => $name, 'line' => date('l, j F Y', strtotime($date)), 'kind' => 'holiday', 'ext' => false];
+        if ($matches($name)) $res['pages'][] = ['href' => 'calender.php', 'title' => $name, 'line' => date('l, j F Y', strtotime($date)) . (($only = $holOnly($date)) ? ' · ' . $only : ''), 'kind' => 'holiday', 'ext' => false];
     }
 
     /* DMS documents: only through dms_search (permission-filtered), only while the DMS session is still live */

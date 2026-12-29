@@ -348,7 +348,9 @@ try {
         'phone' => '+91 98765 43210', 'email' => "$PFX.rules@regress-portal.invalid", 'password' => 'Regress-' . bin2hex(random_bytes(6)),
         'department' => 'HR', 'role' => 'user', '_csrf' => $adminSess['dms_csrf']]);
     foreach ([['phone' => 'abc'], ['phone' => ''], ['phone' => '12345'], ['phone' => '1 2 3 4 5 6 7'], ['password' => '12345678'], ['password' => 'Short1!'],
-              ['employee_id' => strtolower("$PFX-c")], ['employee_id' => ' ' . strtoupper("$PFX-C") . ' ']] as $bad) {
+              ['employee_id' => strtolower("$PFX-c")], ['employee_id' => ' ' . strtoupper("$PFX-C") . ' '],
+              ['name' => '<script>x</script>'], ['name' => "A\nB"], ['name' => 'A'], ['name' => str_repeat('N', 101)], ['name' => ['x']],
+              ['employee_id' => '<img src=x>'], ['employee_id' => str_repeat('9', 51)]] as $bad) {
         $r = $new($bad);
         check('save_user.php refuses ' . json_encode($bad), str_starts_with(trim($r['body']), 'Error:')
             && row('SELECT id FROM users WHERE email = ?', ["$PFX.rules@regress-portal.invalid"]) === null, trim($r['body']));
@@ -358,10 +360,53 @@ try {
     $edit = static fn(array $x) => page('update.php', $adminSess, 'POST', $x + ['id' => $N, 'name' => 'Regress edited', 'employee_id' => (string) u($N)['employee_id'],
         'phone' => (string) u($N)['phone'], 'email' => (string) u($N)['email'], 'department' => 'HR', 'role' => 'user', '_csrf' => $adminSess['dms_csrf']]);
     check('update.php: an old odd phone does not block other changes', str_contains($edit([])['body'], 'User Updated Successfully') && u($N)['name'] === 'Regress edited');
-    foreach ([['phone' => 'abc'], ['password' => '12345678'], ['employee_id' => strtoupper("$PFX-c")]] as $bad) {
+    foreach ([['phone' => 'abc'], ['password' => '12345678'], ['employee_id' => strtoupper("$PFX-c")], ['name' => '<b>x</b>'], ['employee_id' => 'a b<c'], ['name' => ['x']]] as $bad) {
         $was = u($N); $r = $edit($bad);
         check('update.php refuses ' . json_encode($bad), str_starts_with(trim($r['body']), 'Error:') && u($N) === $was, trim($r['body']));
     }
+
+    exec_sql("UPDATE users SET name = 'Old <odd> name' WHERE id = ?", [$N]);
+    check('update.php: an old odd name does not block other changes', str_contains($edit(['name' => 'Old <odd> name', 'phone' => '+91 98765 43211'])['body'], 'User Updated Successfully'));
+
+    /* ── backup codes made by several people at the same moment: everyone gets a set ── */
+    $many = [];
+    for ($i = 0; $i < 8; $i++) $many[] = $ids["codes$i"] = mkuser("codes$i", 'user', TOTP::generateSecret(), $PW);
+    $procs = array_map(static fn(int $id) => proc_open([PHP_BINARY, '-r', 'chdir($argv[1]); require "db.php"; require_once "partials/twofa.php"; echo count(twofa_backup_generate($conn, (int) $argv[2]));', $ROOT, (string) $id],
+        [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $none, $ROOT), $many);
+    foreach ($procs as $p) proc_close($p);
+    $have = array_map(static fn(int $id) => (int) row('SELECT COUNT(*) AS n FROM user_backup_codes WHERE user_id = ?', [$id])['n'], $many);
+    check('backup codes: eight people at once all get ten', $have === array_fill(0, 8, 10), json_encode($have));
+
+    /* ── feedback: messages sent at the same moment do not get past the hourly limit ── */
+    $ip = '192.0.2.' . random_int(1, 254);
+    exec_sql('DELETE FROM portal_feedback WHERE ip = ?', [$ip]);
+    $procs = [];
+    for ($i = 0; $i < 16; $i++) $procs[] = proc_open([PHP_BINARY, '-d', 'sendmail_path=/usr/bin/true', '-r', 'chdir($argv[1]); $_SERVER["REMOTE_ADDR"] = $argv[2]; require "partials/feedback.php"; echo feedback_save(["name" => "Burst", "email" => "burst@regress-portal.invalid", "category" => "Suggestion", "message" => "x", "page" => null]);', $ROOT, $ip],
+        [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $none, $ROOT);
+    foreach ($procs as $p) proc_close($p);
+    $kept = (int) row('SELECT COUNT(*) AS n FROM portal_feedback WHERE ip = ?', [$ip])['n'];
+    check('feedback: sixteen at once from one address, ten are kept', $kept === 10, (string) $kept);
+    exec_sql('DELETE FROM portal_feedback WHERE ip = ?', [$ip]);
+
+    /* ── holiday lists (partials/holidays.php): dates as printed, right order, every name translated ── */
+    $lists = (static function () use ($ROOT) { require "$ROOT/partials/holidays.php"; return $HOLIDAYS_BY_YEAR; })();
+    $en = require "$ROOT/lang/en.php"; $hiL = require "$ROOT/lang/hi.php"; $terms = (require "$ROOT/lang/hi_pages.php")['terms'];
+    $bad = [];
+    foreach ($lists as $y => $days) {
+        $keys = array_keys($days); $sorted = $keys; sort($sorted);
+        if ($keys !== $sorted) $bad[] = "$y order";
+        foreach ($days as $d => [$name, $for]) {
+            $t = DateTimeImmutable::createFromFormat('!Y-m-d', $d);
+            if (!$t || $t->format('Y-m-d') !== $d || (int) substr($d, 0, 4) !== $y) $bad[] = "date $d";
+            if (!isset($en["holiday.$name"], $hiL["holiday.$name"], $terms[$name])) $bad[] = "no translation: $name";
+            if ($for !== null && !isset(HOLIDAY_SCOPES[$for])) $bad[] = "scope $for";
+        }
+    }
+    check('holidays: every date exists, in order, with English and Hindi names', $bad === [], json_encode($bad));
+    $wd = implode(' ', array_map(static fn($d) => date('D', strtotime($d)), array_keys($lists[2027] ?? [])));
+    check('holidays: the 2027 list falls on the weekdays of the printed calendar', $wd === 'Tue Tue Fri Thu Mon Mon Thu Wed Sat Fri Sat', $wd);
+    $r = page('holidays_ics.php', [], 'GET', [], ['d' => '2027-03-26']);
+    check('holidays: a Corporate Office holiday says so in the calendar file', str_contains($r['body'], 'SUMMARY:Good Friday (SJVN holiday\\, Corporate Office)'), mb_substr($r['body'], 0, 200));
 
     /* ── idle sign-out on portal pages (partials/session.php) ── */
     $idle = ['dms_last_seen' => time() - 1000, 'portal_last_seen' => time() - 1000];
@@ -483,6 +528,48 @@ try {
     check('admin_dashboard.php sends a signed-out visitor to sign in', $r['status'] === 302);
     $r = page('admin_dashboard.php', $adminSess);
     check('admin_dashboard.php opens for an admin', $r['status'] === 200 && str_contains($r['body'], 'data-signout'), "status {$r['status']}");
+
+    /* ── the Feedback form is stored on the portal and answered (test report BUG-001) ── */
+    $tok = str_repeat('a', 64);
+    $good = ['_csrf' => $tok, 'name' => "Regress $PFX", 'email' => "$PFX.fb@regress-portal.invalid", 'category' => 'Suggestion',
+             'message' => "First line\r\n<b>second</b> line", 'page' => '/pdf.php'];
+    $fbCount = static fn(): int => (int) row('SELECT COUNT(*) AS n FROM portal_feedback WHERE email = ?', ["$PFX.fb@regress-portal.invalid"])['n'];
+    $r = page('feedback.php', []);
+    check('feedback: the form posts to the portal, not to an email program', $r['status'] === 200 && str_contains($r['body'], 'action="feedback.php') && !str_contains($r['body'], 'action="mailto:') && !str_contains($r['body'], 'id="fb-sent"'));
+    $r = page('feedback.php', ['dms_csrf' => $tok], 'POST', ['_csrf' => $tok, 'name' => '', 'email' => 'x', 'category' => 'Nope', 'message' => ['a']]);
+    check('feedback: every wrong field is named and nothing is stored', $r['status'] === 200 && substr_count($r['body'], 'aria-invalid="true"') === 4 && str_contains($r['body'], '4 fields need') && $fbCount() === 0);
+    $r = page('feedback.php', ['dms_csrf' => $tok], 'POST', ['_csrf' => 'wrong'] + $good);
+    check('feedback: without the token nothing is stored and the text stays in the form', $fbCount() === 0 && str_contains($r['body'], '&lt;b&gt;second&lt;/b&gt; line') && !str_contains($r['body'], '<b>second'));
+    $mailBox = "$TMP/meta/feedback-mail";
+    file_put_contents("$TMP/meta/sendmail", "#!/bin/sh\ncat >> '$mailBox'\n"); chmod("$TMP/meta/sendmail", 0700);
+    $r = page('feedback.php', ['dms_csrf' => $tok], 'POST', $good, [], "$TMP/meta/sendmail");
+    $fbRow = row('SELECT * FROM portal_feedback WHERE email = ?', ["$PFX.fb@regress-portal.invalid"]);
+    $ref = (string) ($r['session']['feedback_sent'] ?? '');
+    check('feedback: a full form is stored once, then the page is opened again', $r['status'] === 303 && $fbCount() === 1 && $fbRow['message'] === "First line\n<b>second</b> line" && $fbRow['page'] === '/pdf.php' && $fbRow['user_id'] === null, "status {$r['status']}");
+    $mailed = (string) @file_get_contents($mailBox);
+    check('feedback: the division gets it by email', str_contains($mailed, 'cs.sjvn@sjvn.nic.in') && str_contains($mailed, 'second') && $ref !== '' && str_contains($mailed, $ref), mb_substr($mailed, 0, 200));
+    @unlink($mailBox); @unlink("$TMP/meta/sendmail");
+    $r = page('feedback.php', $r['session']);
+    check('feedback: a thank-you with the reference, shown once', str_contains($r['body'], 'Thank you.') && str_contains($r['body'], $ref) && !isset($r['session']['feedback_sent']));
+    $r = page('feedback.php', ['dms_csrf' => $tok, 'feedback_sent' => $ref], 'GET', [], ['lang' => 'hi']);
+    check('feedback: the thank-you is in Hindi too', str_contains($r['body'], 'धन्यवाद') && !str_contains($r['body'], 'Thank you.'));
+    $r = page('feedback.php', $userSess, 'POST', ['_csrf' => $userSess['dms_csrf'] ?? ''] + $good);
+    check('feedback: a signed-in sender is recorded', $r['status'] === 303 && (int) (row('SELECT user_id FROM portal_feedback WHERE email = ? ORDER BY id DESC LIMIT 1', ["$PFX.fb@regress-portal.invalid"])['user_id'] ?? 0) === $U, "status {$r['status']}");
+    exec_sql("INSERT INTO portal_feedback (user_id, name, email, category, message, ip) SELECT $U, name, email, category, message, ip FROM portal_feedback, (SELECT 1 UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5) x WHERE email = ?", ["$PFX.fb@regress-portal.invalid"]);
+    $before = $fbCount();
+    $r = page('feedback.php', $userSess, 'POST', ['_csrf' => $userSess['dms_csrf'] ?? ''] + $good);
+    check('feedback: one person cannot send without end', $r['status'] === 200 && str_contains($r['body'], 'Try again in an hour') && $fbCount() === $before, "status {$r['status']}");
+    check('feedback_admin.php is for admins', page('feedback_admin.php', $userSess)['status'] === 403 && page('feedback_admin.php', [])['status'] === 302);
+    $r = page('feedback_admin.php', $adminSess);
+    check('feedback_admin.php shows the message as text', $r['status'] === 200 && str_contains($r['body'], $ref) && str_contains($r['body'], '&lt;b&gt;second') && !str_contains($r['body'], '<b>second'));
+    $act = static fn(string $csrf, string $a) => page('feedback_admin.php', $adminSess, 'POST', ['_csrf' => $csrf, 'id' => (string) $fbRow['id'], 'act' => $a]);
+    $act('wrong', 'handled');
+    check('feedback_admin.php: no change without the token', row('SELECT handled_at FROM portal_feedback WHERE id = ?', [$fbRow['id']])['handled_at'] === null);
+    $act($tok, 'handled');
+    $h = row('SELECT handled_at, handled_by FROM portal_feedback WHERE id = ?', [$fbRow['id']]);
+    check('feedback_admin.php: marked as handled, audited', $h['handled_at'] !== null && (int) $h['handled_by'] === $A && row("SELECT id FROM dms_audit_log WHERE action = 'feedback_handled' AND detail = ?", [$ref]) !== null);
+    $act($tok, 'reopen');
+    check('feedback_admin.php: moved back to open', row('SELECT handled_at FROM portal_feedback WHERE id = ?', [$fbRow['id']])['handled_at'] === null);
 } catch (Throwable $e) {
     check('no exception', false, $e->getMessage() . ' @' . $e->getLine());
 } finally {
@@ -492,6 +579,7 @@ try {
     exec_sql("DELETE FROM dms_documents WHERE id = ?", ["$PFX-doc"]);
     $db->query('SET FOREIGN_KEY_CHECKS = 1');
     exec_sql("DELETE FROM dms_role_assignments WHERE scope_key = ?", ["regress:$PFX"]);
+    exec_sql("DELETE FROM portal_feedback WHERE email = ?", ["$PFX.fb@regress-portal.invalid"]);
     exec_sql("DELETE FROM users WHERE email LIKE ?", ["$PFX.%@regress-portal.invalid"]);
     foreach (glob("$TMP/sess/*") ?: [] as $f) @unlink($f);
     if (is_file("$TMP/php-errors.log")) {

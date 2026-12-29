@@ -11,22 +11,23 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
 }
 
 $id          = (int) ($_POST['id'] ?? 0);
-$name        = trim((string) ($_POST['name'] ?? ''));
-$employee_id = trim((string) ($_POST['employee_id'] ?? ''));
+$text        = static fn(string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+$name        = trim($text('name'));
+$employee_id = trim($text('employee_id'));
 $phone       = portal_phone_clean($_POST['phone'] ?? '');
-$email       = trim((string) ($_POST['email'] ?? ''));
-$department  = (string) ($_POST['department'] ?? '');
-$role        = (string) ($_POST['role'] ?? '');
+$email       = trim($text('email'));
+$department  = $text('department');
+$role        = $text('role');
 
 $allowedDepts = ["ALL", "HR", "Finance", "Commercial", "PM", "PO", "ESS"];
-if ($id <= 0 || $name === '' || $employee_id === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)
+if ($id <= 0 || $name === '' || $employee_id === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 150
     || !in_array($department, $allowedDepts, true) || !in_array($role, ['admin', 'user'], true)) {
     exit("Error: check the fields and try again.");
 }
 
 $adminId = (int) $admin['id'];
-$pwChanged = !empty($_POST['password']);
-if ($pwChanged && ($why = portal_password_problem((string) $_POST['password'], $email))) exit("Error: choose another password. $why");
+$pwChanged = $text('password') !== '';
+if ($pwChanged && ($why = portal_password_problem($text('password'), $email))) exit("Error: choose another password. $why");
 if (!portal_accounts_lock($conn)) exit("Error: another account is being saved right now. Try again.");
 
 /* One transaction: the admin rows are locked so two admins cannot demote each other at the same moment and leave
@@ -40,7 +41,7 @@ try {
     $adminIds = [];   // active admins only: a deactivated admin cannot sign in, so it does not keep the portal managed
     while ($r = mysqli_fetch_row($res)) if ($r[1] === 'active') $adminIds[] = (int) $r[0];
 
-    $st = mysqli_prepare($conn, "SELECT role, employee_id, phone FROM users WHERE id = ? FOR UPDATE");
+    $st = mysqli_prepare($conn, "SELECT name, role, employee_id, phone FROM users WHERE id = ? FOR UPDATE");
     mysqli_stmt_bind_param($st, 'i', $id);
     mysqli_stmt_execute($st);
     $old = mysqli_fetch_assoc(mysqli_stmt_get_result($st));
@@ -53,7 +54,11 @@ try {
         $err = "Error: you cannot change your own role. Ask another admin.";
     } elseif ($old['role'] === 'admin' && $role !== 'admin' && count(array_diff($adminIds, [$id])) < 1) {
         $err = "Error: this is the last admin account. Make another user an admin first.";
-    // an older account may still hold a repeated ID or an odd phone number: only a changed value is checked
+    // an older account may still hold an odd name, a repeated ID or an odd phone number: only a changed value is checked
+    } elseif ($name !== trim((string) $old['name']) && ($why = portal_name_problem($name))) {
+        $err = "Error: $why";
+    } elseif ($employee_id !== trim((string) $old['employee_id']) && ($why = portal_employee_id_problem($employee_id))) {
+        $err = "Error: $why";
     } elseif ($phone !== portal_phone_clean($old['phone']) && !portal_phone_ok($phone)) {
         $err = "Error: enter a phone number with 10 to 15 digits, for example +91 98765 43210.";
     } elseif (mb_strtolower($employee_id) !== mb_strtolower(trim((string) $old['employee_id'])) && portal_employee_id_taken($conn, $employee_id, $id)) {
@@ -77,7 +82,7 @@ try {
     if ($pwChanged) {
         $sets .= ", password=?, pw_changed_at=NOW(6)";   // signs out the user's other sessions (db.php)
         $types .= 's';
-        $args[] = password_hash((string) $_POST['password'], PASSWORD_DEFAULT);
+        $args[] = password_hash($text('password'), PASSWORD_DEFAULT);
     }
     $types .= 'i';
     $args[] = $id;

@@ -1272,6 +1272,10 @@
     var t = typeOf(doc, types), dl = el('dl', { class: 'dms-meta' });
     function row(k, v, en) { dl.appendChild(el('dt', { text: k })); dl.appendChild(el('dd', en ? { lang: 'en', text: v } : { text: v })); }
     row('Title', doc.title || '—', !!doc.title);
+    if (doc.description) {
+      dl.appendChild(el('dt', { text: 'Description' }));
+      dl.appendChild(el('dd', { class: 'dms-meta__text', lang: 'en', text: doc.description }));
+    }
     row('Document type', doc.doc_type || '—');
     dl.appendChild(el('dt', { text: 'Document number' }));
     dl.appendChild(el('dd', null, doc.doc_number ? el('span', { class: 'dms-docno', lang: 'en', text: doc.doc_number }) : '—'));
@@ -1293,6 +1297,11 @@
 
     form.appendChild(el('div', { class: 'field' }, el('label', { for: 'dms-m-title', text: 'Title' }),
       el('input', { id: 'dms-m-title', name: 'title', type: 'text', maxlength: 250, value: doc.title || '', autocomplete: 'off' })));
+    if (doc.can_describe) {
+      var desc = el('textarea', { id: 'dms-m-desc', name: 'description', rows: 3, maxlength: 1000 });
+      desc.value = doc.description || '';
+      form.appendChild(el('div', { class: 'field dms-meta-form__wide' }, el('label', { for: 'dms-m-desc', text: 'Description' }), desc));
+    }
 
     // type
     var tsel = el('select', { id: 'dms-m-type', name: 'type_code', 'aria-describedby': 'dms-m-type-hint', disabled: canRetype ? null : true });
@@ -1397,6 +1406,7 @@
       if (badDate) { status.textContent = 'This date does not exist. Correct it or leave it empty.'; badDate.focus(); return; }
       var t = current();
       var body = { id: doc.id, title: form.elements.title.value, doc_date: form.elements.doc_date.value, tags: form.elements.tags.value, classification: sel.value };
+      if (form.elements.description) body.description = form.elements.description.value;
       if (tsel.value === '=legacy') { body.doc_type = doc.doc_type; body.doc_number = form.elements.doc_number ? form.elements.doc_number.value : (doc.doc_number || ''); }
       else {
         body.type_code = tsel.value;

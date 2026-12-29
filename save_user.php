@@ -10,19 +10,21 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     exit("Invalid request");
 }
 
-$name  = trim((string) ($_POST['name'] ?? ''));
-$emp   = trim((string) ($_POST['employee_id'] ?? ''));
+$text  = static fn(string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+$name  = trim($text('name'));
+$emp   = trim($text('employee_id'));
 $phone = portal_phone_clean($_POST['phone'] ?? '');
-$email = trim((string) ($_POST['email'] ?? ''));
-$plainPassword = (string) ($_POST['password'] ?? '');
-$dept  = (string) ($_POST['department'] ?? '');
-$role  = (string) ($_POST['role'] ?? '');
+$email = trim($text('email'));
+$plainPassword = $text('password');
+$dept  = $text('department');
+$role  = $text('role');
 
 $allowedDepts = ["ALL", "HR", "Finance", "Commercial", "PM", "PO", "ESS"];
-if ($name === '' || $emp === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)
+if ($name === '' || $emp === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 150
     || $plainPassword === '' || !in_array($dept, $allowedDepts, true) || !in_array($role, ['admin', 'user'], true)) {
     exit("Error: fill every field and check the email address.");
 }
+if ($why = portal_name_problem($name) ?? portal_employee_id_problem($emp)) exit("Error: $why");
 if (!portal_phone_ok($phone)) exit("Error: enter a phone number with 10 to 15 digits, for example +91 98765 43210.");
 if ($why = portal_password_problem($plainPassword, $email)) exit("Error: choose another password. $why");
 if (!portal_accounts_lock($conn)) exit("Error: another account is being saved right now. Try again.");

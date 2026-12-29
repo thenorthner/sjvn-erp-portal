@@ -10,6 +10,14 @@ its own error pages, refusing internal files, and HTTPS.
 into the virtual host). If the portal is not at the site root, change `/404.php` and `/500.html` and the
 `RedirectMatch` paths to include the folder.
 
+`mod_alias`, `mod_env` and `mod_rewrite` must be on (`a2enmod env rewrite`). With PHP-FPM, Apache hands every `.php` address to PHP,
+which answers a page that does not exist with a bare "File not found."; the rewrite rule in `.htaccess` shows our 404 page
+instead.
+
+`SetEnv ap_trust_cgilike_cl 1` for `dms_api.php` must stay. Since 2.4.59 Apache drops the `Content-Length` that PHP-FPM
+sends. Without it a download that stops half-way (a damaged stored file) looks complete to the browser. To check:
+`curl -sI` is not enough (it sends HEAD); download a file while signed in and look for `Content-Length` in the answer.
+
 ## Nginx
 
 ```nginx
@@ -28,6 +36,7 @@ server {
     location ~ \.(sql|md|lock|log|ini|sh|bak|dist|env)$                          { return 404; }
     location ~ ^/(db|hash|totp|header|footer|demo_login)\.php$                     { return 404; }
     location ~ /\.                                                                  { return 404; }
+    location ~ \.php/                                                               { return 404; }   # /db.php/x
 
     location ~ \.php$ {
         try_files $uri =404;

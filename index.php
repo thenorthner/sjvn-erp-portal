@@ -11,7 +11,7 @@ $tx = static fn(string $k, string $f = ''): string => htmlspecialchars(t($k, $f)
 $pageTitle    = t('home.page_title', 'SJVN ERP Portal | SJVN Limited, Ministry of Power, Government of India');
 $pageDesc     = t('home.page_desc', 'The Enterprise Resource Planning (ERP) portal of SJVN Limited, a Public Sector Undertaking under the Ministry of Power, Government of India: SAP user manuals, the ESS and gate pass portals and the holiday calendar.');
 $pageKeywords = 'SJVN Limited, SJVN ERP Portal, SAP user manuals, Employee Self Service, ESS, gate pass, holiday calendar, Ministry of Power, Government of India';
-$pageUpdated  = '2026-12-10';
+$pageUpdated  = '2026-12-29';
 $pageKey      = 'home';
 $moments      = ['word-highlight'];
 include 'partials/head.php';
@@ -62,7 +62,7 @@ $portals = [
           <a class="btn btn--primary" href="pdf.php"><?= $tx('home.cta_manuals', 'Open user manuals') ?><svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
           <a class="btn btn--secondary" href="login.php"><?= $tx('user.signin', 'Sign in') ?></a>
         </div>
-        <p class="hero__proof"><?php if ($next): ?><?= $tx('home.next_holiday', 'Next holiday:') ?> <?= $tx('holiday.' . $next[1], $next[1]) ?>, <time datetime="<?= $next[0] ?>"><?= fmt_date($next[0]) ?></time><?= $tx('home.full_stop', '.') ?><?php else: ?><?= $tx('home.hol_list_a', 'The holiday list for') ?> <?= $HOLIDAY_YEAR ?> <?= $tx('home.hol_list_b', 'is on the') ?> <a href="calender.php"><?= $tx('home.hol_list_link', 'holiday calendar') ?></a><?= $tx('home.hol_list_end', '.') ?><?php endif; ?></p>
+        <p class="hero__proof"><?php if ($next): ?><?= $tx('home.next_holiday', 'Next holiday:') ?> <?= $tx('holiday.' . $next[1], $next[1]) ?>, <time datetime="<?= $next[0] ?>"><?= fmt_date($next[0]) ?></time><?php if ($only = $holOnly($next[0])): ?> (<?= $tx('holiday_for.' . $only, $only) ?>)<?php endif; ?><?= $tx('home.full_stop', '.') ?><?php else: ?><?= $tx('home.hol_list_a', 'The holiday list for') ?> <?= $HOLIDAY_YEAR ?> <?= $tx('home.hol_list_b', 'is on the') ?> <a href="calender.php"><?= $tx('home.hol_list_link', 'holiday calendar') ?></a><?= $tx('home.hol_list_end', '.') ?><?php endif; ?></p>
       </div>
       <div class="hero__art span-6 start-7" role="img" aria-label="<?= $tx('home.art_label', 'The SJVN ERP manual library open on SAP Finance, beside a sign-in confirmed with an authenticator code') ?>"<?= $hi ? ' lang="hi"' : '' ?>>
         <div class="ly-piece ly-piece--main d-win" aria-hidden="true"<?= $hi ? ' lang="en"' : '' ?>>
@@ -190,7 +190,7 @@ $portals = [
         <li class="hol-tile<?= $past ? ' is-past' : '' ?><?= $isNext ? ' is-next' : '' ?>">
           <span class="hol-tile__day" aria-hidden="true"><?= $t->format('j') ?></span>
           <span class="hol-tile__mon"><time datetime="<?= $d ?>"><?= fmt_date($t) ?></time> · <?= $tx('day.' . $t->format('l'), $t->format('l')) ?></span>
-          <span class="hol-tile__name"><?= $tx('holiday.' . $name, $name) ?><?php if ($past): ?><span class="sr-only"><?= $tx('home.passed', ', passed') ?></span><?php endif; ?></span>
+          <span class="hol-tile__name"><?= $tx('holiday.' . $name, $name) ?><?php if ($past): ?><span class="sr-only"><?= $tx('home.passed', ', passed') ?></span><?php endif; ?><?php if ($only = $holOnly($d)): ?> <span class="hol-for hol-for--<?= $HOLIDAY_SCOPE[$d] ?>"><?= $tx('holiday_for.' . $only, $only) ?></span><?php endif; ?></span>
           <?php if ($isNext): ?><span class="hol-tile__when"><?= $days === 0 ? $tx('home.today', 'Today') : ($hi ? $days . ' ' . $tx('home.in_days') : 'In ' . $days . ($days === 1 ? ' day' : ' days')) ?></span><?php endif; ?>
         </li>
         <?php endforeach; ?>

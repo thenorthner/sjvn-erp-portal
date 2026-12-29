@@ -59,21 +59,29 @@ function twofa_backup_generate($conn, int $uid): array
         for ($j = 0; $j < 10; $j++) $c .= TWOFA_BACKUP_ALPHABET[random_int(0, $max)];
         $codes[] = substr($c, 0, 5) . '-' . substr($c, 5);
     }
-    $own = !mysqli_begin_transaction($conn) ? false : true;
-    try {
-        $st = mysqli_prepare($conn, "DELETE FROM user_backup_codes WHERE user_id = ?");
-        mysqli_stmt_bind_param($st, 'i', $uid);
-        mysqli_stmt_execute($st);
-        $st = mysqli_prepare($conn, "INSERT INTO user_backup_codes (user_id, code_hash) VALUES (?, ?)");
-        foreach ($codes as $c) {
-            $h = password_hash(twofa_backup_normalize($c), PASSWORD_DEFAULT);
-            mysqli_stmt_bind_param($st, 'is', $uid, $h);
+    $hashes = array_map(static fn($c) => password_hash(twofa_backup_normalize($c), PASSWORD_DEFAULT), $codes);   // slow: before any lock is taken
+    for ($try = 1; ; $try++) {
+        mysqli_begin_transaction($conn);
+        try {
+            /* Old codes are looked up first and deleted by id: a DELETE that matches nothing locks the gap where every
+               new account's codes go, and people setting up 2FA at the same moment then blocked each other. */
+            $st = mysqli_prepare($conn, "SELECT id FROM user_backup_codes WHERE user_id = ?");
+            mysqli_stmt_bind_param($st, 'i', $uid);
             mysqli_stmt_execute($st);
+            $old = array_column(mysqli_fetch_all(mysqli_stmt_get_result($st)), 0);
+            if ($old) mysqli_query($conn, 'DELETE FROM user_backup_codes WHERE id IN (' . implode(',', array_map('intval', $old)) . ')');
+            $st = mysqli_prepare($conn, "INSERT INTO user_backup_codes (user_id, code_hash) VALUES (?, ?)");
+            foreach ($hashes as $h) {
+                mysqli_stmt_bind_param($st, 'is', $uid, $h);
+                mysqli_stmt_execute($st);
+            }
+            mysqli_commit($conn);
+            break;
+        } catch (Throwable $e) {
+            try { mysqli_rollback($conn); } catch (Throwable $x) {}
+            if (!($e instanceof mysqli_sql_exception) || $e->getCode() !== 1213 || $try >= 4) throw $e;
+            usleep(random_int(20000, 120000));   // a deadlock: the database asks to try again
         }
-        if ($own) mysqli_commit($conn);
-    } catch (Throwable $e) {
-        if ($own) { try { mysqli_rollback($conn); } catch (Throwable $x) {} }
-        throw $e;
     }
     portal_audit('2fa_backup_codes_generated', $uid, (string) $uid, 'success', TWOFA_BACKUP_COUNT . ' codes');
     return $codes;

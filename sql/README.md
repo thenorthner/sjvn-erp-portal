@@ -40,6 +40,8 @@ On a server, run them as the DBA, then give the portal's own account any new tab
 | `027_dms_ocr_progress.sql` | DMS search-text progress: how far the text index has read the file it is reading now, for the progress bar in the file's details (see `docs/dms-design.md` 6.4a). Run `cli/db_user.php --refresh` afterwards so the portal account gets the new table | new |
 | `028_dms_findability.sql` | DMS findability: type field values in the search index (`fields_text`), saved searches, the folder checklist (`dms_folder_requirements`) and the project's folder template (see `docs/dms-design.md` 6.4b). Run `cli/db_user.php --refresh` afterwards so the portal account gets the new tables | new |
 | `029_dms_scale.sql` | DMS at scale: indexes for newest-first lists and the year filter (built online), and `dms_rate_limits` for the per-person limits on heavy actions (see `docs/dms-operations.md`). Run `cli/db_user.php --refresh` afterwards so the portal account gets the new table | new |
+| `030_portal_feedback.sql` | Feedback form messages, read in `feedback_admin.php`. Run `cli/db_user.php --refresh` afterwards so the portal account gets the new table | new |
+| `031_dms_description.sql` | DMS: a description on every document, also in the search index. Update the code first; rebuilding the index on a large table takes a while, so run it outside office hours (see `docs/dms-design.md` 6.4) | changes |
 
 Comments inside some files still name the old file names (for example "Run after setup.sql"); the table above maps them.
 

@@ -9,7 +9,7 @@ require __DIR__ . '/dms/bootstrap.php';
 require_once __DIR__ . '/dms/lib/review.php';
 
 $u = dms_require_user(true);
-$action = (string) ($_GET['action'] ?? '');
+$action = is_string($_GET['action'] ?? null) ? $_GET['action'] : '';
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const DMS_REVIEW_GET  = ['doc', 'candidates', 'tasks', 'states', 'summary'];
@@ -23,6 +23,10 @@ if (in_array($action, DMS_REVIEW_POST, true)) {
 } else {
     dms_json(['error' => 'Unknown action.'], 400);
 }
+
+/* Nothing below writes to the session. PHP keeps it locked until the request ends, so without this a long download or a
+   ZIP held up every other page of the same person until it was finished. ($_SESSION can still be read.) */
+session_write_close();
 
 $in = $isPost ? dms_input() : $_GET;
 $str = static fn(string $k): string => is_string($in[$k] ?? null) ? (string) $in[$k] : '';

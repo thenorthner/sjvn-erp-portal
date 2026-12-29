@@ -544,6 +544,7 @@ window.I18N_HI = {
     'This page is for Super Admins and Project Admins. Your account does not have either role now, so there is nothing to manage here.': 'यह पेज सुपर एडमिन और परियोजना एडमिन के लिए है। आपके खाते के पास अभी इनमें से कोई भूमिका नहीं है, इसलिए यहाँ प्रबंधन के लिए कुछ नहीं है।',
     'This workspace is read only: it is archived or its project is closed. You can open files but not change them.': 'यह कार्यक्षेत्र केवल-पठन है: यह संग्रहीत है या इसकी परियोजना बंद है। आप फ़ाइलें खोल सकते हैं पर बदल नहीं सकते।',
     'Title': 'शीर्षक',
+    'Description': 'वर्णन',
     'Too many files opened in a short time. Wait a few minutes and try again.': 'कम समय में बहुत फ़ाइलें खोली गईं। कुछ मिनट रुककर फिर कोशिश करें।',
     'Tried to open': 'खोलने की कोशिश',
     'Type': 'प्रकार',

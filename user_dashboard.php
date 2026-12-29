@@ -3,7 +3,7 @@ require_once __DIR__ . '/partials/session.php';
 include "db.php";
 
 if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'user') {
-  header("Location: login.php");
+  header('Location: ' . (!empty($_SESSION['user_id']) && ($_SESSION['role'] ?? '') === 'admin' ? 'admin_dashboard.php' : 'login.php'));
   exit;
 }
 
@@ -266,7 +266,7 @@ $arrow  = '<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path cla
               <?php if ($next):
                 $nd   = new DateTimeImmutable($next[0]);
                 $days = (int) $today->diff($nd)->days; ?>
-              <span>Next: <?= $h($next[1]) ?>, <?= fmt_date($nd, 'l, d.m.Y') ?> · <?= $days === 0 ? 'today' : 'in ' . $days . ($days === 1 ? ' day' : ' days') ?></span>
+              <span>Next: <?= $h($next[1]) ?>, <?= fmt_date($nd, 'l, d.m.Y') ?> · <?= $days === 0 ? 'today' : 'in ' . $days . ($days === 1 ? ' day' : ' days') ?><?= ($only = $holOnly($next[0])) ? ' · ' . $only : '' ?></span>
               <?php else: ?>
               <span><?= count($HOLIDAYS) ?> holidays on SJVN’s <?= $HOLIDAY_YEAR ?> list</span>
               <?php endif; ?>

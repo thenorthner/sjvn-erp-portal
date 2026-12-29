@@ -126,13 +126,8 @@ function dms_intake_folder(array $u, array $ws, string $name)
     $st->bind_param('sss', $ws['id'], $root['id'], $name);
     $st->execute();
     if ($r = $st->get_result()->fetch_row()) return dms_fetch_folder($r[0]);
-    $id = dms_uuid4();
-    $path = $root['path'] . $id . '/';
-    $depth = (int) $root['depth'] + 1;
     try {
-        $st = $conn->prepare('INSERT INTO dms_folders (id, workspace_id, parent_id, name, path, depth, created_by) VALUES (?,?,?,?,?,?,?)');
-        $st->bind_param('sssssii', $id, $ws['id'], $root['id'], $name, $path, $depth, $u['id']);
-        $st->execute();
+        $id = dms_folder_insert($root, $name, $u['id']);
         dms_audit('create_folder', 'folder', $id, $ws['id'], 'success', $name . ' (for intake)');
     } catch (mysqli_sql_exception $e) {
         if ($e->getCode() !== 1062) throw $e;

@@ -288,6 +288,14 @@ function dms_admin_too_new(int $id): bool
     return (int) ($st->get_result()->fetch_row()[0] ?? 1) === 1;
 }
 
+/** One role grant at a time: adding several people at once locked the same gap in the roles table and ended in deadlocks.
+    Held until the end of the request; false when it could not be had within 15 seconds. */
+function dms_grant_lock(): bool
+{
+    global $conn;
+    return (int) $conn->query("SELECT GET_LOCK('dms_role_grant', 15)")->fetch_row()[0] === 1;
+}
+
 /**
  * May $u give a DMS role (dept_admin / contributor / viewer, project_admin, or auditor) to user $targetId?
  * Returns null when allowed, otherwise the reason. Closes the self-service routes around break-glass and the

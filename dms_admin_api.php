@@ -7,7 +7,7 @@
 require __DIR__ . '/dms/bootstrap.php';
 
 $u = dms_require_user(true);
-$action = (string) ($_GET['action'] ?? '');
+$action = is_string($_GET['action'] ?? null) ? $_GET['action'] : '';
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 
 const ADM_GET  = ['approvals', 'key_status', 'overview', 'users_lookup', 'bg_list', 'audit', 'audit_export', 'audit_verify', 'roles', 'import_runs', 'retention_rules'];
@@ -20,6 +20,10 @@ if (in_array($action, ADM_POST, true)) {
 } elseif (!in_array($action, ADM_GET, true)) {
     dms_json(['error' => 'Unknown action.'], 400);
 }
+/* Nothing below writes to the session. PHP keeps it locked until the request ends, so without this a long download or a
+   ZIP held up every other page of the same person until it was finished. ($_SESSION can still be read.) */
+session_write_close();
+
 $in = $isPost ? dms_input() : $_GET;
 $str = static fn(string $k): string => is_string($in[$k] ?? null) ? trim((string) $in[$k]) : '';
 $gb  = static fn($v): int => dms_gb_bytes($v)   // quotas are entered in GB

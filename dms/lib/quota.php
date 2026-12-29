@@ -99,6 +99,21 @@ function dms_quota_release(string $wsId, int $bytes): void
     });
 }
 
+/**
+ * Locks the workspace row for the rest of the caller's transaction. Call it before inserting a document or version that
+ * dms_quota_commit() will count: the insert's foreign key takes a shared lock on this row, and several uploads that
+ * all hold it and then all want to change the row end in a deadlock (most of them failed). A document that is locked
+ * too comes first, as in dms_purge_document().
+ */
+function dms_quota_row_lock(string $wsId): void
+{
+    global $conn;
+    $st = $conn->prepare('SELECT id FROM dms_workspaces WHERE id = ? FOR UPDATE');
+    $st->bind_param('s', $wsId);
+    $st->execute();
+    $st->get_result()->free();
+}
+
 /** Turns a reservation into used space (call inside the transaction that writes the version row). */
 function dms_quota_commit(string $wsId, int $bytes): void
 {

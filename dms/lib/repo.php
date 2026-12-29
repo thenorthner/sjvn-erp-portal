@@ -281,7 +281,7 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     //     Every word must start after something that is not a letter or digit, so "ring" does not bring "engineering".
     $words = dms_ft_words($q);
     if ($words && count($out) < $want && ($matched || count($words) > 1)) {   // else part 2 finds the one word anywhere
-        $text = "CONCAT_WS(' ', d.name, d.title, d.doc_number, d.tags, d.doc_type" . (dms_fields_text_available() ? ', d.fields_text' : '') . ')';
+        $text = "CONCAT_WS(' ', d.name, d.title, d.doc_number, d.tags, d.doc_type" . (dms_fields_text_available() ? ', d.fields_text' : '') . (dms_description_available() ? ', d.description' : '') . ')';
         // the index misses a file only when one of the words comes right after an underscore: this quick test leaves few rows
         $wSql = ' AND (' . implode(' OR ', array_fill(0, count($words), "$text LIKE ?")) . ')';
         $wArgs = array_map(static fn($w) => "%\\_$w%", $words);
@@ -296,14 +296,14 @@ function dms_search(array $u, string $q, ?string $wsId = null, array $filters = 
     // 2. nothing there (short words, part of a word, a document number with symbols): the substring search
     $substring = static function (int $max) use ($scan, $q, $inAll, $fSql, $wsIds, $fArgs): void {
         $like = '%' . addcslashes(mb_strtolower($q), '%_\\') . '%';
+        $more = (dms_fields_text_available() ? ' OR LOWER(d.fields_text) LIKE ?' : '') . (dms_description_available() ? " OR LOWER(COALESCE(d.description,'')) LIKE ?" : '');
         $scan("SELECT d.*, f.path, f.name AS folder_name, f.inherit_perms, f.depth, f.parent_id
                FROM dms_documents d JOIN dms_folders f ON f.id = d.folder_id
                WHERE $inAll AND d.deleted_at IS NULL AND f.deleted_at IS NULL
                  AND (d.name_lc LIKE ? OR LOWER(COALESCE(d.title,'')) LIKE ? OR LOWER(COALESCE(d.doc_number,'')) LIKE ?
-                      OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?"
-                      . (dms_fields_text_available() ? " OR LOWER(d.fields_text) LIKE ?" : '') . ") $fSql
+                      OR LOWER(COALESCE(d.tags,'')) LIKE ? OR LOWER(COALESCE(d.doc_type,'')) LIKE ?$more) $fSql
                ORDER BY d.updated_at DESC, d.id LIMIT ? OFFSET ?",
-              array_merge($wsIds, array_fill(0, dms_fields_text_available() ? 6 : 5, $like), $fArgs), $max > 300 ? 1000 : 300, false, $max);   // each batch reads the table again: few, large ones
+              array_merge($wsIds, array_fill(0, 5 + substr_count($more, '?'), $like), $fArgs), $max > 300 ? 1000 : 300, false, $max);   // each batch reads the table again: few, large ones
     };
     if (!$matched) $substring(DMS_SEARCH_SCAN);
     // 3. words inside the file (dms_doc_text, Public and Internal files only): shown only to people who may open it.
@@ -410,17 +410,38 @@ function dms_search_fields_shown(array $d): array
     return $out;
 }
 
-/** The columns of the full-text index on documents: with the type field values once sql/028 is applied. */
+/** The columns of the full-text index on documents: with the type field values (sql/028) and the description (sql/031)
+    once those are applied. */
 function dms_ft_columns(): string
 {
-    return 'd.name, d.title, d.doc_number, d.doc_type, d.tags' . (dms_fields_text_indexed() ? ', d.fields_text' : '');
+    return 'd.name, d.title, d.doc_number, d.doc_type, d.tags' . (dms_ft_has('fields_text') ? ', d.fields_text' : '')
+           . (dms_ft_has('description') ? ', d.description' : '');
 }
 
-function dms_fields_text_indexed(): bool
+/** True when $col is part of the full-text index ft_doc_meta. */
+function dms_ft_has(string $col): bool
+{
+    global $conn;
+    static $cols = null;
+    $cols ??= array_column($conn->query("SELECT column_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'dms_documents' AND index_name = 'ft_doc_meta'")->fetch_all(), 0);
+    return in_array($col, $cols, true);
+}
+
+/** A posted description: plain text of at most 1,000 characters that keeps its line breaks; null when empty. */
+function dms_description_clean($v): ?string
+{
+    if (!is_string($v)) return null;
+    // control characters go, and those that turn the text around ("\u{202E}"), as in file names
+    $v = (string) preg_replace('/[^\P{Cc}\n\t]|[\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', str_replace(["\r\n", "\r"], "\n", $v));
+    return trim(mb_substr(trim($v), 0, 1000)) ?: null;
+}
+
+/** True once sql/031 has given documents their description. */
+function dms_description_available(): bool
 {
     global $conn;
     static $ok = null;
-    if ($ok === null) $ok = (bool) $conn->query("SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'dms_documents' AND index_name = 'ft_doc_meta' AND column_name = 'fields_text' LIMIT 1")->fetch_row();
+    if ($ok === null) $ok = (bool) $conn->query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'dms_documents' AND column_name = 'description' LIMIT 1")->fetch_row();
     return $ok;
 }
 
@@ -442,6 +463,47 @@ function dms_ft_available(): bool
         $ok = (bool) $r->fetch_row();
     }
     return $ok;
+}
+
+/**
+ * One change to the shape of a workspace's folder tree at a time (a move, a new folder). Each folder keeps its whole path,
+ * worked out from the parent as it was read: without this, A moved into B while B moves into A left a loop nobody could
+ * open, and a folder made inside one being moved kept the old path. Held until dms_tree_unlock() or the end of the
+ * request; read the folders again after taking it. False when it could not be had within 15 seconds.
+ */
+function dms_tree_lock(string $wsId): bool
+{
+    global $conn;
+    return (int) $conn->query("SELECT GET_LOCK('dms_tree_" . $conn->real_escape_string($wsId) . "', 15)")->fetch_row()[0] === 1;
+}
+function dms_tree_unlock(string $wsId): void
+{
+    global $conn;
+    $conn->query("SELECT RELEASE_LOCK('dms_tree_" . $conn->real_escape_string($wsId) . "')");
+}
+
+/**
+ * Makes a folder inside $parent (read again under the tree lock) and returns its id.
+ * @throws DomainException 'gone' (the parent was deleted for good), 'depth' (too deep), 'busy'; mysqli_sql_exception 1062 when the name is taken
+ */
+function dms_folder_insert(array $parent, string $name, ?int $by): string
+{
+    global $conn, $DMS_CFG;
+    if (!dms_tree_lock($parent['workspace_id'])) throw new DomainException('busy');
+    try {
+        $p = dms_fetch_folder($parent['id']);
+        if (!$p) throw new DomainException('gone');
+        $depth = (int) $p['depth'] + 1;
+        if ($depth > (int) $DMS_CFG['max_folder_depth']) throw new DomainException('depth');
+        $id = dms_uuid4();
+        $path = $p['path'] . $id . '/';
+        $st = $conn->prepare('INSERT INTO dms_folders (id, workspace_id, parent_id, name, path, depth, created_by) VALUES (?,?,?,?,?,?,?)');
+        $st->bind_param('sssssii', $id, $p['workspace_id'], $p['id'], $name, $path, $depth, $by);
+        $st->execute();
+        return $id;
+    } finally {
+        dms_tree_unlock($parent['workspace_id']);
+    }
 }
 
 /** Creates a workspace with its root folder and the department folder template. */

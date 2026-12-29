@@ -85,7 +85,7 @@ $wimHi = 'वेब सूचना प्रबंधक, ईआरपी ए�
           <p>व्यक्तिगत डेटा का उपयोग केवल कर्मचारियों को पोर्टल की सेवाएँ प्रदान करने के लिए किया जाता है। इसे बेचा नहीं जाता, और कानून द्वारा अपेक्षित होने के अतिरिक्त इसे किसी अन्य संगठन के साथ साझा नहीं किया जाता। इस तक पहुँच एसजेवीएन लिमिटेड के अधिकृत कर्मचारियों तक सीमित होनी चाहिए, इसे भारत में ही संग्रहीत किया जाना चाहिए, और आवश्यकता न रहने पर इसे हटा दिया जाना चाहिए।</p>
           <h3>आपके अधिकार</h3>
           <p>आप अपने बारे में रखे गए व्यक्तिगत डेटा को देखने, उसमें सुधार करने या उसे मिटाने का अनुरोध कर सकते हैं, और <a href="cookie-settings.php">कुकी सेटिंग्स</a> पृष्ठ पर किसी भी समय वैकल्पिक कुकीज़ के लिए अपनी सहमति वापस ले सकते हैं। अपने व्यक्तिगत डेटा से संबंधित किसी भी प्रश्न या शिकायत के लिए <?= $wimHi ?> को लिखें।</p>
-          <p>प्रतिक्रिया फ़ॉर्म पोर्टल पर कुछ भी संग्रहीत नहीं करता: यह आपका अपना ईमेल प्रोग्राम खोलता है, जिसमें संदेश एसजेवीएन लिमिटेड को संबोधित होता है।</p>
+          <p>प्रतिक्रिया फ़ॉर्म आपका नाम, ईमेल पता, श्रेणी और संदेश पोर्टल पर संग्रहीत करता है और उन्हें ईआरपी एवं आईटी अनुप्रयोग प्रभाग को ईमेल करता है, ताकि वह आपको उत्तर दे सके और पोर्टल में सुधार कर सके। जिस पृष्ठ से आप आए और आपका आईपी पता भी साथ में रखा जाता है; आईपी पता केवल फ़ॉर्म के दुरुपयोग को रोकने के लिए।</p>
         </section>
 
         <section class="gp-sec" id="terms" aria-labelledby="terms-h">
@@ -191,7 +191,7 @@ $wimHi = 'वेब सूचना प्रबंधक, ईआरपी ए�
           <p>Personal data is used only to provide the portal's services to employees. It is not sold, and it is not shared with any other organisation except where required by law. Access to it must be limited to authorised staff of SJVN Limited, it must be stored within India, and it must be deleted when it is no longer needed.</p>
           <h3>Your rights</h3>
           <p>You may ask to see, correct or erase the personal data held about you, and you may withdraw consent for optional cookies at any time on the <a href="cookie-settings.php">Cookie Settings</a> page. For any question or grievance about your personal data, write to the <?= $wim ?>.</p>
-          <p>The Feedback form does not store anything on the portal: it opens your own email program with a message addressed to SJVN Limited.</p>
+          <p>The Feedback form stores your name, email address, category and message on the portal and emails them to the ERP &amp; IT Applications Division, so that it can answer you and improve the portal. The page you came from and your IP address are kept with them, the address only to stop misuse of the form.</p>
         </section>
 
         <section class="gp-sec" id="terms" aria-labelledby="terms-h">
